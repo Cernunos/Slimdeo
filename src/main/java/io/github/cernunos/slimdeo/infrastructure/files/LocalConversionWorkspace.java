@@ -40,7 +40,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             probePublication(directory, identity, volume);
             Path requestedSource = source.toAbsolutePath().normalize();
             Path sourceFile = requestedSource.toRealPath();
-            if (!requestedSource.equals(sourceFile)) {
+            if (!LocalPaths.resolvesDirectly(requestedSource, sourceFile)) {
                 throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
             }
             SourceFingerprint fingerprint = fingerprint(sourceFile);
@@ -78,10 +78,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
     private static Path requireUnredirectedParent(Path destination) throws IOException {
         Path parent = destination.getParent();
-        if (!parent.equals(parent.toRealPath())) {
+        Path realParent = parent.toRealPath();
+        if (!LocalPaths.resolvesDirectly(parent, realParent)) {
             throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
         }
-        return parent;
+        return realParent;
     }
 
     private static void requireAbsent(Path destination) throws IOException {

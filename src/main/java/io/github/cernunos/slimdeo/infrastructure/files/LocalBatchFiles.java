@@ -28,11 +28,12 @@ public final class LocalBatchFiles implements BatchFiles {
             throws IOException, InterruptedException {
         checkInterrupted();
         Path root = absolutePath(directory);
-        if (!isDirectDirectory(root, attributes(root))) {
+        Path realRoot = root.toRealPath();
+        if (!attributes(root).isDirectory() || !LocalPaths.resolvesDirectly(root, realRoot)) {
             throw new IOException("Cannot scan a path that redirects or is not a directory: " + root);
         }
-        Optional<Path> excluded = excludedOutputRoot.map(LocalBatchFiles::absolutePath)
-                .filter(path -> path.startsWith(root) && !path.equals(root));
+        Optional<Path> excluded = excludedOutputRoot.flatMap(LocalBatchFiles::directDirectoryIfAccessible)
+                .filter(path -> path.startsWith(realRoot) && !path.equals(realRoot));
         var videos = new ArrayList<Path>();
         Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, new SimpleFileVisitor<>() {
             @Override
@@ -40,8 +41,11 @@ public final class LocalBatchFiles implements BatchFiles {
                 if (Thread.currentThread().isInterrupted()) {
                     return FileVisitResult.TERMINATE;
                 }
-                if (excluded.filter(path::equals).isPresent()
-                        || isStagingDirectory(path) || !isDirectDirectory(path, info)) {
+                if (isStagingDirectory(path) || !info.isDirectory()) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                Path realPath = path.toRealPath();
+                if (excluded.filter(realPath::equals).isPresent() || !LocalPaths.resolvesDirectly(path, realPath)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;
@@ -163,8 +167,17 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     private static boolean isDirectDirectory(Path path, BasicFileAttributes info) throws IOException {
-        // The real-path comparison also detects a redirection higher up the path.
-        return info.isDirectory() && path.equals(path.toRealPath());
+        return info.isDirectory() && LocalPaths.resolvesDirectly(path, path.toRealPath());
+    }
+
+    private static Optional<Path> directDirectoryIfAccessible(Path path) {
+        try {
+            Path realPath = path.toRealPath();
+            return attributes(path).isDirectory() && LocalPaths.resolvesDirectly(path, realPath)
+                    ? Optional.of(realPath) : Optional.empty();
+        } catch (IOException | SecurityException inaccessible) {
+            return Optional.empty();
+        }
     }
 
     private static void requireAbsent(Path destination) throws IOException {

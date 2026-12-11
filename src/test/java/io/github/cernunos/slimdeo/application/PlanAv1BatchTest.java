@@ -37,7 +37,8 @@ class PlanAv1BatchTest {
                 false, BatchRequest.DEFAULT_SUFFIX));
 
         assertEquals(2, plan.readyCount());
-        assertEquals(List.of(first.resolveSibling("Les Pyrénées-av1.mkv"), second.resolveSibling("Les Pyrénées-av1.mkv")),
+        assertEquals(List.of(first.toRealPath().resolveSibling("Les Pyrénées-av1.mkv"),
+                        second.toRealPath().resolveSibling("Les Pyrénées-av1.mkv")),
                 plan.entries().stream().filter(Entry::ready).map(entry -> entry.destination().orElseThrow()).toList());
         assertEquals(Optional.of(Problem.DUPLICATE_SOURCE), plan.entries().getLast().problem());
     }

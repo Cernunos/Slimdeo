@@ -53,7 +53,7 @@ class LocalBatchFilesTest {
         Path staging = Files.createDirectory(directory.resolve(".slimdeo-abc"));
         Files.createFile(staging.resolve("candidate-38.mkv"));
 
-        assertEquals(List.of(input), files.scan(directory, true, Optional.of(output.getParent())));
+        assertEquals(List.of(input), files.scan(directory, true, Optional.of(output.getParent().toRealPath())));
         assertEquals(List.of(output.resolve("résultat.mkv"), input), files.scan(directory, true, Optional.of(directory)));
     }
 
