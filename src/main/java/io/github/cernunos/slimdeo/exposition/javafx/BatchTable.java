@@ -28,6 +28,8 @@ final class BatchTable {
     private final Messages messages;
     private final TableView<Row> table = new TableView<>();
     private final TextArea details = new TextArea();
+    private final TableColumn<Row, String> status;
+    private final TableColumn<Row, String> analysisStatus;
 
     BatchTable(Messages messages) {
         this.messages = messages;
@@ -38,9 +40,13 @@ final class BatchTable {
         table.setPrefHeight(260);
         var source = column("batch.source", 320, row -> new ReadOnlyStringWrapper(row.source()));
         var destination = column("batch.destination", 320, row -> new ReadOnlyStringWrapper(row.destination()));
-        var status = column("batch.status", 136, row -> row.status);
-        status.setMaxWidth(145);
-        table.getColumns().setAll(List.of(source, destination, status));
+        status = column("batch.destinationStatus", 150, row -> row.status);
+        status.setMinWidth(130);
+        status.setMaxWidth(165);
+        analysisStatus = column("analysis.column", 208, row -> row.analysisStatus);
+        analysisStatus.setMinWidth(150);
+        analysisStatus.setVisible(false);
+        table.getColumns().setAll(List.of(source, destination, status, analysisStatus));
         table.setPlaceholder(new Label(messages.text("batch.empty")));
         table.getSelectionModel().selectedItemProperty().addListener((property, previous, selected) -> {
             details.textProperty().unbind();
@@ -95,6 +101,8 @@ final class BatchTable {
     }
 
     void show(BatchPlan plan) {
+        analysisStatus.setVisible(false);
+        status.setText(messages.text("batch.destinationStatus"));
         Set<Path> selection = Set.copyOf(selectedSources());
         table.getSelectionModel().clearSelection();
         table.getItems().setAll(plan.entries().stream().map(this::plannedRow).toList());
@@ -114,6 +122,7 @@ final class BatchTable {
 
     void showSaved(BatchPlan plan, List<Update> updates) {
         show(plan);
+        status.setText(messages.text("batch.status"));
         for (Row row : table.getItems()) {
             if (row.entry.ready()) {
                 row.status.set(messages.text("batch.state.NOT_RUN"));
@@ -125,21 +134,36 @@ final class BatchTable {
         }
     }
 
+    boolean hasEstimates() {
+        return analysisStatus.isVisible();
+    }
+
     void showEstimates(List<Estimate> estimates, int target) {
+        for (Row row : table.getItems()) {
+            row.analysisStatus.set(messages.text("analysis.status.SKIPPED"));
+        }
         for (Estimate estimate : estimates) {
             var row = table.getItems().get(estimate.index());
+            row.analysisStatus.set(messages.analysisStatus(estimate));
             String analysis = messages.analysisDetails(estimate, target);
             String conflict = row.entry.problem().map(messages::batchProblem).orElse("");
-            row.describe(conflict.isEmpty() ? analysis : analysis + "\n\n" + conflict);
+            row.describe(conflict.isEmpty() ? analysis : conflict + "\n\n" + analysis);
         }
+        analysisStatus.setVisible(!estimates.isEmpty());
         if (!estimates.isEmpty() && !hasSelection()) {
-            table.getSelectionModel().select(estimates.getFirst().index());
+            int index = estimates.stream().filter(estimate -> estimate.analysis().isPresent())
+                    .findFirst().orElse(estimates.getFirst()).index();
+            table.getSelectionModel().select(index);
+            table.scrollTo(index);
         }
+        details.setScrollTop(0);
+        details.setScrollLeft(0);
     }
 
     private Row plannedRow(BatchPlan.Entry entry) {
         var row = new Row(entry);
-        row.status.set(entry.problem().map(this::plannedStatus).orElseGet(() -> messages.text("batch.ready")));
+        row.status.set(entry.problem().map(this::plannedStatus)
+                .orElseGet(() -> messages.text("batch.destinationReady")));
         row.describe(entry.problem().map(messages::batchProblem).orElse(""));
         return row;
     }
@@ -155,6 +179,7 @@ final class BatchTable {
     private static final class Row {
         private final BatchPlan.Entry entry;
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
+        private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper details = new ReadOnlyStringWrapper();
         private Optional<Av1ConversionResult> result = Optional.empty();
 

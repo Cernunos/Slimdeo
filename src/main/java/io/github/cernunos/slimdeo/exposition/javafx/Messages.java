@@ -10,6 +10,7 @@ import java.text.MessageFormat;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
@@ -35,6 +36,10 @@ import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
 final class Messages {
+    private enum AnalysisStatus {
+        TARGET_MET, BELOW_TARGET, UNSUPPORTED, FAILED
+    }
+
     private final Locale locale;
     private final boolean bundledTools;
     private final ResourceBundle bundle;
@@ -186,8 +191,17 @@ final class Messages {
     }
 
     String analysisSummary(List<Estimate> estimates) {
+        if (estimates.isEmpty()) {
+            return text("analysis.summaryEmpty");
+        }
+        var counts = new EnumMap<AnalysisStatus, Integer>(AnalysisStatus.class);
+        for (Estimate estimate : estimates) {
+            counts.merge(analysisOutcome(estimate), 1, Integer::sum);
+        }
+        var results = counts.entrySet().stream()
+                .map(result -> format("analysis.count." + result.getKey().name(), result.getValue())).toList();
+        String summary = format("analysis.summary", String.join("  ·  ", results));
         var analyses = estimates.stream().flatMap(estimate -> estimate.analysis().stream()).toList();
-        String summary = format("analysis.summary", analyses.size(), estimates.size() - analyses.size());
         var sizes = analyses.stream().filter(Av1Analysis::reachesSampleTarget)
                 .flatMapToLong(analysis -> analysis.estimatedVideoBytes().stream())
                 .asDoubleStream().summaryStatistics();
@@ -195,21 +209,35 @@ final class Messages {
                 + format("analysis.summarySize", fileSize(sizes.getSum()), sizes.getCount());
     }
 
+    String analysisStatus(Estimate estimate) {
+        return text("analysis.status." + analysisOutcome(estimate).name());
+    }
+
+    private static AnalysisStatus analysisOutcome(Estimate estimate) {
+        if (estimate.error().isPresent()) {
+            return estimate.error().orElseThrow() instanceof UnsupportedSourceException
+                    ? AnalysisStatus.UNSUPPORTED : AnalysisStatus.FAILED;
+        }
+        return estimate.analysis().orElseThrow().reachesSampleTarget()
+                ? AnalysisStatus.TARGET_MET : AnalysisStatus.BELOW_TARGET;
+    }
+
     String analysisDetails(Estimate estimate, int target) {
         if (estimate.error().isPresent()) {
-            return text("analysis.title") + "\n\n" + analysisError(estimate.error().orElseThrow());
+            return String.join("\n", text("analysis.title"), "", analysisError(estimate.error().orElseThrow()),
+                    "", text("analysis.unmeasured"));
         }
         Av1Analysis analysis = estimate.analysis().orElseThrow();
         var lines = new ArrayList<>(List.of(
                 text("analysis.title"),
+                text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
+                "",
                 format("conversion.result.target", target),
                 format("analysis.score", formatScore(analysis.sampledVmaf(), 6)),
-                format("analysis.setting", analysis.crf()),
                 format("analysis.estimate", analysis.estimatedVideoBytes().isPresent()
                         ? fileSize(analysis.estimatedVideoBytes().getAsLong()) : text("analysis.unavailable")),
                 format("analysis.sourceSize", fileSize(analysis.sourceBytes())),
-                text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
-                "", text("analysis.scope")));
+                "", text("analysis.scope"), "", format("analysis.setting", analysis.crf())));
         appendStageCosts(lines, analysis.costs());
         return String.join("\n", lines);
     }
@@ -377,7 +405,9 @@ final class Messages {
             return text("preflight." + failure.reason().name());
         }
         if (error instanceof UnsupportedSourceException unsupported) {
-            return text("unsupported." + unsupported.reason().name());
+            return unsupported.detectedPixelFormat()
+                    .map(pixels -> format("unsupported.pixelFormatDetected", pixels))
+                    .orElseGet(() -> text("unsupported." + unsupported.reason().name()));
         }
         return withDiagnostic(text("conversion.error.unexpected"), error);
     }

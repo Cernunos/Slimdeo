@@ -90,7 +90,6 @@ public final class SlimdeoView {
     private Thread operation;
     private boolean runningBatch;
     private boolean runningAnalysis;
-    private boolean showingAnalysis;
     private boolean queueAvailable;
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
@@ -419,7 +418,6 @@ public final class SlimdeoView {
         BatchPlan plan = displayedPlan;
         int target = settings.target();
         var audioMode = settings.audioMode();
-        showingAnalysis = false;
         displayedPlan = null;
         rows.showSaved(plan, List.of());
         runBatch(plan, List.of(), updates -> batch.start(plan, target, audioMode, updates));
@@ -451,7 +449,6 @@ public final class SlimdeoView {
             }
         });
         startOperation(task, estimates -> {
-            showingAnalysis = true;
             rows.showEstimates(estimates, target);
             feedback.setText(messages.analysisSummary(estimates));
             rows.focusResults();
@@ -467,8 +464,7 @@ public final class SlimdeoView {
     }
 
     private void clearAnalysis() {
-        if (showingAnalysis) {
-            showingAnalysis = false;
+        if (rows.hasEstimates()) {
             rows.show(displayedPlan);
             feedback.setText(messages.batchPreview(displayedPlan));
         }

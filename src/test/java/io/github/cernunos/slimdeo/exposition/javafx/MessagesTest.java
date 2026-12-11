@@ -133,24 +133,50 @@ class MessagesTest {
     }
 
     @Test
-    void totalsOnlyAvailableEstimatesAtTheExcerptTargetAndCountsErrors() {
+    void distinguishesEachExcerptOutcomeAndTotalsOnlyAvailableSizesAtTarget() {
         var atTarget = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of());
         var belowTarget = new Av1Analysis(14, new BigDecimal("90.85"), OptionalLong.of(8096), 8000, false, List.of());
         var noSize = new Av1Analysis(26, new BigDecimal("95.20"), OptionalLong.empty(), 8000, true, List.of());
         var error = new IOException("Example failed inspection");
         var failure = new Estimate(3, Optional.empty(), Optional.of(error));
         var english = new Messages(Locale.ROOT);
+        var french = new Messages(Locale.FRENCH);
+        var unsupported = new Estimate(4, Optional.empty(),
+                Optional.of(UnsupportedSourceException.forPixelFormat("yuv422p10le")));
         var estimates = List.of(new Estimate(0, Optional.of(atTarget), Optional.empty()),
                 new Estimate(1, Optional.of(belowTarget), Optional.empty()),
-                new Estimate(2, Optional.of(noSize), Optional.empty()), failure);
+                new Estimate(2, Optional.of(noSize), Optional.empty()), failure, unsupported);
 
         assertEquals("""
-                Excerpt analyses  3  ·  Errors  1
-                Estimate excluding audio  1 KiB  ·  At target  1""",
+                Excerpt analysis complete. At target  2  ·  Below target  1  ·  Unsupported sources  1  ·  Analysis failures  1
+                Estimated video size at target, excluding audio  1 KiB  ·  Files counted  1""",
                 english.analysisSummary(estimates));
+        assertEquals("Cible atteinte", french.analysisStatus(estimates.getFirst()));
+        assertEquals("Sous la cible", french.analysisStatus(estimates.get(1)));
+        assertEquals("Échec de l’analyse", french.analysisStatus(failure));
+        assertEquals("Source incompatible", french.analysisStatus(unsupported));
+        assertEquals("Analyse sur extraits terminée. Sources incompatibles  1",
+                french.analysisSummary(List.of(unsupported)));
         assertTrue(english.analysisDetails(estimates.get(1), 95).contains("falls below the target"));
         assertTrue(english.analysisDetails(estimates.get(2), 95).contains("size excluding audio  Unavailable"));
         assertTrue(english.analysisDetails(failure, 95).contains("The analysis failed.\n\nExample failed inspection"));
+    }
+
+    @Test
+    void reportsTheDetectedPixelFormatWithTheSupportedFormatInAnalysisAndConversion() {
+        var unsupported = UnsupportedSourceException.forPixelFormat("yuvj420p");
+        var estimate = new Estimate(0, Optional.empty(), Optional.of(unsupported));
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+
+        String report = french.analysisDetails(estimate, 95);
+        assertTrue(report.startsWith("Analyse sur extraits\n"));
+        assertTrue(report.contains("Format de pixels détecté  yuvj420p"));
+        assertTrue(report.contains("yuv420p (4:2:0 en 8 bits)"));
+        assertTrue(report.contains("VMAF et taille estimée  indisponibles"));
+        assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuvj420p"));
+        assertTrue(english.conversionError(UnsupportedSourceException.forPixelFormat("")).contains(
+                "The detected value is unavailable"));
     }
 
     @Test

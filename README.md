@@ -35,7 +35,7 @@ The folder scan skips links, Slimdeo's temporary folders, and a separate output 
 
 ## Estimate a batch before conversion
 
-In a draft, select **Analyze batch** (`Ctrl+Shift+A`). Slimdeo checks distinct sources and measures short AV1 excerpts for the selected quality target. A source can be analyzed when its destination is blocked. Select a row to see the sampled VMAF score, the selected CRF, an estimated video size without audio and the measured stage costs. Slimdeo uses the system temporary directory for this action. The estimate stays in the draft and is cleared when you change its settings.
+In a draft, select **Analyze batch** (`Ctrl+Shift+A`). The **Excerpt analysis** column shows whether each video reaches the target, falls below it, or cannot be measured. **Output status** shows whether its destination is available. Select a row to see the sampled VMAF score, the estimated video size without audio, the measured costs or the reason for the refusal. A source can be analyzed when its destination is blocked. Slimdeo uses the system temporary directory for this action. Changing the draft settings clears the estimates.
 
 The final size depends on the full video, audio and container. Publication requires a separate complete conversion and verification. The report for a completed conversion shows time by stage and the highest logical staging size observed in each stage. The reported disk observations come from periodic measurements. Peaks between samples can be missed.
 
@@ -43,7 +43,7 @@ The final size depends on the full video, audio and container. Publication requi
 
 Slimdeo saves the approved batch, including its target, exact output paths and results. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.
 
-The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal** lets you export recorded attempts to a UTF-8 CSV without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
+The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal → Export technical log (CSV)** exports this history to UTF-8 without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
 
 Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. A sudden process stop can leave its staging directory on the output volume. The resumed batch does not reuse an incomplete candidate.
 
