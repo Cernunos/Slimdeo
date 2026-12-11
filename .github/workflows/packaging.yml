@@ -34,6 +34,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends fakeroot xauth xvfb
 
       - name: Build the DEB and the upgrade fixture
+        env:
+          # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
+          MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
         run: |
           python3 packaging/package.py --type deb --version 0.1.0 --output-dir target/beta-build
           python3 packaging/package.py --type deb --version 0.0.9 --output-dir target/beta-prior

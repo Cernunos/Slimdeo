@@ -108,7 +108,7 @@ def build_native(jpackage, package_type, version, icon, image, installers):
                       "--linux-shortcut", "--linux-package-deps",
                       "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1"]
     else:
-        arguments += ["--win-per-user-install", "--install-dir", r"Programs\Slimdeo",
+        arguments += ["--win-per-user-install", "--install-dir", "Slimdeo-Desktop",
                       "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
                       "--win-upgrade-uuid", UPGRADE_UUID]
     run(arguments)

@@ -66,7 +66,7 @@ class Desktop:
 
     def installed_launcher(self):
         if self.windows:
-            return Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Slimdeo" / "Slimdeo.exe"
+            return Path(os.environ["LOCALAPPDATA"]) / "Slimdeo-Desktop" / "Slimdeo.exe"
         files = run("dpkg-query", "-L", "slimdeo", capture_output=True, text=True).stdout.splitlines()
         paths = [Path(file) for file in files if file.endswith("/bin/Slimdeo")]
         check(len(paths) == 1, "The installed DEB does not contain a unique Slimdeo launcher")
