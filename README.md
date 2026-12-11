@@ -6,12 +6,12 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 
 ## Install a beta candidate
 
-The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) provides x64 candidates for Windows (`.exe`) and Ubuntu 24.04 (`.deb`) with an embedded Java runtime. Use the artifact from a successful run and compare its SHA-256 with the checksum in the artifact. These are unsigned test builds.
+The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) provides x64 candidates for Windows (`.exe`) and Ubuntu 24.04 (`.deb`). Both include Java, FFmpeg and ffprobe. The Windows candidates are unsigned test builds. The [Windows distribution guide](docs/distribution-windows.md) covers publisher identity and the Microsoft Store channel.
 
 - **Windows.** Run the installer for the current account and open Slimdeo from its desktop shortcut. Uninstall it through **Installed apps**.
 - **Ubuntu.** Open a terminal in the download folder and run `sudo apt install ./<downloaded-file>.deb`. Open Slimdeo from the application menu. Remove it with `sudo apt remove slimdeo` or `sudo apt purge slimdeo`.
 
-Install FFmpeg and ffprobe separately and make both available on the `PATH`. The FFmpeg build must provide `libsvtav1` and `libvmaf`. Restart Slimdeo after a PATH change and use **Check AV1 tools** for the diagnostic.
+Open Slimdeo after installing and add your videos. The app uses its private media tools and converts offline. **Help → About** shows the media engine version and diagnostic details. Each installer archive includes checksums, qualification results and the corresponding media source archive.
 
 Before removing Slimdeo, you can clear its recorded queue and journal from **Attempt journal**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
 
@@ -41,7 +41,7 @@ The final size depends on the full video, audio and container. Publication requi
 
 Slimdeo saves the approved batch, including its target, exact output paths and results. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.
 
-The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal** lets you export a UTF-8 CSV without source or destination paths or fingerprints. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
+The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal** lets you export recorded attempts to a UTF-8 CSV without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
 
 Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. A sudden process stop can leave its staging directory on the output volume. The resumed batch does not reuse an incomplete candidate.
 
@@ -64,7 +64,7 @@ Full-video verification reports the aggregate VMAF score, the 5th percentile of 
 
 VMAF points estimate perceptual fidelity under the selected model. The acceptance threshold applies to the whole-video score. A weak passage is flagged separately. See the [video fidelity audit](docs/qualite-video.md) for a measured example and the checks required to prove equality of decoded images.
 
-Slimdeo checks the FFmpeg tools at the start of the batch and validates each ready row before encoding. **Check AV1 tools** shows the versions and features detected. Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding.
+Slimdeo checks the media engine at the start of the batch and validates each ready row before encoding. It reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding.
 
 The target output choices keep MKV as the container, with AV1 or AV2 for video and PCM or FLAC for audio. AV2 muxing, playback and verification will be qualified separately before exposing those combinations.
 
@@ -81,7 +81,7 @@ Install JDK 25 and add the folder containing `ffmpeg` and `ffprobe` to the `PATH
 
 On Windows, use `.\mvnw.cmd` in place of `./mvnw`. The first command runs unit and architecture tests. The second adds inspection tests. The third also runs full AV1 conversion tests on synthetic media and requires FFmpeg with `libsvtav1` and `libvmaf`. The last command opens the desktop application.
 
-To build a candidate with JDK 25 and Python 3, run `python3 packaging/package.py --type deb` on Ubuntu or `python packaging/package.py --type exe` with WiX on Windows. The installer and application image are placed in `target/package` by default.
+Build the [private media payload](packaging/media/README.md) for your target. With JDK 25 and Python 3, run `python3 packaging/package.py --type deb --media-dir target/private-media-linux/payload` on Ubuntu or `python packaging/package.py --type exe --media-dir target/private-media-windows/payload` with WiX on Windows. The Windows wizard uses French by default and supports `--installer-language en`. The installer and application image are placed in `target/package` by default.
 
 ## Project structure
 

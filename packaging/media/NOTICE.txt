@@ -1,0 +1,21 @@
+Slimdeo private media tools
+
+This distribution includes FFmpeg 8.1.4, built under the GNU Lesser General
+Public License, version 2.1 or later. FFmpeg and ffprobe use shared FFmpeg
+libraries installed beside the executables. Slimdeo starts those programs as
+separate processes. The shared libraries can be replaced with API- and
+ABI-compatible versions. The license text accompanies the installed tools.
+
+The build incorporates SVT-AV1 3.1.2, VMAF 3.0.0, dav1d 1.5.3 and zlib 1.4. See their
+license and patent notices in this directory.
+
+The corresponding source and build instructions are in sources.tar.xz,
+available alongside the installer or application image from the same Slimdeo
+build. The archive contains the exact upstream source tarballs, checksums,
+and the script and commands used to build the delivered tools.
+
+FFmpeg     https://ffmpeg.org/
+SVT-AV1    https://gitlab.com/AOMediaCodec/SVT-AV1
+VMAF       https://github.com/Netflix/vmaf
+dav1d      https://code.videolan.org/videolan/dav1d
+zlib       https://zlib.net/

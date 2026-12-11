@@ -18,8 +18,8 @@ from decimal import Decimal
 from pathlib import Path
 
 
-VERSION = "0.1.0"
-PREVIOUS_VERSION = "0.0.9"
+VERSION = "0.1.1"
+PREVIOUS_VERSION = "0.1.0"
 ROOT = Path(__file__).resolve().parent
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
 DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
@@ -30,8 +30,8 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def run(*arguments, **options):
-    return subprocess.run(arguments, check=True, timeout=300, **options)
+def run(*arguments, require_success=True, **options):
+    return subprocess.run(arguments, check=require_success, timeout=300, **options)
 
 
 def digest(path):
@@ -159,7 +159,8 @@ class Desktop:
             self.verify_deb_menu(launcher)
 
     def uninstall(self, log):
-        installed_files = (self.installed_launcher(), *self.desktop_files())
+        launcher = self.installed_launcher()
+        installed_files = (launcher, self.media_directory(launcher), *self.desktop_files())
         if self.windows:
             product_codes = list(self.windows_installations())
             check(len(product_codes) == 1, "Expected one Slimdeo Windows Installer registration")
@@ -190,27 +191,35 @@ class Desktop:
             run("sudo", "apt-get", "purge", "-y", "slimdeo")
             check(not self.package_registered(), "Cleanup left the temporary Slimdeo package registered")
 
-    def launch(self, launcher, *args, graphical=False):
-        external = shutil.which("ffmpeg")
+    def launch(self, launcher, *args, graphical=False, require_success=True):
         env = os.environ.copy()
-        java_environment = ("JAVA_HOME", "JDK_HOME", "JRE_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
-        for variable in java_environment:
+        host_environment = ("JAVA_HOME", "JDK_HOME", "JRE_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                            "_JAVA_OPTIONS", "LD_LIBRARY_PATH", "FFMPEG_DATADIR")
+        for variable in host_environment:
             env.pop(variable, None)
         check(launcher.is_file(), f"Launcher not found: {launcher}")
         check((self.runtime_path(launcher) / "release").is_file(), "No Java runtime is bundled with the launcher")
-        paths = [str(Path(external).parent)] if external else []
+        paths = []
         if self.windows:
             system = Path(os.environ["SystemRoot"])
             paths.extend((str(system / "System32"), str(system)))
-        # Keep Xvfb's own environment intact. Only the application receives the Java-free PATH.
-        java_free_path = os.pathsep.join(paths)
-        env["PATH"] = java_free_path
-        check(shutil.which("java", path=java_free_path) is None, "A host Java is visible on the isolated PATH")
+        # Keep Xvfb's own environment intact. Only the application receives the isolated PATH.
+        isolated_path = os.pathsep.join(paths)
+        env["PATH"] = isolated_path
+        for tool in ("java", "ffmpeg", "ffprobe"):
+            check(shutil.which(tool, path=isolated_path) is None, f"Host {tool} is visible on the isolated PATH")
         if graphical and not self.windows:
-            run("xvfb-run", "-a", "/usr/bin/env", f"PATH={java_free_path}", launcher, *args,
-                env=env | {"PATH": os.environ["PATH"]})
-        else:
-            run(launcher, *args, env=env)
+            return run("xvfb-run", "-a", "/usr/bin/env", f"PATH={isolated_path}", launcher, *args,
+                       env=env | {"PATH": os.environ["PATH"]}, require_success=require_success)
+        return run(launcher, *args, env=env, require_success=require_success)
+
+    def media_directory(self, launcher):
+        return launcher.parent / "app/media" if self.windows else launcher.parent.parent / "lib/app/media"
+
+    def media_executable(self, launcher, tool):
+        executable = self.media_directory(launcher) / (tool + ".exe" if self.windows else tool)
+        check(executable.is_file(), f"The bundled {tool} is missing: {executable}")
+        return executable
 
     def runtime_path(self, launcher):
         return launcher.parent / "runtime" if self.windows else launcher.parent.parent / "lib" / "runtime"
@@ -232,15 +241,20 @@ def print_msi_failure(log):
         print("\n".join(raw.decode(encoding, errors="replace").splitlines()[-100:]))
 
 
-def prepare_media(work):
+def prepare_sample(work, ffmpeg):
     source = work / "Original avec audio.mkv"
-    run("ffmpeg", "-nostdin", "-v", "error", "-n",
+    run(ffmpeg, "-nostdin", "-v", "error", "-n",
         "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25",
         "-f", "lavfi", "-i", "sine=frequency=350:sample_rate=48000",
         "-t", "4", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", source)
-    real = work / "Original filmé.mkv"
-    run(sys.executable, ROOT / "prepare-real-media.py", real)
-    return source, real
+    return source
+
+
+def prepare_media(work, ffmpeg):
+    sample = prepare_sample(work, ffmpeg)
+    filmed = work / "Original filmé.mkv"
+    run(sys.executable, ROOT / "prepare-real-media.py", filmed, "--ffmpeg", ffmpeg)
+    return sample, filmed
 
 
 def smoke(desktop, launcher, state, report, language):
@@ -256,6 +270,10 @@ def convert(desktop, launcher, state, source, output, report, previous):
     desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
                    f"--qualify-output={output}", f"--qualify-report={report}")
     receipt = desktop.app_receipt(launcher, report, "published")
+    check(receipt["bundledMedia"] == "true", "The application did not select its private media runtime")
+    for tool in ("ffmpeg", "ffprobe"):
+        check(Path(receipt[f"{tool}Path"]).samefile(desktop.media_executable(launcher, tool)),
+              f"The application did not use bundled {tool}")
     check(before == digest(source), "The original media was modified")
     check(receipt["targetVmaf"] == "95", "The installed app used the wrong VMAF threshold")
     check(Decimal("95") <= Decimal(receipt["vmaf"]) <= Decimal("100"), "Whole-video VMAF did not reach 95")
@@ -263,7 +281,7 @@ def convert(desktop, launcher, state, source, output, report, previous):
           "The installed app did not report valid passage scores")
     check(0 < output.stat().st_size == int(receipt["candidateBytes"]) < source.stat().st_size
           == int(receipt["sourceBytes"]), "The published output must be smaller and match its report")
-    output_streams = run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type",
+    output_streams = run(desktop.media_executable(launcher, "ffprobe"), "-v", "error", "-show_entries", "stream=codec_name,codec_type",
                          "-of", "json", output, capture_output=True, text=True).stdout
     check(any(stream.get("codec_name") == "av1" and stream.get("codec_type") == "video"
               for stream in json.loads(output_streams)["streams"]), "The published video is not AV1")
@@ -271,6 +289,15 @@ def convert(desktop, launcher, state, source, output, report, previous):
     if previous:
         uuid.UUID(receipt["previousBatch"])
     return receipt
+
+
+def reproduce_legacy_failure(desktop, state, source, output, report):
+    launcher = desktop.installed_launcher()
+    process = desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
+                             f"--qualify-output={output}", f"--qualify-report={report}", require_success=False)
+    receipt = desktop.app_receipt(launcher, report, "failed")
+    check(process.returncode != 0 and not output.exists() and "FFMPEG_MISSING" in receipt["detail"],
+          "The previous build did not reproduce the missing FFmpeg failure without writing a video")
 
 
 def record_environment(desktop, windows_arm=False):
@@ -292,36 +319,42 @@ def verify_preserved(hashes):
 
 
 def upgrade_cycle(desktop, installer, previous, image, work):
-    source, real = prepare_media(work)
+    image_launcher = desktop.image_launcher(image)
+    source, real = prepare_media(work, desktop.media_executable(image_launcher, "ffmpeg"))
     state = work / "portable-state"
     lines = record_environment(desktop)
-    image_receipt = smoke(desktop, desktop.image_launcher(image), work / "image-state", work / "image.txt", "en")
+    image_receipt = smoke(desktop, image_launcher, work / "image-state", work / "image.txt", "en")
     lines.append(f"App image launched in English with embedded Java {image_receipt['javaVersion']}")
 
     desktop.install(previous, PREVIOUS_VERSION, work / "install-prior.log")
+    source_hash = digest(source)
+    audio_output = work / "audio-AV1.mkv"
     previous_report = work / "previous.txt"
-    previous_output = work / "previous.mkv"
-    convert(desktop, desktop.installed_launcher(), state, source, previous_output, previous_report, previous=False)
-    previous_hashes = {path: digest(path) for path in (source, previous_output, previous_report)}
+    reproduce_legacy_failure(desktop, state, source, audio_output, previous_report)
+    previous_hashes = {source: source_hash, previous_report: digest(previous_report)}
+    verify_preserved(previous_hashes)
 
     desktop.install(installer, VERSION, work / "install-upgrade.log")
     launcher = desktop.installed_launcher()
     verify_preserved(previous_hashes)
     for language in ("fr", "en"):
         smoke(desktop, launcher, state, work / f"installed-{language}.txt", language)
-    lines.append(f"Upgraded a {PREVIOUS_VERSION} fixture to {VERSION} from the same source revision.")
+    lines.append(f"Upgraded {PREVIOUS_VERSION} after reproducing the missing FFmpeg failure without host tools.")
     lines.append("Installed GUI launched in French and English with the embedded Java runtime.")
 
-    conversions = ((source, work / "audio-AV1.mkv", work / "audio-report.txt"),
+    conversions = ((source, audio_output, work / "audio-report.txt"),
                    (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"))
     for input_file, output, report in conversions:
         receipt = convert(desktop, launcher, state, input_file, output, report, previous=True)
+        check((receipt["batchResumed"] == "true") == (input_file == source),
+              "Expected the previous batch to resume and the filmed sample to start a new batch")
         lines.append(
             f"{input_file.name}: VMAF {receipt['vmaf']}, {receipt['sourceBytes']} to "
             f"{receipt['candidateBytes']} bytes, p5 {receipt['vmafP5']}, "
             f"weakest window {receipt['weakestVmaf']} at {receipt['weakestStart']}. "
             f"FFmpeg {receipt['ffmpegVersion']}; ffprobe {receipt['ffprobeVersion']}."
         )
+    lines.append("Conversions used only the media executables installed by Slimdeo with no host Java or FFmpeg on PATH.")
     preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
 
     purge = work / "purge.txt"
@@ -349,11 +382,14 @@ def arm_cycle(desktop, installer, directory):
         work = Path(tmp)
         desktop.install(installer, VERSION, work / "install.log")
         try:
-            smoke(desktop, desktop.installed_launcher(), work / "state", work / "window.txt", "fr")
+            launcher = desktop.installed_launcher()
+            smoke(desktop, launcher, work / "state", work / "window.txt", "fr")
+            source = prepare_sample(work, desktop.media_executable(launcher, "ffmpeg"))
+            convert(desktop, launcher, work / "state", source, work / "AV1.mkv", work / "conversion.txt", previous=False)
         finally:
             desktop.uninstall(work / "uninstall.log")
     lines = record_environment(desktop, windows_arm=True)
-    lines.append("Verified SHA-256, installed, launched in French and uninstalled.")
+    lines.append("Verified SHA-256, installed, launched in French, converted with private media tools and uninstalled.")
     for line in lines:
         print(line)
 
@@ -362,6 +398,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--prior-build-dir", type=Path)
+    parser.add_argument("--media-sources", type=Path)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--windows-arm-smoke", action="store_true")
     args = parser.parse_args()
@@ -372,8 +409,8 @@ def main():
         check(desktop.windows, "The Windows arm smoke test requires Windows")
         arm_cycle(desktop, find_single(artifacts, "*.exe"), artifacts)
         return
-    if args.build_dir is None or args.prior_build_dir is None:
-        parser.error("--build-dir and --prior-build-dir are required to qualify a build")
+    if args.build_dir is None or args.prior_build_dir is None or args.media_sources is None:
+        parser.error("--build-dir, --prior-build-dir and --media-sources are required to qualify a build")
 
     build = args.build_dir.resolve()
     installer = desktop.candidate(build)
@@ -396,7 +433,9 @@ def main():
     shutil.copyfile(installer, artifacts / installer.name)
     archive = Path(shutil.make_archive(str(artifacts / f"Slimdeo-{desktop.architecture}-app-image"),
                                      "zip" if desktop.windows else "gztar", image.parent, image.name))
-    checksums = [f"{package_hash}  {installer.name}", f"{digest(archive)}  {archive.name}"]
+    sources = artifacts / "sources.tar.xz"
+    shutil.copyfile(args.media_sources, sources)
+    checksums = [f"{digest(path)}  {path.name}" for path in (artifacts / installer.name, archive, sources)]
     (artifacts / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
     (artifacts / "qualification.txt").write_text("\n".join(evidence) + "\n", encoding="utf-8")
     for line in evidence:

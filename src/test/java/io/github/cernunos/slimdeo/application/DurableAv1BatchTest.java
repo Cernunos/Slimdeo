@@ -12,10 +12,13 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.domain.PassageQuality;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
@@ -214,6 +217,91 @@ class DurableAv1BatchTest {
         assertEquals("another source", Files.readString(other));
     }
 
+    @Test
+    void restoresTheBatchBlockedByMissingToolsAndWaitsForAnExplicitResume() throws Exception {
+        var fixture = new Fixture();
+        var old = fixture.controller(Cut.NONE,
+                () -> new EncodingToolStatus(Optional.empty(), Optional.empty(), false, false));
+        old.start(fixture.plan, 97, update -> { });
+        var blocked = old.restore().orElseThrow();
+        assertFalse(blocked.resumable());
+        assertEquals(State.FAILED, blocked.updates().getFirst().state());
+        var previousFailure = assertInstanceOf(ConversionPreflightException.class,
+                blocked.updates().getFirst().error().orElseThrow());
+        assertEquals(ConversionPreflightException.Reason.FFMPEG_MISSING, previousFailure.reason());
+
+        var repaired = fixture.controller(Cut.NONE);
+        var ready = repaired.restore().orElseThrow();
+        assertTrue(ready.resumable());
+        assertEquals(blocked.id(), ready.id());
+        assertEquals(blocked.plan(), ready.plan());
+        assertEquals(97, ready.targetVmaf());
+        assertEquals(State.NOT_RUN, ready.updates().getFirst().state());
+        assertTrue(ready.updates().getFirst().error().isEmpty());
+        assertFalse(Files.exists(fixture.output));
+        assertEquals(0, fixture.encoder.encodes);
+
+        repaired.resume(ready.id(), update -> { });
+
+        var result = repaired.restore().orElseThrow().updates().getFirst().result().orElseThrow();
+        assertTrue(result.published());
+        assertTrue(result.candidateBytes() < result.sourceBytes());
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        assertEquals("verified", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals(1, fixture.encoder.encodes);
+    }
+
+    @Test
+    void rechecksToolsOnceAndLeavesUnrelatedOutcomesIntact() throws Exception {
+        var fixture = new Fixture();
+        var inputs = new ArrayList<Path>();
+        for (int index = 0; index < 9; index++) {
+            inputs.add(Files.writeString(directory.resolve("film-" + index + ".mkv"), "an original file"));
+        }
+        var plan = new PlanAv1Batch(fixture.files).plan(new BatchRequest(inputs, List.of(), Optional.empty(),
+                false, "-av1"));
+        var saved = StoredBatch.start(plan, 95, AudioMode.COPY);
+        Path verified = Files.writeString(plan.entries().get(5).destination().orElseThrow(), "verified");
+        var result = new Av1ConversionResult(verified, 95, 32, Optional.of(new BigDecimal("97.5")), 16, 8,
+                Optional.empty(), false);
+        var published = new StoredRow(Phase.PUBLISHED, Optional.of(result), Optional.empty(),
+                Optional.of(fixture.files.sha256(verified)), Optional.empty());
+        var refused = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of(StoredRow.UNSUPPORTED));
+        var conflict = new StoredRow(Phase.CONFLICT, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of(StoredRow.EXISTS));
+        var changed = new StoredRow(Phase.FAILED, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of("SOURCE_CHANGED"));
+        var unchanged = List.of(published, refused, conflict, changed);
+        var rows = new ArrayList<StoredRow>();
+        for (String code : List.of("FFMPEG_MISSING", "FFPROBE_MISSING", "SVT_AV1_MISSING", "VMAF_MISSING", "TOOL_CHECK_FAILED")) {
+            rows.add(new StoredRow(Phase.FAILED, Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(code)));
+        }
+        rows.addAll(unchanged);
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        try (var locked = store.open()) {
+            locked.replace(new StoredBatch(saved.id(), 95, plan, rows));
+        }
+        var checkCount = new AtomicInteger();
+        var repaired = fixture.controller(Cut.NONE, () -> {
+            checkCount.incrementAndGet();
+            return Fixture.completeTools();
+        });
+
+        var unlocked = repaired.restore().orElseThrow();
+
+        assertEquals(1, checkCount.get());
+        assertEquals(List.of(State.NOT_RUN, State.NOT_RUN, State.NOT_RUN, State.NOT_RUN, State.NOT_RUN,
+                State.PUBLISHED, State.REJECTED, State.CONFLICT, State.FAILED),
+                unlocked.updates().stream().map(Update::state).toList());
+        try (var locked = store.open()) {
+            assertEquals(unchanged, locked.load().orElseThrow().rows().subList(5, 9));
+        }
+        assertEquals("verified", Files.readString(verified));
+        assertEquals(0, fixture.encoder.encodes);
+    }
+
     private enum Cut { NONE, BEFORE_LINK, AFTER_LINK }
 
     private static final class StopProcess extends Error {
@@ -235,13 +323,20 @@ class DurableAv1BatchTest {
         }
 
         DurableAv1Batch controller(Cut cut) {
+            return controller(cut, Fixture::completeTools);
+        }
+
+        DurableAv1Batch controller(Cut cut, EncodingToolsProbe tools) {
             var workspace = new LocalConversionWorkspace();
             var converter = new ConvertAv1(encoder, new Verifier(), (input, destination) ->
-                    new StagingWithCut(workspace.open(input, destination), cut),
-                    () -> new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true));
+                    new StagingWithCut(workspace.open(input, destination), cut), tools);
             return new DurableAv1Batch(new ConvertAv1Batch(converter, files), files,
                     path -> new VideoInfo("ffv1", 320, 180, "yuv420p", Optional.of(Duration.ofSeconds(2)), Files.size(path)),
                     new LocalBatchStore(storeDirectory));
+        }
+
+        private static EncodingToolStatus completeTools() {
+            return new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         }
     }
 

@@ -12,6 +12,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
 
 /** Class-path entry point used by the native desktop launcher. */
@@ -51,18 +52,29 @@ public final class SlimdeoLauncher {
                 .orElseThrow(() -> new IOException("Qualification source is unavailable"));
         var entry = new BatchPlan.Entry(request.input(), Optional.of(source), Optional.of(request.output().getParent()),
                 Optional.of(request.output()), Optional.empty());
-        String previousBatch = app.batches().restore().map(Snapshot::id).map(Object::toString).orElse("");
+        var plan = new BatchPlan(List.of(entry));
+        var previous = app.batches().restore();
+        var resumable = previous.filter(Snapshot::resumable).filter(snapshot -> snapshot.plan().equals(plan));
         var tools = app.tools().inspect();
-        app.batches().start(new BatchPlan(List.of(entry)), 95, AudioMode.AUTO, update -> { });
+        if (resumable.isPresent()) {
+            app.batches().resume(resumable.orElseThrow().id(), update -> { });
+        } else {
+            app.batches().start(plan, 95, AudioMode.AUTO, update -> { });
+        }
         var update = app.batches().restore().orElseThrow().updates().getFirst();
         var result = update.result();
         var fields = new LinkedHashMap<String, String>();
         fields.put("status", update.state().name().toLowerCase(java.util.Locale.ROOT));
-        fields.put("previousBatch", previousBatch);
+        fields.put("previousBatch", previous.map(Snapshot::id).map(Object::toString).orElse(""));
+        fields.put("batchResumed", Boolean.toString(resumable.isPresent()));
         fields.put("javaVersion", System.getProperty("java.runtime.version"));
         fields.put("javaHome", System.getProperty("java.home"));
         fields.put("ffmpegVersion", tools.ffmpegVersion().orElse(""));
         fields.put("ffprobeVersion", tools.ffprobeVersion().orElse(""));
+        var executables = MediaExecutables.installed();
+        fields.put("bundledMedia", Boolean.toString(MediaExecutables.usesBundledTools()));
+        fields.put("ffmpegPath", executables.ffmpeg().map(Path::toString).orElse(""));
+        fields.put("ffprobePath", executables.ffprobe().map(Path::toString).orElse(""));
         result.ifPresent(value -> recordResult(fields, value));
         update.error().ifPresent(error -> fields.put("detail", error.toString()));
         DesktopReports.write(report, fields);

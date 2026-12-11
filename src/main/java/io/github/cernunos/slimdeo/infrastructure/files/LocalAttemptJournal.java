@@ -97,6 +97,9 @@ final class LocalAttemptJournal {
     void export(Path destination) throws IOException {
         List<String> attempts = files.names(FILE_NAME.asMatchPredicate());
         files.export(destination, writer -> {
+            if (attempts.isEmpty()) {
+                throw new BatchStoreException(BatchStoreException.Reason.NO_ATTEMPTS);
+            }
             writeCsvRow(writer, EXPORT_COLUMNS);
             for (String attempt : attempts) {
                 writeCsvRow(writer, readExportRow(attempt));

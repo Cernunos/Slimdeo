@@ -89,7 +89,8 @@ final class MediaCommands {
             default -> throw new IOException("Unrecognised media tool: " + tool);
         };
         var resolved = new ArrayList<>(command);
-        resolved.set(0, executable.orElseThrow(() -> new IOException(tool + " not found on PATH")).toString());
+        resolved.set(0, executable.orElseThrow(() -> new IOException(tool + (MediaExecutables.usesBundledTools()
+                ? " is missing from this Slimdeo installation" : " not found on PATH"))).toString());
         return resolved;
     }
 

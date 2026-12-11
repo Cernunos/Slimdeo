@@ -46,11 +46,11 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 
 ## Construction des candidats bêta
 
-- **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage` et WiX. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie l’installation, la mise à jour et la désinstallation. Un second runner installe le même fichier sous Windows 11 Arm en émulation x64. La recette sur un PC Windows 11 x64 couvre également le raccourci et l’interface Applications installées.
+- **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage` et WiX. L’assistant présente Slimdeo et propose de l’ouvrir à la fin. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie le cycle complet et un second runner convertit avec le même EXE sous Windows 11 Arm en émulation x64. La recette interactive sur un PC Windows 11 x64 couvre le téléchargement, SmartScreen, l’assistant, le raccourci et Applications installées. [Distribution Windows](distribution-windows.md)
 - **Ubuntu 24.04.** Construire le `.deb` x64 avec JDK 25 et `jpackage`. Le paquet fournit directement l’entrée de menu et son icône. La recette installe le paquet exact via APT, lance la fenêtre dans une session graphique virtuelle, puis vérifie la suppression et la purge du paquet. Le contrôle dans une session Ubuntu Desktop couvre le lancement depuis son menu.
-- **Runtime et outils.** Le runtime Java est embarqué dans les deux paquets. Les outils externes `ffmpeg` et `ffprobe` restent sur le `PATH`. La qualification enregistre leurs versions et le chemin du runtime réellement utilisé par le lanceur installé. Les binaires FFmpeg testés sont identifiés par leurs empreintes.
+- **Runtime et outils.** Les deux paquets embarquent Java, FFmpeg et ffprobe. La qualification isole le `PATH` de l’application et vérifie que les exécutables réellement utilisés résident dans Slimdeo. Les binaires sont identifiés par leurs empreintes. L’archive de distribution fournit les sources correspondantes. [Construction des outils vidéo](../packaging/media/README.md)
 
-Le workflow [Packaging](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) archive les installateurs effectivement testés, leurs SHA-256 et les justificatifs. Les candidats sont non signés. La mise à niveau automatisée installe un paquet de version inférieure construit à partir de la même révision, puis le candidat. Elle vérifie ainsi la mécanique de mise à niveau et la conservation de l’état. Le passage entre deux versions différentes du code fait l’objet de la recette lorsqu’elles existent.
+Le workflow [Packaging](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) archive les installateurs effectivement testés, leurs SHA-256, les sources et les justificatifs. Les candidats Windows sont non signés. La recette reconstruit la version 0.1.0 depuis sa révision, reproduit le blocage sans FFmpeg, installe la version suivante et vérifie la reprise du lot ainsi que la conversion avec les outils privés.
 
 `--state-dir=<chemin absolu>` permet de qualifier et de réutiliser un dossier d’état dédié. L’état local conserve des chemins absolus pour les médias et les sorties. Fermer Slimdeo avant de copier ce dossier et garantir que ces chemins restent accessibles dans le contexte de reprise.
 
@@ -60,11 +60,11 @@ L’effacement explicite depuis **Journal des essais** retire le lot et le journ
 
 ## Recette avant distribution
 
-1. Partir d’un système propre sans Java préinstallé. Installer le paquet avec un compte du périmètre pris en charge et ouvrir l’application depuis son raccourci.
+1. Partir d’un système propre sans Java ni FFmpeg préinstallés. Installer le paquet avec un compte du périmètre pris en charge et ouvrir l’application depuis son raccourci.
 2. Analyser et convertir un média synthétique. Vérifier l’original, la sortie, le rapport de conversion et le comportement si l’outil requis est indisponible.
    Vérifier les versions affichées et les actions proposées en français et en anglais. Tester une destination occupée, un volume sans liens physiques et un volume plein. En cas de collision créée pendant la conversion, comparer les deux fichiers existants octet par octet à leurs versions avant publication.
 3. Tester la mise à jour dès qu’une version précédente existe. Vérifier les paramètres et le parcours de conversion après mise à jour.
 4. Désinstaller. Vérifier la suppression des fichiers et raccourcis gérés par le paquet, le résultat de l’action de nettoyage et la conservation des vidéos et outils partagés. Réinstaller sur le même système.
-5. Publier le paquet effectivement testé et son SHA-256. Conserver le commit, les versions du JDK, de JavaFX, de WiX sous Windows et des outils vidéo, le système testé, la date et les résultats. Toute reconstruction produit un nouvel artefact à qualifier.
+5. Publier le paquet effectivement testé, son SHA-256 et les sources des outils embarqués. Conserver le commit, les versions du JDK, de JavaFX, de WiX sous Windows et des outils vidéo, le système testé, la date et les résultats. Toute reconstruction produit un nouvel artefact à qualifier.
 
 [Prérequis de `jpackage`](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) · [Raccourcis et icônes](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html) · [Suppression et purge Debian](https://www.debian.org/doc/manuals/debian-faq/pkg-basics.en.html)

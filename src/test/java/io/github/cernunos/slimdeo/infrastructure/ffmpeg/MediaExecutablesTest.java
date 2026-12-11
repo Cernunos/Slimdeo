@@ -49,6 +49,35 @@ class MediaExecutablesTest {
         assertEquals(new MediaExecutables(Optional.of(ffmpeg), Optional.of(ffprobe)), tools);
     }
 
+    @Test
+    void resolvesThePrivatePairFromAnAccentedPathWithoutSystemTools(@TempDir Path temp) throws Exception {
+        Path install = Files.createDirectory(temp.resolve("Slimdeo installé"));
+        Path ffmpeg = executable(install.resolve("ffmpeg.exe"));
+        Path ffprobe = executable(install.resolve("ffprobe.exe"));
+
+        var tools = MediaExecutables.resolve(install.toString(), null, true);
+
+        assertEquals(new MediaExecutables(Optional.of(ffmpeg), Optional.of(ffprobe)), tools);
+    }
+
+    @Test
+    void anIncompleteOrInvalidInstallationNeverUsesTheSystemTools(@TempDir Path temp) throws Exception {
+        Path system = Files.createDirectory(temp.resolve("system"));
+        Path ffmpeg = executable(system.resolve("ffmpeg.exe"));
+        Path ffprobe = executable(system.resolve("ffprobe.exe"));
+        Path install = Files.createDirectory(temp.resolve("private tools"));
+        executable(install.resolve("ffmpeg.exe"));
+        Files.createDirectory(install.resolve("ffprobe.exe"));
+        String path = system.toString();
+        var missing = new MediaExecutables(Optional.empty(), Optional.empty());
+
+        assertEquals(new MediaExecutables(Optional.of(ffmpeg), Optional.of(ffprobe)),
+                MediaExecutables.resolve(null, path, true));
+        assertEquals(missing, MediaExecutables.resolve(install.toString(), path, true));
+        assertEquals(missing, MediaExecutables.resolve("private tools", path, true));
+        assertEquals(missing, MediaExecutables.resolve("", path, true));
+    }
+
     private static Path executable(Path target) throws IOException {
         Path java = Path.of(ProcessHandle.current().info().command().orElseThrow());
         return Files.copy(java, target, StandardCopyOption.COPY_ATTRIBUTES).toRealPath();

@@ -35,7 +35,7 @@ def download_source(destination):
         raise ValueError("The filmed sample does not match the pinned original.")
 
 
-def prepare_clip(destination):
+def prepare_clip(destination, ffmpeg):
     if destination.suffix.lower() != ".mkv":
         raise ValueError("Use a Matroska (.mkv) destination.")
     if os.path.lexists(destination):
@@ -46,7 +46,7 @@ def prepare_clip(destination):
         download_source(source)
         subprocess.run(
             [
-                "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-xerror",
+                ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-xerror",
                 "-protocol_whitelist", "file", "-format_whitelist", "matroska,webm",
                 "-noautorotate", "-i", str(source), "-map", "0:v:0",
                 "-map_metadata", "-1", "-map_chapters", "-1",
@@ -64,8 +64,9 @@ def prepare_clip(destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="Path of a new .mkv in an existing folder")
+    parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable used to prepare the fixture")
     args = parser.parse_args()
     try:
-        prepare_clip(args.destination.absolute())
+        prepare_clip(args.destination.absolute(), args.ffmpeg)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Could not prepare the filmed qualification input. {error}\n")

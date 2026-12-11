@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<WixLocalization xmlns="http://schemas.microsoft.com/wix/2006/localization" Culture="en-us" Codepage="1252">
+  <String Id="SlimdeoTitle">Slimdeo Setup</String>
+  <String Id="SlimdeoWelcome">Install Slimdeo</String>
+  <String Id="SlimdeoWelcomeDescription">Slimdeo compresses videos on this computer. Everything it needs is included.</String>
+  <String Id="SlimdeoInstall">&amp;Install</String>
+  <String Id="SlimdeoCancel">&amp;Cancel</String>
+  <String Id="SlimdeoProgress">Installing Slimdeo</String>
+  <String Id="SlimdeoProgressDescription">Slimdeo and its video components are being installed.</String>
+  <String Id="SlimdeoReady">Slimdeo is ready</String>
+  <String Id="SlimdeoReadyDescription">You can open Slimdeo now or use the shortcut on your desktop.</String>
+  <String Id="SlimdeoOpen">&amp;Open Slimdeo</String>
+  <String Id="SlimdeoClose">&amp;Close</String>
+  <String Id="SlimdeoCancelQuestion">Stop installing Slimdeo?</String>
+  <String Id="SlimdeoContinue">&amp;Continue</String>
+  <String Id="SlimdeoStop">&amp;Stop</String>
+  <String Id="SlimdeoDiskFull">Free some disk space, then restart Slimdeo Setup.</String>
+  <String Id="SlimdeoFailed">Slimdeo could not be installed.</String>
+  <String Id="SlimdeoStopped">Installation stopped.</String>
+  <String Id="SlimdeoFilesExtracted">The Slimdeo files have been extracted.</String>
+</WixLocalization>

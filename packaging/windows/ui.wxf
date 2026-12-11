@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <Binary Id="SlimdeoArtwork" SourceFile="@SLIMDEO_ARTWORK@" />
+    <WixVariable Id="WixUIBannerBmp" Value="@SLIMDEO_BANNER@" />
+    <CustomAction Id="SlimdeoOpen" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]Slimdeo.exe&quot;"
+                  Return="asyncNoWait" />
+    <UIRef Id="WixUI_Common" />
+    <UI Id="JpUI">
+      <TextStyle Id="SlimdeoBody" FaceName="Segoe UI" Size="10" />
+      <TextStyle Id="SlimdeoHeading" FaceName="Segoe UI" Size="16" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="SlimdeoBody" />
+      <Property Id="ARPNOMODIFY" Value="1" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+
+      <Dialog Id="SlimdeoWelcome" Width="420" Height="236" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Artwork" Type="Bitmap" X="0" Y="0" Width="130" Height="236" Text="SlimdeoArtwork" />
+        <Control Id="Heading" Type="Text" X="150" Y="30" Width="245" Height="30" NoPrefix="yes"
+                 Text="{\SlimdeoHeading}!(loc.SlimdeoWelcome)" />
+        <Control Id="Description" Type="Text" X="151" Y="76" Width="238" Height="67" NoPrefix="yes"
+                 Text="!(loc.SlimdeoWelcomeDescription)" />
+        <Control Id="Install" Type="PushButton" X="246" Y="198" Width="76" Height="22" Default="yes"
+                 Text="!(loc.SlimdeoInstall)">
+          <Publish Event="EndDialog" Value="Return"><![CDATA[OutOfDiskSpace <> 1]]></Publish>
+          <Publish Event="SpawnDialog" Value="SlimdeoDiskFull">OutOfDiskSpace = 1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="331" Y="198" Width="75" Height="22" Cancel="yes"
+                 Text="!(loc.SlimdeoCancel)">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoProgress" Width="420" Height="236" Title="!(loc.SlimdeoTitle)" Modeless="yes">
+        <Control Id="Artwork" Type="Bitmap" X="0" Y="0" Width="130" Height="236" Text="SlimdeoArtwork" />
+        <Control Id="Heading" Type="Text" X="150" Y="30" Width="245" Height="30" NoPrefix="yes"
+                 Text="{\SlimdeoHeading}!(loc.SlimdeoProgress)" />
+        <Control Id="Description" Type="Text" X="151" Y="76" Width="238" Height="35" NoPrefix="yes"
+                 Text="!(loc.SlimdeoProgressDescription)" />
+        <Control Id="Bar" Type="ProgressBar" X="151" Y="122" Width="238" Height="12"
+                 Text="!(loc.SlimdeoProgress)">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="331" Y="198" Width="75" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoCancel)">
+          <Publish Event="SpawnDialog" Value="SlimdeoCancelConfirm">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoReady" Width="420" Height="236" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Artwork" Type="Bitmap" X="0" Y="0" Width="130" Height="236" Text="SlimdeoArtwork" />
+        <Control Id="Heading" Type="Text" X="150" Y="30" Width="245" Height="30" NoPrefix="yes"
+                 Text="{\SlimdeoHeading}!(loc.SlimdeoReady)" />
+        <Control Id="Description" Type="Text" X="151" Y="76" Width="238" Height="50" NoPrefix="yes"
+                 Text="!(loc.SlimdeoReadyDescription)" />
+        <Control Id="Open" Type="PushButton" X="225" Y="198" Width="97" Height="22" Default="yes"
+                 Text="!(loc.SlimdeoOpen)">
+          <Publish Event="DoAction" Value="SlimdeoOpen" Order="1">1</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="2">1</Publish>
+        </Control>
+        <Control Id="Close" Type="PushButton" X="331" Y="198" Width="75" Height="22" Cancel="yes"
+                 Text="!(loc.SlimdeoClose)">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoCancelConfirm" Width="245" Height="96" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Question" Type="Text" X="15" Y="16" Width="216" Height="30"
+                 Text="!(loc.SlimdeoCancelQuestion)" />
+        <Control Id="Continue" Type="PushButton" X="49" Y="57" Width="84" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoContinue)">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Stop" Type="PushButton" X="141" Y="57" Width="89" Height="22"
+                 Text="!(loc.SlimdeoStop)">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoDiskFull" Width="245" Height="96" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Description" Type="Text" X="15" Y="14" Width="216" Height="35"
+                 Text="!(loc.SlimdeoDiskFull)" />
+        <Control Id="Close" Type="PushButton" X="154" Y="57" Width="76" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoClose)">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoFailed" Width="245" Height="96" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Description" Type="Text" X="15" Y="14" Width="216" Height="35"
+                 Text="!(loc.SlimdeoFailed)" />
+        <Control Id="Close" Type="PushButton" X="154" Y="57" Width="76" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoClose)">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoStopped" Width="245" Height="96" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Description" Type="Text" X="15" Y="14" Width="216" Height="35"
+                 Text="!(loc.SlimdeoStopped)" />
+        <Control Id="Close" Type="PushButton" X="154" Y="57" Width="76" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoClose)">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="SlimdeoFilesExtracted" Width="245" Height="96" Title="!(loc.SlimdeoTitle)">
+        <Control Id="Description" Type="Text" X="15" Y="14" Width="216" Height="35"
+                 Text="!(loc.SlimdeoFilesExtracted)" />
+        <Control Id="Close" Type="PushButton" X="154" Y="57" Width="76" Height="22" Default="yes" Cancel="yes"
+                 Text="!(loc.SlimdeoClose)">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <Show Dialog="SlimdeoWelcome" After="CostFinalize">NOT Installed</Show>
+        <Show Dialog="SlimdeoProgress" Before="ExecuteAction">NOT REMOVE</Show>
+        <Show Dialog="SlimdeoReady" OnExit="success">NOT REMOVE</Show>
+        <Show Dialog="SlimdeoFailed" OnExit="error" />
+        <Show Dialog="SlimdeoStopped" OnExit="cancel" />
+      </InstallUISequence>
+      <AdminUISequence>
+        <Show Dialog="SlimdeoFilesExtracted" OnExit="success" />
+        <Show Dialog="SlimdeoFailed" OnExit="error" />
+        <Show Dialog="SlimdeoStopped" OnExit="cancel" />
+      </AdminUISequence>
+    </UI>
+  </Fragment>
+</Wix>
