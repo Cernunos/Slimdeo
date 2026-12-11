@@ -224,16 +224,14 @@ final class Messages {
 
     String analysisDetails(Estimate estimate, int target) {
         if (estimate.error().isPresent()) {
-            return String.join("\n", text("analysis.title"), "", analysisError(estimate.error().orElseThrow()),
-                    "", text("analysis.unmeasured"));
+            return analysisError(estimate.error().orElseThrow()) + "\n\n" + text("analysis.unmeasured");
         }
         Av1Analysis analysis = estimate.analysis().orElseThrow();
+        String score = format("analysis.score", formatScore(analysis.sampledVmaf(), 6));
+        String threshold = format("conversion.result.target", target);
         var lines = new ArrayList<>(List.of(
-                text("analysis.title"),
                 text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
-                "",
-                format("conversion.result.target", target),
-                format("analysis.score", formatScore(analysis.sampledVmaf(), 6)),
+                score + "  ·  " + threshold,
                 format("analysis.estimate", analysis.estimatedVideoBytes().isPresent()
                         ? fileSize(analysis.estimatedVideoBytes().getAsLong()) : text("analysis.unavailable")),
                 format("analysis.sourceSize", fileSize(analysis.sourceBytes())),

@@ -123,8 +123,8 @@ class MessagesTest {
         var english = new Messages(Locale.ROOT);
 
         String report = french.analysisDetails(estimate, 95);
-        assertTrue(report.startsWith("Analyse sur extraits\n"));
-        assertTrue(report.contains("Score VMAF sur extraits  96,123 points"));
+        assertTrue(report.startsWith("Cible atteinte sur les extraits.\n"
+                + "Score VMAF sur extraits  96,123 points  ·  Cible VMAF  95 points\n"));
         assertTrue(report.contains("Taille vidéo estimée hors audio  1,5 Mio"));
         assertTrue(report.contains("Recherche sur extraits  ·  0:00:02,700  ·  Temporaires, maximum observé  2 Kio"));
         assertTrue(report.contains("Indisponible"));
@@ -170,8 +170,7 @@ class MessagesTest {
         var english = new Messages(Locale.ENGLISH);
 
         String report = french.analysisDetails(estimate, 95);
-        assertTrue(report.startsWith("Analyse sur extraits\n"));
-        assertTrue(report.contains("Format de pixels détecté  yuvj420p"));
+        assertTrue(report.startsWith("Format de pixels détecté  yuvj420p"));
         assertTrue(report.contains("yuv420p (4:2:0 en 8 bits)"));
         assertTrue(report.contains("VMAF et taille estimée  indisponibles"));
         assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuvj420p"));
