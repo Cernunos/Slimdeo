@@ -8,6 +8,8 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
@@ -20,12 +22,24 @@ public final class ConvertAv1Batch {
 
     /**
      * The index refers to the original plan, including blocked entries. A running update carries the
-     * current step. Terminal updates may carry a verified result or a reason for failure.
+     * current step, its measured fraction when available, and the number of the current attempt.
+     * Terminal updates may carry a verified result or a reason for failure.
      */
     public record Update(int index, State state, Optional<ConvertAv1.Step> step,
-                         Optional<Av1ConversionResult> result, Optional<IOException> error) {
+                         Optional<Av1ConversionResult> result, Optional<IOException> error,
+                         OptionalDouble progress, OptionalInt attempt) {
+        public Update(int index, State state, Optional<ConvertAv1.Step> step,
+                      Optional<Av1ConversionResult> result, Optional<IOException> error) {
+            this(index, state, step, result, error, OptionalDouble.empty(), OptionalInt.empty());
+        }
+
         private static Update step(int index, ConvertAv1.Step step) {
             return new Update(index, State.RUNNING, Optional.of(step), Optional.empty(), Optional.empty());
+        }
+
+        private static Update progress(int index, ConvertAv1.Progress update) {
+            return new Update(index, State.RUNNING, Optional.of(update.step()), Optional.empty(), Optional.empty(),
+                    update.fraction(), update.attempt());
         }
 
         private static Update result(int index, Av1ConversionResult result) {
@@ -149,9 +163,9 @@ public final class ConvertAv1Batch {
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
         var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, step -> {
-            if (step != ConvertAv1.Step.VALIDATING) {
-                updates.accept(Update.step(index, step));
+        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, progress -> {
+            if (progress.step() != ConvertAv1.Step.VALIDATING) {
+                updates.accept(Update.progress(index, progress));
             }
         }, recording.observe(index, source, tools), tools);
     }

@@ -253,6 +253,32 @@ class DurableAv1BatchTest {
     }
 
     @Test
+    void restoresTheSpecificSourceRefusalAfterReopeningTheLot() throws Exception {
+        var fixture = new Fixture();
+        var refusal = UnsupportedSourceException.Reason.TIMECODE_TRACK;
+        var verifier = new Av1Verifier() {
+            @Override
+            public Duration validateSource(Path source, Path directory) throws IOException {
+                throw new UnsupportedSourceException(refusal, "The input has a dedicated timecode track.");
+            }
+
+            @Override
+            public PublicationEvidence verify(Path source, Path candidate, Path directory) {
+                throw new AssertionError("A source refused during validation must never reach verification");
+            }
+        };
+        fixture.controller(Cut.NONE, Fixture::completeTools, verifier).start(fixture.plan, 95, update -> { });
+
+        var restored = fixture.controller(Cut.NONE).restore().orElseThrow().updates().getFirst();
+
+        assertEquals(State.REJECTED, restored.state());
+        assertEquals(refusal, assertInstanceOf(UnsupportedSourceException.class, restored.error().orElseThrow()).reason());
+        assertEquals(0, fixture.encoder.encodes);
+        assertFalse(Files.exists(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @Test
     void rechecksToolsOnceAndLeavesUnrelatedOutcomesIntact() throws Exception {
         var fixture = new Fixture();
         var inputs = new ArrayList<Path>();
@@ -268,7 +294,7 @@ class DurableAv1BatchTest {
         var published = new StoredRow(Phase.PUBLISHED, Optional.of(result), Optional.empty(),
                 Optional.of(fixture.files.sha256(verified)), Optional.empty());
         var refused = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.of(StoredRow.UNSUPPORTED));
+                Optional.of("UNSUPPORTED_SOURCE"));
         var conflict = new StoredRow(Phase.CONFLICT, Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.of(StoredRow.EXISTS));
         var changed = new StoredRow(Phase.FAILED, Optional.empty(), Optional.empty(), Optional.empty(),
@@ -295,6 +321,9 @@ class DurableAv1BatchTest {
         assertEquals(List.of(State.NOT_RUN, State.NOT_RUN, State.NOT_RUN, State.NOT_RUN, State.NOT_RUN,
                 State.PUBLISHED, State.REJECTED, State.CONFLICT, State.FAILED),
                 unlocked.updates().stream().map(Update::state).toList());
+        var legacyRefusal = assertInstanceOf(UnsupportedSourceException.class,
+                unlocked.updates().get(6).error().orElseThrow());
+        assertEquals(UnsupportedSourceException.Reason.UNKNOWN, legacyRefusal.reason());
         try (var locked = store.open()) {
             assertEquals(unchanged, locked.load().orElseThrow().rows().subList(5, 9));
         }
@@ -327,8 +356,12 @@ class DurableAv1BatchTest {
         }
 
         DurableAv1Batch controller(Cut cut, EncodingToolsProbe tools) {
+            return controller(cut, tools, new Verifier());
+        }
+
+        DurableAv1Batch controller(Cut cut, EncodingToolsProbe tools, Av1Verifier verifier) {
             var workspace = new LocalConversionWorkspace();
-            var converter = new ConvertAv1(encoder, new Verifier(), (input, destination) ->
+            var converter = new ConvertAv1(encoder, verifier, (input, destination) ->
                     new StagingWithCut(workspace.open(input, destination), cut), tools);
             return new DurableAv1Batch(new ConvertAv1Batch(converter, files), files,
                     path -> new VideoInfo("ffv1", 320, 180, "yuv420p", Optional.of(Duration.ofSeconds(2)), Files.size(path)),

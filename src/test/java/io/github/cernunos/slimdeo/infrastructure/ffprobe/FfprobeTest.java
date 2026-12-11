@@ -4,11 +4,14 @@ package io.github.cernunos.slimdeo.infrastructure.ffprobe;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -28,21 +31,59 @@ class FfprobeTest {
         VideoInfo info = parse("""
                 <ffprobe>
                     <streams>
-                        <stream codec_name="h264" width="1920" height="1080" pix_fmt="yuv420p"/>
+                        <stream codec_type="video" codec_name="h264" width="1920" height="1080" pix_fmt="yuv420p"/>
                     </streams>
                     <format duration="5.125000"/>
                 </ffprobe>
                 """);
 
-        assertEquals(new VideoInfo("h264", 1920, 1080, "yuv420p",
-                Optional.of(Duration.ofMillis(5125)), 1234), info);
+        assertEquals("h264", info.codec());
+        assertEquals(1920, info.width());
+        assertEquals(1080, info.height());
+        assertEquals("yuv420p", info.pixelFormat());
+        assertEquals(Optional.of(Duration.ofMillis(5125)), info.duration());
+        assertEquals(1234, info.fileSizeBytes());
+    }
+
+    @Test
+    void reportsCameraTrackTypesClockAndColorConditionWithoutSelectingTheCoverAsVideo() throws IOException {
+        VideoInfo info = parse("""
+                <ffprobe>
+                    <streams>
+                        <stream codec_type="video" codec_name="mjpeg" width="40" height="40">
+                            <disposition attached_pic="1"/>
+                        </stream>
+                        <stream codec_type="video" codec_name="h264" width="3840" height="2160" pix_fmt="yuv420p"
+                                avg_frame_rate="50/1" field_order="progressive" color_transfer="bt709">
+                            <side_data_list><side_data side_data_type="Display Matrix"/></side_data_list>
+                        </stream>
+                        <stream codec_type="audio" codec_name="pcm_s16le" channels="2" sample_rate="48000"
+                                bits_per_sample="16"/>
+                        <stream codec_type="data" codec_tag_string="tmcd"/>
+                    </streams>
+                    <chapters><chapter id="0"/></chapters>
+                    <format duration="906.240000"/>
+                </ffprobe>
+                """);
+
+        assertEquals("h264", info.codec());
+        assertEquals(3840, info.width());
+        var details = info.details().orElseThrow();
+        assertEquals(Optional.of(BigDecimal.valueOf(50)), details.averageFrameRate());
+        assertEquals("progressive", details.fieldOrder());
+        assertEquals("bt709", details.transfer());
+        assertEquals(List.of("Display Matrix"), details.videoSideData());
+        assertEquals(4, details.tracks().size());
+        assertEquals(OptionalInt.of(48000), details.tracks().get(2).sampleRate());
+        assertEquals("tmcd", details.tracks().getLast().tag());
+        assertEquals(1, details.chapterCount());
     }
 
     @Test
     void leavesUnavailableDurationEmpty() throws IOException {
         VideoInfo info = parse("""
                 <ffprobe>
-                    <streams><stream codec_name="av1" width="640" height="480"/></streams>
+                    <streams><stream codec_type="video" codec_name="av1" width="640" height="480"/></streams>
                     <format duration="N/A"/>
                 </ffprobe>
                 """);
@@ -66,7 +107,7 @@ class FfprobeTest {
     void rejectsABadFrameSize() {
         assertThrows(IOException.class, () -> parse("""
                 <ffprobe>
-                    <streams><stream codec_name="av1" width="0" height="480"/></streams>
+                    <streams><stream codec_type="video" codec_name="av1" width="0" height="480"/></streams>
                 </ffprobe>
                 """));
     }
@@ -109,8 +150,15 @@ class FfprobeTest {
 
         VideoInfo info = new Ffprobe().inspect(video);
 
-        assertEquals(new VideoInfo("mpeg4", 128, 72, "yuv420p",
-                Optional.of(Duration.ofMillis(400)), source.length), info);
+        assertEquals("mpeg4", info.codec());
+        assertEquals(128, info.width());
+        assertEquals(72, info.height());
+        assertEquals("yuv420p", info.pixelFormat());
+        assertEquals(Optional.of(Duration.ofMillis(400)), info.duration());
+        assertEquals(source.length, info.fileSizeBytes());
+        var details = info.details().orElseThrow();
+        assertEquals(Optional.of(BigDecimal.valueOf(25)), details.averageFrameRate());
+        assertEquals("video", details.tracks().getFirst().type());
         assertArrayEquals(source, Files.readAllBytes(video));
     }
 

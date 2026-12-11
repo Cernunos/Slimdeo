@@ -10,10 +10,10 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
 class FfmpegAudioIntegrationTest {
@@ -32,7 +32,7 @@ class FfmpegAudioIntegrationTest {
         var refusal = assertThrows(UnsupportedSourceException.class,
                 () -> FfmpegAudio.encodingArguments(source, directory, AudioMode.AUTO, TIMEOUT));
 
-        assertTrue(refusal.getMessage().contains("clip"));
+        assertEquals(Reason.AUDIO_CLIPPING, refusal.reason());
         assertEquals(List.of("-c:a", "copy"),
                 FfmpegAudio.encodingArguments(source, directory, AudioMode.COPY, TIMEOUT));
     }
@@ -44,7 +44,8 @@ class FfmpegAudioIntegrationTest {
                 "-f", "lavfi", "-i", "sine=frequency=770:sample_rate=48000:duration=0.3",
                 "-c:a", "pcm_s32le", source.toString()), TIMEOUT);
 
-        assertThrows(UnsupportedSourceException.class,
+        var refusal = assertThrows(UnsupportedSourceException.class,
                 () -> FfmpegAudio.encodingArguments(source, directory, AudioMode.FLAC, TIMEOUT));
+        assertEquals(Reason.UNSUPPORTED_AUDIO_FORMAT, refusal.reason());
     }
 }

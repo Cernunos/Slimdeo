@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.Set;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Qualifies a transcoded track against the samples and timeline presented by its source. */
@@ -48,7 +49,8 @@ final class FfmpegAudio {
         requireTranscodable(audio, mode);
         Signal signal = inspect(source, directory, audio, isAac(audio), timeout);
         if (signal == null) {
-            throw new UnsupportedSourceException("The audio start, end or sample sequence is inconsistent.");
+            throw new UnsupportedSourceException(Reason.INVALID_AUDIO_TIMELINE,
+                    "The audio start, end or sample sequence is inconsistent.");
         }
         if (isAac(audio)) {
             requireNoClipping(source, directory, signal, timeout);
@@ -76,11 +78,13 @@ final class FfmpegAudio {
         }
         if (!PCM_CODECS.contains(codec) && !isAac(audio)
                 && !("flac".equals(codec) && positive(audio, "bits_per_raw_sample") <= 24)) {
-            throw new UnsupportedSourceException("Audio conversion supports AAC and integer PCM or FLAC up to 24 bits.");
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_AUDIO_FORMAT,
+                    "Audio conversion supports AAC and integer PCM or FLAC up to 24 bits.");
         }
         int channels = positive(audio, "channels");
         if (!validLayout(layout(audio, channels), channels) || (mode == AudioMode.PCM && channels > 2)) {
-            throw new UnsupportedSourceException("Choose FLAC with a supported channel layout, or copy the original track. PCM output supports mono and stereo.");
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_AUDIO_CHANNELS,
+                    "Choose FLAC with a supported channel layout, or copy the original track. PCM output supports mono and stereo.");
         }
     }
 
@@ -248,7 +252,8 @@ final class FfmpegAudio {
                         observed = true;
                         String value = line.substring(PEAK_KEY.length());
                         if (!"-inf".equals(value) && new BigDecimal(value).signum() > 0) {
-                            throw new UnsupportedSourceException("AAC peaks above full scale would clip when converted to 24-bit audio.");
+                            throw new UnsupportedSourceException(Reason.AUDIO_CLIPPING,
+                                    "AAC peaks above full scale would clip when converted to 24-bit audio.");
                         }
                     }
                 }

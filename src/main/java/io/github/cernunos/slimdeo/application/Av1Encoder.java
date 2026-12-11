@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 
 public interface Av1Encoder {
@@ -39,6 +40,12 @@ public interface Av1Encoder {
             throw new UnsupportedSourceException("This encoder only supports copying audio.");
         }
         encode(source, candidate, crf);
+    }
+
+    /** Reports encoded video frames when the encoder makes this measurement available. */
+    default void encode(Path source, Path candidate, int crf, AudioMode audioMode, LongConsumer encodedFrames)
+            throws IOException, InterruptedException {
+        encode(source, candidate, crf, audioMode);
     }
 
     @FunctionalInterface

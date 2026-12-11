@@ -23,6 +23,7 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.ProgressBar;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.FlowPane;
@@ -64,6 +65,7 @@ public final class SlimdeoView {
     private final PauseTransition previewDelay = new PauseTransition(javafx.util.Duration.millis(250));
     private final CheckBox recursive = new CheckBox();
     private final Label feedback = new Label();
+    private final ProgressBar phaseProgress = new ProgressBar();
     private final Label importProblem = new Label();
     private final Button addFiles = new Button();
     private final Button remove = new Button();
@@ -238,7 +240,7 @@ public final class SlimdeoView {
         return new HBox(8, remove, clear, refresh);
     }
 
-    private HBox runControls() {
+    private VBox runControls() {
         feedback.setId("batch-feedback");
         feedback.setWrapText(true);
         feedback.setMinWidth(0);
@@ -268,7 +270,10 @@ public final class SlimdeoView {
         List.of(cancel, reload, resume, analyze, start).forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
         var controls = new HBox(10, feedback, cancel, reload, resume, analyze, start);
         controls.setAlignment(Pos.CENTER_LEFT);
-        return controls;
+        phaseProgress.setId("batch-phase-progress");
+        phaseProgress.setMaxWidth(Double.MAX_VALUE);
+        phaseProgress.setAccessibleText(messages.text("batch.progress.accessible"));
+        return new VBox(6, phaseProgress, controls);
     }
 
     private void installDropTarget() {
@@ -426,6 +431,7 @@ public final class SlimdeoView {
         var audioMode = settings.audioMode();
         clearAnalysis();
         runningAnalysis = true;
+        phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         cancel.setDisable(false);
         feedback.setText(messages.text("analysis.starting"));
         importProblem.setText("");
@@ -477,13 +483,15 @@ public final class SlimdeoView {
 
     private void runBatch(BatchPlan plan, List<Update> previous, BatchRun.Work work) {
         runningBatch = true;
+        phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         cancel.setDisable(false);
         feedback.setText(messages.text("batch.starting"));
         importProblem.setText("");
 
         var run = new BatchRun(plan, previous, messages, rows::update, progress -> {
             if (!cancel.isDisabled()) {
-                feedback.setText(progress);
+                feedback.setText(progress.text());
+                phaseProgress.setProgress(progress.fraction().orElse(ProgressBar.INDETERMINATE_PROGRESS));
             }
         });
         startOperation(run.start(work), done -> {
@@ -662,6 +670,7 @@ public final class SlimdeoView {
         show(analyze, drafting && queueAvailable && !runningAnalysis);
         cancel.setText(messages.text(runningAnalysis ? "analysis.cancel" : "batch.cancel"));
         show(cancel, runningBatch || runningAnalysis);
+        show(phaseProgress, runningBatch || runningAnalysis);
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);

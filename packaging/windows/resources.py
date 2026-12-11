@@ -5,6 +5,7 @@
 from pathlib import Path
 import struct
 from xml.sax.saxutils import escape
+import xml.etree.ElementTree as ET
 
 from icon import pixel as icon_pixel, rounded_rectangle
 
@@ -15,6 +16,7 @@ ILLUSTRATION_HEIGHT = 472
 NAVY = (14, 25, 45)
 BLUE = (31, 58, 93)
 MINT = (127, 246, 209)
+LOCALIZATION = "http://schemas.microsoft.com/wix/2006/localization"
 
 
 def blend(start, end, amount):
@@ -66,9 +68,40 @@ def write_bitmap(path, width, height, color_at):
     path.write_bytes(file_header + image_header + pixels)
 
 
-def prepare_windows_resources(directory, language="fr"):
-    if language not in ("fr", "en"):
-        raise ValueError(f"Unsupported Slimdeo installer language: {language}")
+def installer_strings(language):
+    translation = ET.parse(TEMPLATES / f"setup-{language}.wxl").getroot()
+    return {element.attrib["Id"]: element.text for element in translation.findall(f"{{{LOCALIZATION}}}String")}
+
+
+def add_localization(template, output):
+    english, french = installer_strings("en"), installer_strings("fr")
+    if english.keys() != french.keys():
+        raise ValueError("The Windows installer needs both translations for every string.")
+    translations = ET.Element("WixLocalization", {
+        "xmlns": LOCALIZATION, "Culture": "en-us", "Codepage": "1252",
+    })
+    actions = []
+    for label in english:
+        ET.SubElement(translations, "String", {"Id": f"{label}En"}).text = english[label]
+        ET.SubElement(translations, "String", {"Id": f"{label}Fr"}).text = french[label]
+        actions.append(f'<Property Id="{label}" Value="!(loc.{label}En)" />')
+        actions.append(f'<CustomAction Id="Set{label}Fr" Property="{label}" Value="!(loc.{label}Fr)" />')
+    ET.ElementTree(translations).write(output, encoding="utf-8", xml_declaration=True)
+
+    # End the translation actions before costing, which precedes the welcome dialog.
+    before = "CostInitialize"
+    sequence = []
+    for label in reversed(english):
+        setter = f"Set{label}Fr"
+        sequence.append(f'<Custom Action="{setter}" Before="{before}">SLIMDEO_WIZARD_LANGUAGE = "fr"</Custom>')
+        before = setter
+    sequence.append(f'<Custom Action="SlimdeoDetectLanguage" Before="{before}">'
+                    'SLIMDEO_WIZARD_LANGUAGE &lt;&gt; "fr" AND SLIMDEO_WIZARD_LANGUAGE &lt;&gt; "en"</Custom>')
+    return template.replace("<!-- @SLIMDEO_LOCALIZED_PROPERTIES@ -->", "\n    ".join(actions)).replace(
+        "<!-- @SLIMDEO_LANGUAGE_SEQUENCE@ -->", "\n        ".join(reversed(sequence)))
+
+
+def prepare_windows_resources(directory, language_detector):
     directory = directory.resolve()
     directory.mkdir()
     artwork = directory / "slimdeo-install.bmp"
@@ -76,9 +109,9 @@ def prepare_windows_resources(directory, language="fr"):
     write_bitmap(artwork, ILLUSTRATION_WIDTH, ILLUSTRATION_HEIGHT, artwork_color)
     write_bitmap(banner, 493, 58, files_in_use_banner_color)
     template = (TEMPLATES / "ui.wxf").read_text(encoding="utf-8")
-    for token, path in (("@SLIMDEO_ARTWORK@", artwork), ("@SLIMDEO_BANNER@", banner)):
+    for token, path in (("@SLIMDEO_ARTWORK@", artwork), ("@SLIMDEO_BANNER@", banner),
+                        ("@SLIMDEO_LANGUAGE_DETECTOR@", language_detector.resolve(strict=True))):
         template = template.replace(token, escape(str(path).replace("$", "$$"), {'"': "&quot;"}))
+    template = add_localization(template, directory / "SlimdeoSetup.wxl")
     (directory / "ui.wxf").write_text(template, encoding="utf-8")
-    language_file = (TEMPLATES / f"setup-{language}.wxl").read_text(encoding="utf-8")
-    (directory / "SlimdeoSetup.wxl").write_text(language_file, encoding="utf-8")
     return directory

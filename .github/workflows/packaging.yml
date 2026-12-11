@@ -155,7 +155,14 @@ jobs:
       - name: Qualify the exact EXE on Windows x64
         run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-windows
 
-      - name: Inspect the native Windows welcome dialog when a test desktop is available
+      - name: Check that the installer chooses the Windows display language
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $setup = Get-ChildItem target/beta-build/installers -Filter '*.exe'
+          .\packaging\windows\qualify_ui.ps1 -Installer $setup.FullName -Screenshot target/slimdeo-beta-windows/installateur-systeme.png
+
+      - name: Inspect the French welcome dialog of the same EXE
         shell: powershell
         continue-on-error: true
         run: |

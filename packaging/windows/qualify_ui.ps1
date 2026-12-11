@@ -4,7 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Installer,
-    [ValidateSet('fr', 'en')] [string] $Language = 'fr',
+    [ValidateSet('auto', 'fr', 'en')] [string] $Language = 'auto',
     [string] $Screenshot
 )
 
@@ -130,7 +130,16 @@ if (@(Get-RegisteredSlimdeo).Count -ne 0) {
     throw 'The interactive cancellation check needs a desktop without a Slimdeo installation.'
 }
 
-[xml]$strings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot "setup-$Language.wxl")
+$expectedLanguage = $Language
+$launch = @{ FilePath = $package.FullName; PassThru = $true }
+if ($Language -eq 'auto') {
+    $currentLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+    $expectedLanguage = if ($currentLanguage -eq 'fr') { 'fr' } else { 'en' }
+} else {
+    $launch.ArgumentList = "SLIMDEO_WIZARD_LANGUAGE=$Language"
+}
+
+[xml]$strings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot "setup-$expectedLanguage.wxl")
 $labels = @{}
 foreach ($entry in $strings.WixLocalization.String) { $labels[$entry.Id] = $entry.InnerText }
 $hash = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
@@ -141,9 +150,15 @@ if ((Test-Path -LiteralPath $installedLauncher) -or (Test-Path -LiteralPath $des
 }
 $session = (Get-Process -Id $PID).SessionId
 $launchTime = [DateTime]::Now
-$started = Start-Process -FilePath $package.FullName -PassThru
+$log = $null
+$started = $null
 $cancelled = $false
 try {
+    if ($Language -eq 'auto') {
+        $log = [IO.Path]::GetTempFileName()
+        $launch.ArgumentList = @('/L*V', ('"{0}"' -f $log))
+    }
+    $started = Start-Process @launch
     $welcome = Wait-For { Get-SetupWindow } 'the Slimdeo installer window'
     $text = [Windows.Automation.ControlType]::Text
     $button = [Windows.Automation.ControlType]::Button
@@ -151,7 +166,7 @@ try {
     if (-not (Get-WizardControl $welcome $labels.SlimdeoWelcome $text) -or
             -not (Get-WizardControl $welcome $labels.SlimdeoWelcomeDescription $text) -or
             -not (Get-WizardControl $welcome $labels.SlimdeoInstall $button)) {
-        throw "The actual Slimdeo welcome dialog does not match the $Language translation."
+        throw "The actual Slimdeo welcome dialog does not match the $expectedLanguage translation."
     }
     if ($Screenshot) { Save-VerifiedScreenshot $welcome $Screenshot }
 
@@ -174,9 +189,12 @@ try {
     if ($hash -ne (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash) {
         throw 'The installer changed during qualification.'
     }
-    Write-Output "Verified the $Language welcome dialog and cancellation of $($package.Name), SHA-256 $hash."
+    if ($log -and -not (Select-String -Quiet -LiteralPath $log -Pattern "SLIMDEO_WIZARD_LANGUAGE.*\b$expectedLanguage\b")) {
+        throw 'Windows Installer did not record the language selected by Slimdeo.'
+    }
+    Write-Output "Verified the $expectedLanguage welcome dialog ($Language selection) and cancellation of $($package.Name), SHA-256 $hash."
 } finally {
-    if (-not $started.HasExited) {
+    if ($started -and -not $started.HasExited) {
         $window = Get-SetupWindow
         if ($window) {
             try {
@@ -187,5 +205,6 @@ try {
             $null = $started.CloseMainWindow()
         }
     }
-    $started.Dispose()
+    if ($started) { $started.Dispose() }
+    if ($log) { Remove-Item -LiteralPath $log }
 }

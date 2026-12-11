@@ -4,12 +4,67 @@ package io.github.cernunos.slimdeo.application;
 
 import java.io.IOException;
 import java.io.Serial;
+import java.util.Objects;
+import java.util.Optional;
 
 public final class UnsupportedSourceException extends IOException {
     @Serial
     private static final long serialVersionUID = 1L;
+    private static final String ISSUE = "UNSUPPORTED_SOURCE";
+
+    public enum Reason {
+        UNKNOWN,
+        NO_VIDEO,
+        NO_DECODABLE_FRAMES,
+        MULTIPLE_VIDEO_TRACKS,
+        MULTIPLE_AUDIO_TRACKS,
+        TIMECODE_TRACK,
+        CAMERA_METADATA_TRACK,
+        ADDITIONAL_TRACK,
+        CHAPTERS,
+        UNSUPPORTED_PIXEL_FORMAT,
+        UNSUPPORTED_COLOR_TRANSFER,
+        UNSUPPORTED_VIDEO_METADATA,
+        INTERLACED_VIDEO,
+        VIDEO_FORMAT_CHANGES,
+        UNSUPPORTED_FRAME_TIMING,
+        UNSUPPORTED_AUDIO_FORMAT,
+        UNSUPPORTED_AUDIO_CHANNELS,
+        INVALID_AUDIO_TIMELINE,
+        AUDIO_CLIPPING
+    }
+
+    private final Reason reason;
 
     public UnsupportedSourceException(String message) {
+        this(Reason.UNKNOWN, message);
+    }
+
+    public UnsupportedSourceException(Reason reason, String message) {
         super(message);
+        this.reason = Objects.requireNonNull(reason);
+    }
+
+    public Reason reason() {
+        return reason;
+    }
+
+    String issueCode() {
+        return reason == Reason.UNKNOWN ? ISSUE : ISSUE + "_" + reason.name();
+    }
+
+    static Optional<Reason> reasonForIssue(String code) {
+        if (ISSUE.equals(code)) {
+            return Optional.of(Reason.UNKNOWN);
+        }
+        String prefix = ISSUE + "_";
+        if (!code.startsWith(prefix)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Reason.valueOf(code.substring(prefix.length())));
+        } catch (IllegalArgumentException unknownReason) {
+            return Optional.empty();
+        }
     }
 }

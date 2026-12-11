@@ -11,8 +11,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.SourceStaging;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
@@ -27,6 +30,16 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
     public enum Step { VALIDATING, SAMPLING, ENCODING, VERIFYING, PUBLISHING }
+
+    record Progress(Step step, OptionalDouble fraction, OptionalInt attempt) {
+        static Progress stage(Step step) {
+            return new Progress(step, OptionalDouble.empty(), OptionalInt.empty());
+        }
+
+        static Progress attempt(Step step, int number) {
+            return new Progress(step, OptionalDouble.empty(), OptionalInt.of(number));
+        }
+    }
 
     public interface Observer {
         default void sourceIdentified(Optional<String> sourceSha256) throws IOException {
@@ -73,7 +86,7 @@ public final class ConvertAv1 {
 
     public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
                                         Consumer<Step> progress) throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, audioMode, progress, null, NO_OBSERVER, true);
+        return convert(source, destination, targetVmaf, audioMode, stagesOnly(progress), null, NO_OBSERVER, true);
     }
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
@@ -89,17 +102,17 @@ public final class ConvertAv1 {
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, AudioMode audioMode,
                                               Consumer<Step> progress, Observer observer)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, audioMode, progress, null, observer, false);
+        return convertAfterToolCheck(source, destination, targetVmaf, audioMode, stagesOnly(progress), observer, null);
     }
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, AudioMode audioMode,
-                                              Consumer<Step> progress, Observer observer, EncodingToolStatus status)
+                                              Consumer<Progress> progress, Observer observer, EncodingToolStatus status)
             throws IOException, InterruptedException {
         return convert(source, destination, targetVmaf, audioMode, progress, status, observer, false);
     }
 
     private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
-                                        Consumer<Step> progress, EncodingToolStatus status, Observer observer,
+                                        Consumer<Progress> progress, EncodingToolStatus status, Observer observer,
                                         boolean checkTools)
             throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
@@ -109,7 +122,7 @@ public final class ConvertAv1 {
             throw new ConversionPreflightException(Reason.INVALID_DESTINATION);
         }
 
-        report(progress, Step.VALIDATING);
+        report(progress, Progress.stage(Step.VALIDATING));
         Av1ConversionResult result = null;
         try (var costs = new StageCosts()) {
             costs.begin(Step.VALIDATING);
@@ -120,7 +133,7 @@ public final class ConvertAv1 {
                 observer.sourceIdentified(staging.sourceSha256());
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse);
-                reportStage(progress, costs, Step.SAMPLING);
+                reportStage(progress, costs, Progress.stage(Step.SAMPLING));
                 Selection selection = chooseSetting(input, inspected.duration(), staging, target, observer, reuse);
                 result = convertAndVerify(input, output, staging, selection.index(), target, audioMode, progress,
                         observer, inspected, costs);
@@ -244,16 +257,18 @@ public final class ConvertAv1 {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
-                                                  QualityTarget target, AudioMode audioMode, Consumer<Step> progress,
+                                                  QualityTarget target, AudioMode audioMode, Consumer<Progress> progress,
                                                   Observer observer, Av1Verifier.PreparedSource inspected, StageCosts costs)
             throws IOException, InterruptedException {
         int index = firstSetting;
         while (true) {
             int crf = CRF_SETTINGS.get(index);
             Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
-            reportStage(progress, costs, Step.ENCODING);
+            int attempt = index - firstSetting + 1;
+            var encoding = Progress.attempt(Step.ENCODING, attempt);
+            reportStage(progress, costs, encoding);
             long start = System.nanoTime();
-            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging, crf, audioMode,
+            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging, crf, audioMode, encoding,
                     progress, observer, start, inspected, costs);
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
             var score = evidence.measurement().map(VmafMeasurement::score);
@@ -274,7 +289,7 @@ public final class ConvertAv1 {
                     evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
                     evidence.outputAudioCodec());
             if (decision == PublicationDecision.ELIGIBLE) {
-                reportStage(progress, costs, Step.PUBLISHING);
+                reportStage(progress, costs, Progress.stage(Step.PUBLISHING));
                 observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
                 staging.checkSource();
                 checkCancelled();
@@ -285,20 +300,28 @@ public final class ConvertAv1 {
     }
 
     private PublicationEvidence encodeAndVerify(Path source, Path candidate, Staging staging, int crf,
-                                                 AudioMode audioMode, Consumer<Step> progress, Observer observer, long start,
-                                                 Av1Verifier.PreparedSource inspected, StageCosts costs)
+                                                 AudioMode audioMode, Progress encoding, Consumer<Progress> progress,
+                                                 Observer observer, long start, Av1Verifier.PreparedSource inspected,
+                                                 StageCosts costs)
             throws IOException, InterruptedException {
+        long frames = inspected.frameCount().orElse(0);
         try {
             staging.checkSourceIdentity();
-            encoder.encode(source, candidate, crf, audioMode);
+            if (frames > 0) {
+                encoder.encode(source, candidate, crf, audioMode, perFrame(encoding, frames, progress));
+            } else {
+                encoder.encode(source, candidate, crf, audioMode);
+            }
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, start, "ENCODING_ERROR", failure);
             throw failure;
         }
         try {
-            reportStage(progress, costs, Step.VERIFYING);
+            var verifying = Progress.attempt(Step.VERIFYING, encoding.attempt().orElseThrow());
+            reportStage(progress, costs, verifying);
             staging.checkSourceIdentity();
-            return inspected.verify(candidate);
+            return frames > 0 ? inspected.verify(candidate, perFrame(verifying, frames, progress))
+                    : inspected.verify(candidate);
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, start, "VERIFICATION_ERROR", failure);
             throw failure;
@@ -329,15 +352,39 @@ public final class ConvertAv1 {
         return Duration.ofNanos(System.nanoTime() - start);
     }
 
-    private static void report(Consumer<Step> progress, Step step) throws InterruptedException {
+    private static Consumer<Progress> stagesOnly(Consumer<Step> listener) {
+        return progress -> {
+            if (progress.fraction().isEmpty()) {
+                listener.accept(progress.step());
+            }
+        };
+    }
+
+    private static LongConsumer perFrame(Progress phase, long totalFrames, Consumer<Progress> listener) {
+        return new LongConsumer() {
+            private long lastReported = -1;
+
+            @Override
+            public void accept(long frames) {
+                if (frames >= 0 && frames <= totalFrames && frames > lastReported) {
+                    lastReported = frames;
+                    listener.accept(new Progress(phase.step(), OptionalDouble.of((double) frames / totalFrames),
+                            phase.attempt()));
+                }
+            }
+        };
+    }
+
+    private static void report(Consumer<Progress> listener, Progress progress) throws InterruptedException {
         checkCancelled();
-        progress.accept(step);
+        listener.accept(progress);
         checkCancelled();
     }
 
-    private static void reportStage(Consumer<Step> progress, StageCosts costs, Step step) throws InterruptedException {
-        costs.begin(step);
-        report(progress, step);
+    private static void reportStage(Consumer<Progress> listener, StageCosts costs, Progress progress)
+            throws InterruptedException {
+        costs.begin(progress.step());
+        report(listener, progress);
     }
 
     private static void checkCancelled() throws InterruptedException {

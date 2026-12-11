@@ -29,6 +29,8 @@ Before removing Slimdeo, you can clear its recorded queue and journal from **Att
 3. Optionally switch from a suffix to a naming template. For example, `{nom}-{codec}-{cible}-{index}` gives `Holidays-av1-97-1.mkv` at 97 VMAF points. The preview resolves the file names, including the fixed `.mkv` extension, before you approve them.
 4. Review the proposed paths and resolve any names that collide. The preview creates no output folders or videos. Starting the batch processes the ready rows one at a time. Each row shows its own progress and result, with the score and file sizes when available. You can stop the batch and keep the results already published.
 
+The progress bar shows the current stage. Encoding and the full-video VMAF comparison report a percentage based on video frames processed. During stages with no measured fraction, the bar shows activity. The counter reports completed videos in the batch.
+
 The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
 ## Estimate a batch before conversion
@@ -50,6 +52,8 @@ For a separate or portable state folder, launch the app with `--state-dir=<absol
 ## Supported media and quality report
 
 The current profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in MP4, MOV, Matroska or WebM, with at most one audio track. The compatibility tests cover synthetic H.264/AAC MP4, camera-like H.264/PCM MOV and Matroska media. HDR, 10-bit and 4:2:2 video, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
+
+**Inspect a video** shows declared frame rate, color properties and the individual tracks. For a refused conversion, the row shows the first compatibility check that failed. Timecode and camera metadata tracks need verified preservation in MKV before Slimdeo can accept these files. The declared color fields may omit proprietary camera metadata.
 
 | Audio | Behaviour |
 | --- | --- |
@@ -81,7 +85,7 @@ Install JDK 25 and add the folder containing `ffmpeg` and `ffprobe` to the `PATH
 
 On Windows, use `.\mvnw.cmd` in place of `./mvnw`. The first command runs unit and architecture tests. The second adds inspection tests. The third also runs full AV1 conversion tests on synthetic media and requires FFmpeg with `libsvtav1` and `libvmaf`. The last command opens the desktop application.
 
-Build the [private media payload](packaging/media/README.md) for your target. With JDK 25 and Python 3, run `python3 packaging/package.py --type deb --media-dir target/private-media-linux/payload` on Ubuntu or `python packaging/package.py --type exe --media-dir target/private-media-windows/payload` with WiX on Windows. The Windows wizard uses French by default and supports `--installer-language en`. The installer and application image are placed in `target/package` by default.
+Build the [private media payload](packaging/media/README.md) for your target. With JDK 25 and Python 3, run `python3 packaging/package.py --type deb --media-dir target/private-media-linux/payload` on Ubuntu or `python packaging/package.py --type exe --media-dir target/private-media-windows/payload` with WiX, MSVC x64 and the Windows SDK on Windows. The Windows wizard selects French or English from the display language, with English as the fallback. The installer and application image are placed in `target/package` by default.
 
 ## Project structure
 

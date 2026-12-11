@@ -13,9 +13,8 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
                         Optional<String> outputSha256, Optional<String> issue) {
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
     static final String EXISTS = "DESTINATION_EXISTS";
-    static final String UNSUPPORTED = "UNSUPPORTED_SOURCE";
     static final String OTHER = "CONVERSION_FAILED";
-    private static final Set<String> GENERAL_ISSUES = Set.of(EXISTS, UNSUPPORTED, OTHER);
+    private static final Set<String> GENERAL_ISSUES = Set.of(EXISTS, OTHER);
 
     public enum Phase { PENDING, RUNNING, PREPARED, PUBLISHED, REJECTED, CONFLICT, FAILED, INTERRUPTED, BLOCKED }
 
@@ -49,7 +48,8 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
     }
 
     private static boolean knownIssue(String code) {
-        return GENERAL_ISSUES.contains(code) || Arrays.stream(ConversionPreflightException.Reason.values())
+        return GENERAL_ISSUES.contains(code) || UnsupportedSourceException.reasonForIssue(code).isPresent()
+                || Arrays.stream(ConversionPreflightException.Reason.values())
                 .anyMatch(reason -> reason.name().equals(code));
     }
 

@@ -15,10 +15,13 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Verifier;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -33,7 +36,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
     private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
-    private static final String STREAM_FIELDS = "stream=codec_type,codec_name,time_base,r_frame_rate,field_order,"
+    private static final String STREAM_FIELDS = "stream=codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
             + "sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
             + ":stream_disposition:stream_side_data=side_data_type:chapter=id:format=format_name";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
@@ -65,9 +68,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Tracks tracks = readTracks(source, workDirectory);
         Row video = tracks.video();
         boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
-        if (!"yuv420p".equals(video.field("pix_fmt")) || !SDR_TRANSFERS.contains(video.field("color_transfer"))
-                || !progressive(video.field("field_order")) || !video.sideData().isEmpty()) {
-            throw new UnsupportedSourceException("The input must have a progressive SDR 8-bit 4:2:0 video track.");
+        if (!"yuv420p".equals(video.field("pix_fmt"))) {
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_PIXEL_FORMAT, "The input must use 8-bit 4:2:0 video.");
+        }
+        if (!SDR_TRANSFERS.contains(video.field("color_transfer"))) {
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_COLOR_TRANSFER,
+                    "The input declares a transfer characteristic outside the qualified SDR profile.");
+        }
+        if (!progressive(video.field("field_order"))) {
+            throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input must be progressive.");
+        }
+        if (!video.sideData().isEmpty()) {
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_VIDEO_METADATA,
+                    "The input has additional video signal metadata outside the qualified profile.");
         }
         if (tracks.audio().isPresent()) {
             Row audio = tracks.audio().orElseThrow();
@@ -81,7 +94,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         try (var frames = new ProbeRows(frameReport, "frame")) {
             Row first = frames.next();
             if (first == null) {
-                throw new UnsupportedSourceException("The input has no decodable video frames.");
+                throw new UnsupportedSourceException(Reason.NO_DECODABLE_FRAMES, "The input has no decodable video frames.");
             }
             long firstPts = first.number("pts");
             long index = 0;
@@ -90,18 +103,29 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 long duration = positiveDuration(frame);
                 BigDecimal start = time(frame.number("pts"), timeBase).subtract(time(firstPts, timeBase));
                 BigDecimal actualDuration = time(duration, timeBase);
-                if (!progressiveFrame(frame) || !geometry(frame).equals(geometry(video))
-                        || !color(frame, implicitLimitedRange).equals(color(video, implicitLimitedRange))
-                        || !videoFrameSideDataSupported(frame)
+                if (!"0".equals(frame.field("interlaced_frame"))) {
+                    throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input has interlaced frames.");
+                }
+                if (!geometry(frame).equals(geometry(video))
+                        || !color(frame, implicitLimitedRange).equals(color(video, implicitLimitedRange))) {
+                    throw new UnsupportedSourceException(Reason.VIDEO_FORMAT_CHANGES,
+                            "The picture format or color parameters change during the input.");
+                }
+                if (!videoFrameSideDataSupported(frame)) {
+                    throw new UnsupportedSourceException(Reason.UNSUPPORTED_VIDEO_METADATA,
+                            "The input frames have additional video signal metadata outside the qualified profile.");
+                }
+                if (!"0".equals(frame.field("repeat_pict"))
                         || !close(start, period.multiply(BigDecimal.valueOf(index)), tolerance)
                         || !close(actualDuration, period, tolerance)) {
-                    throw new UnsupportedSourceException("The input changes format or does not have a constant frame rate.");
+                    throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
+                            "The input frame timestamps or durations do not follow a constant cadence.");
                 }
                 end = start.add(actualDuration);
                 index++;
             }
             long nanos = end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
-            return new SourceInspection(tracks, frameReport, Duration.ofNanos(nanos));
+            return new SourceInspection(tracks, frameReport, Duration.ofNanos(nanos), index);
         } catch (ArithmeticException tooLong) {
             throw new IOException("The input duration cannot be represented", tooLong);
         }
@@ -116,11 +140,11 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
-        return verify(source, candidate, workDirectory, requestedAudio, Optional.empty());
+        return verify(source, candidate, workDirectory, requestedAudio, Optional.empty(), frames -> { });
     }
 
     private static PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio,
-                                              Optional<SourceInspection> inspection)
+                                              Optional<SourceInspection> inspection, LongConsumer progress)
             throws IOException, InterruptedException {
         long sourceBytes = Files.size(source);
         long candidateBytes = Files.size(candidate);
@@ -164,7 +188,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
                 MathContext.DECIMAL128);
         Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
-        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT, framePeriod);
+        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT, framePeriod,
+                alignment.frames(), progress);
         if (report.frameCount() != alignment.frames()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -191,20 +216,42 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             for (Row row; (row = rows.next()) != null; ) {
                 if ("format".equals(row.name())) {
                     matroska = row.field("format_name").startsWith("matroska");
-                } else if ("stream".equals(row.name()) && "video".equals(row.field("codec_type"))
-                        && video == null && !"1".equals(row.disposition().get("attached_pic"))) {
+                } else if ("chapter".equals(row.name())) {
+                    throw new UnsupportedSourceException(Reason.CHAPTERS,
+                            "The input contains chapters outside the qualified profile.");
+                } else if ("video".equals(row.field("codec_type"))
+                        && !"1".equals(row.disposition().get("attached_pic"))) {
+                    if (video != null) {
+                        throw new UnsupportedSourceException(Reason.MULTIPLE_VIDEO_TRACKS,
+                                "The input has more than one video track.");
+                    }
                     video = row;
-                } else if ("stream".equals(row.name()) && "audio".equals(row.field("codec_type")) && audio == null) {
+                } else if ("audio".equals(row.field("codec_type"))) {
+                    if (audio != null) {
+                        throw new UnsupportedSourceException(Reason.MULTIPLE_AUDIO_TRACKS,
+                                "The input has more than one audio track.");
+                    }
                     audio = row;
                 } else {
-                    throw new UnsupportedSourceException("This version accepts one video track and at most one audio track, without chapters.");
+                    throw unsupportedTrack(row);
                 }
             }
         }
         if (video == null) {
-            throw new UnsupportedSourceException("The input has no video track.");
+            throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
         }
         return new Tracks(video, Optional.ofNullable(audio), matroska);
+    }
+
+    private static UnsupportedSourceException unsupportedTrack(Row row) {
+        return switch (row.field("codec_tag_string")) {
+            case "tmcd" -> new UnsupportedSourceException(Reason.TIMECODE_TRACK,
+                    "The input has a dedicated timecode track.");
+            case "rtmd" -> new UnsupportedSourceException(Reason.CAMERA_METADATA_TRACK,
+                    "The input has a dedicated camera metadata track.");
+            default -> new UnsupportedSourceException(Reason.ADDITIONAL_TRACK,
+                    "The input has a track outside the qualified video and audio layout.");
+        };
     }
 
     private static Alignment compareFrames(Path originalReport, Path candidate, Path directory, Row original, Row converted)
@@ -406,7 +453,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private record Tracks(Row video, Optional<Row> audio, boolean matroska) { }
 
-    private record SourceInspection(Tracks tracks, Path frames, Duration duration) { }
+    private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount) { }
 
     private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, SourceInspection inspection)
             implements PreparedSource {
@@ -416,8 +463,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
 
         @Override
+        public OptionalLong frameCount() {
+            return OptionalLong.of(inspection.frameCount());
+        }
+
+        @Override
         public PublicationEvidence verify(Path candidate) throws IOException, InterruptedException {
-            return FfmpegAv1Verifier.verify(source, candidate, workDirectory, audioMode, Optional.of(inspection));
+            return verify(candidate, frames -> { });
+        }
+
+        @Override
+        public PublicationEvidence verify(Path candidate, LongConsumer progress) throws IOException, InterruptedException {
+            return FfmpegAv1Verifier.verify(source, candidate, workDirectory, audioMode, Optional.of(inspection), progress);
         }
     }
 

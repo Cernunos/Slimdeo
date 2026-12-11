@@ -42,6 +42,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,6 +52,23 @@ class Av1ConversionIntegrationTest {
     private static final int FULL_VIDEO_SECONDS = 4;
     @TempDir
     Path directory;
+
+    @Test
+    void reportsProgressOnTheJobThreadAndCanInterruptTheLiveProcess() throws Exception {
+        var caller = Thread.currentThread();
+        try {
+            assertThrows(InterruptedException.class, () -> MediaCommands.runReportingFrames(directory, List.of(
+                    "ffmpeg", "-v", "error", "-nostdin", "-re", "-f", "lavfi", "-i", TEST_PATTERN,
+                    "-frames:v", "100", "-f", "null", "-"), Duration.ofSeconds(30), frames -> {
+                assertSame(caller, Thread.currentThread());
+                if (frames > 0 && frames < 100) {
+                    caller.interrupt();
+                }
+            }));
+        } finally {
+            Thread.interrupted();
+        }
+    }
 
     @Test
     void analyzesDraftSourcesWithoutOpeningTheirDestinationsAndKeepsEvidenceSeparate() throws Exception {
@@ -99,7 +117,8 @@ class Av1ConversionIntegrationTest {
                 false, "-av1"));
         var runner = new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files);
 
-        new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state)).start(plan, 97, update -> { });
+        var updates = new ArrayList<Update>();
+        new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state)).start(plan, 97, updates::add);
         var restarted = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state));
         var report = restarted.restore().orElseThrow().updates().getFirst().result().orElseThrow();
         restarted.export(export);
@@ -111,6 +130,13 @@ class Av1ConversionIntegrationTest {
                 report.costs().stream().map(StageCost::step).toList());
         assertTrue(report.costs().stream().allMatch(cost -> !cost.elapsed().isZero()
                 && cost.observedTemporaryBytes().orElseThrow() >= 0));
+        for (Step step : List.of(Step.ENCODING, Step.VERIFYING)) {
+            var measured = updates.stream().filter(update -> update.step().orElse(null) == step
+                    && update.progress().isPresent()).toList();
+            assertFalse(measured.isEmpty());
+            assertEquals(1.0, measured.getLast().progress().orElseThrow());
+            assertTrue(measured.stream().allMatch(update -> update.attempt().orElseThrow() == 1));
+        }
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
         String csv = Files.readString(export);
         assertTrue(csv.contains("\"target_vmaf\""));
