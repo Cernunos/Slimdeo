@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,8 @@ import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StageCost;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -221,6 +225,46 @@ class MessagesTest {
         assertEquals("Vérification de la vidéo entière…", french.batchUpdate(running));
         assertEquals("Cette destination existe déjà. Choisis un nouveau nom de fichier.", french.batchUpdate(conflict));
         assertEquals("Non lancée", french.batchUpdate(pending));
+    }
+
+    @Test
+    void showsTheMeasuredFractionAndAttemptOnlyWhenAvailable() {
+        var french = new Messages(Locale.FRENCH);
+        var measured = new Update(0, State.RUNNING, Optional.of(Step.ENCODING), Optional.empty(),
+                Optional.empty(), OptionalDouble.of(0.479), OptionalInt.of(2));
+        var unmeasured = new Update(0, State.RUNNING, Optional.of(Step.VERIFYING), Optional.empty(), Optional.empty());
+
+        assertTrue(french.phaseProgress(measured).contains("Tentative 2"));
+        assertTrue(french.phaseProgress(measured).contains("47"));
+        assertTrue(new Messages(Locale.ENGLISH).phaseProgress(measured).contains("47%"));
+        assertFalse(french.phaseProgress(unmeasured).contains("%"));
+    }
+
+    @Test
+    void translatesEverySpecificMediaRefusalAndExplainsTimecodeInTheResult() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        for (var reason : UnsupportedSourceException.Reason.values()) {
+            var failure = new UnsupportedSourceException(reason, null);
+            assertFalse(french.conversionError(failure).isBlank(), reason.name());
+            assertNotEquals(english.conversionError(failure), french.conversionError(failure), reason.name());
+        }
+        var timecode = new UnsupportedSourceException(UnsupportedSourceException.Reason.TIMECODE_TRACK, null);
+        assertTrue(french.conversionError(timecode).contains("piste de timecode"));
+    }
+
+    @Test
+    void reportsTheTrackInventoryAndDeclaredColorInTheInspector() {
+        var details = new VideoInfo.Details("High", Optional.of(BigDecimal.valueOf(50)), "progressive", "", "bt709",
+                "", "tv", List.of(), List.of(new VideoInfo.Track("data", "", "tmcd", OptionalInt.empty(),
+                OptionalInt.empty(), OptionalInt.empty())), 0);
+        var video = new VideoInfo("h264", 3840, 2160, "yuv420p", Optional.of(Duration.ofSeconds(2)), 1000,
+                Optional.of(details));
+        String report = new Messages(Locale.FRENCH).videoInformation(video);
+
+        assertTrue(report.contains("50 images/s"));
+        assertTrue(report.contains("Transfert bt709"));
+        assertTrue(report.contains("Données  tmcd"));
     }
 
     @Test

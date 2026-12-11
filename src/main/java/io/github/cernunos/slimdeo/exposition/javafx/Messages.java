@@ -29,6 +29,8 @@ import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.application.VideoInfo.Details;
+import io.github.cernunos.slimdeo.application.VideoInfo.Track;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
@@ -71,12 +73,61 @@ final class Messages {
         String duration = video.duration().map(this::formatDuration)
                 .orElseGet(() -> text("report.unknownDuration"));
         String pixels = video.pixelFormat().isBlank() ? text("report.unknownPixelFormat") : video.pixelFormat();
-        return String.join("\n",
+        var lines = new ArrayList<>(List.of(
                 format("report.codec", video.codec()),
                 format("report.dimensions", Integer.toString(video.width()), Integer.toString(video.height())),
                 format("report.pixelFormat", pixels),
                 format("report.duration", duration),
-                format("report.fileSize", video.fileSizeBytes()));
+                format("report.fileSize", video.fileSizeBytes())));
+        video.details().ifPresent(details -> describeTracks(details, lines));
+        return String.join("\n", lines);
+    }
+
+    private void describeTracks(Details details, List<String> lines) {
+        if (!details.profile().isBlank()) {
+            lines.add(format("report.profile", details.profile()));
+        }
+        var frameRate = NumberFormat.getNumberInstance(locale);
+        frameRate.setMaximumFractionDigits(3);
+        details.averageFrameRate().ifPresent(rate -> lines.add(format("report.frameRate", frameRate.format(rate))));
+        switch (details.fieldOrder()) {
+            case "progressive" -> lines.add(format("report.fieldOrder", text("report.progressive")));
+            case "tt", "bb", "tb", "bt" -> lines.add(format("report.fieldOrder", text("report.interlaced")));
+            default -> { }
+        }
+        lines.add(format("report.colorTags", declared(details.primaries()), declared(details.transfer()),
+                declared(details.matrix()), declared(details.range())));
+        if (!details.videoSideData().isEmpty()) {
+            lines.add(format("report.videoSideData", String.join(", ", details.videoSideData())));
+        }
+        lines.add("");
+        lines.add(text("report.tracks"));
+        for (Track track : details.tracks()) {
+            lines.add(describeTrack(track));
+        }
+        if (details.chapterCount() > 0) {
+            lines.add(format("report.chapters", details.chapterCount()));
+        }
+    }
+
+    private String describeTrack(Track track) {
+        String key = "report.track." + track.type();
+        String type = bundle.containsKey(key) ? text(key) : text("report.track.other");
+        var properties = new ArrayList<String>();
+        if (!track.codec().isBlank()) {
+            properties.add(track.codec());
+        }
+        if (!track.tag().isBlank() && !"[0][0][0][0]".equals(track.tag()) && !track.tag().equals(track.codec())) {
+            properties.add(track.tag());
+        }
+        track.channels().ifPresent(value -> properties.add(format("report.track.channels", value)));
+        track.sampleRate().ifPresent(value -> properties.add(format("report.track.sampleRate", value)));
+        track.bitsPerSample().ifPresent(value -> properties.add(format("report.track.bits", value)));
+        return properties.isEmpty() ? type : format("report.track.properties", type, String.join(" · ", properties));
+    }
+
+    private String declared(String property) {
+        return property.isBlank() || "unknown".equals(property) ? text("report.notDeclared") : property;
     }
 
     String formatDuration(Duration duration) {
@@ -199,6 +250,20 @@ final class Messages {
                 .orElseGet(() -> text("batch.state." + update.state().name()));
     }
 
+    String phaseProgress(Update update) {
+        String label = batchUpdate(update);
+        if (update.attempt().isPresent()) {
+            label = format("batch.progress.attempt", label, update.attempt().getAsInt());
+        }
+        if (update.progress().isPresent()) {
+            var percent = NumberFormat.getPercentInstance(locale);
+            percent.setMaximumFractionDigits(0);
+            percent.setRoundingMode(RoundingMode.DOWN);
+            label = format("batch.progress.fraction", label, percent.format(update.progress().getAsDouble()));
+        }
+        return label;
+    }
+
     String preparationError(Throwable error) {
         if (error instanceof BatchImportException failedImport) {
             return format("batch.importError", failedImport.directory().toString());
@@ -311,8 +376,8 @@ final class Messages {
             }
             return text("preflight." + failure.reason().name());
         }
-        if (error instanceof UnsupportedSourceException) {
-            return withDiagnostic(text("conversion.error.unsupportedSource"), error);
+        if (error instanceof UnsupportedSourceException unsupported) {
+            return text("unsupported." + unsupported.reason().name());
         }
         return withDiagnostic(text("conversion.error.unexpected"), error);
     }

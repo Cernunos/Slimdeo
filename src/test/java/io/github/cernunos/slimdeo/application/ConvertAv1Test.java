@@ -19,6 +19,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Progress;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
@@ -117,8 +119,10 @@ class ConvertAv1Test {
         fixture.defaultSampleScore = BigDecimal.valueOf(target);
         fixture.evidence.add(evidence(belowTarget, 720, Coverage.FULL_FILE));
         fixture.evidence.add(evidence(Integer.toString(target), 810, Coverage.FULL_FILE));
+        var updates = new ArrayList<Progress>();
 
-        var result = fixture.converter().convert(SOURCE, DESTINATION, target, step -> { });
+        var result = fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, target, AudioMode.COPY,
+                updates::add, new ConvertAv1.Observer() { }, fixture.toolStatus);
 
         assertTrue(result.published());
         assertEquals(target, result.targetVmaf());
@@ -128,6 +132,11 @@ class ConvertAv1Test {
         assertEquals(List.of(fixture.candidates.getFirst()), fixture.discardedCandidates);
         assertEquals(fixture.candidates.getLast(), fixture.publishedCandidate);
         assertTrue(fixture.closed);
+        var fullPasses = updates.stream().filter(update -> update.attempt().isPresent()).toList();
+        assertEquals(List.of(Step.ENCODING, Step.VERIFYING, Step.ENCODING, Step.VERIFYING),
+                fullPasses.stream().map(Progress::step).toList());
+        assertEquals(List.of(1, 1, 2, 2), fullPasses.stream().map(update -> update.attempt().orElseThrow()).toList());
+        assertTrue(fullPasses.stream().allMatch(update -> update.fraction().isEmpty()));
     }
 
     @ParameterizedTest

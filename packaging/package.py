@@ -145,16 +145,18 @@ def build_input(host, staging, artifact, project_version, media_directory):
     return input_directory, jar_name
 
 
-def build_native(jpackage, package_type, version, icon, image, installers, staging, installer_language):
+def build_native(jpackage, package_type, version, icon, image, installers, staging):
     arguments = [jpackage, "--verbose", "--type", package_type, "--name", NAME, "--app-version", version,
                  "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image,
                  "--license-file", ROOT / "LICENSE"]
     if package_type == "deb":
         build_deb(arguments, version, installers, staging)
     else:
+        from windows.locale_detector import compile_locale_detector
         from windows.resources import prepare_windows_resources
 
-        resources = prepare_windows_resources(staging / "windows-resources", installer_language)
+        detector = compile_locale_detector(staging / "windows-locale")
+        resources = prepare_windows_resources(staging / "windows-resources", detector)
         run(arguments + ["--dest", installers, "--icon", icon, "--resource-dir", resources,
                          "--win-per-user-install", "--install-dir", "Slimdeo-Desktop",
                          "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
@@ -212,7 +214,7 @@ def package(args):
 
         if args.type != "app-image":
             installers.mkdir(parents=True, exist_ok=True)
-            build_native(jpackage, args.type, version, icon, image, installers, staging, args.installer_language)
+            build_native(jpackage, args.type, version, icon, image, installers, staging)
             artifacts = list(installers.glob(f"*.{args.type}"))
             if len(artifacts) != 1 or not artifacts[0].is_file():
                 raise ValueError(f"Expected one .{args.type} installer in {installers}.")
@@ -223,8 +225,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--type", required=True, choices=("app-image", "deb", "exe"))
     parser.add_argument("--media-dir", type=Path, required=True, help="Prepared media bundle with its SHA256SUMS.")
-    parser.add_argument("--installer-language", choices=("fr", "en"), default="fr",
-                        help="Language of the Windows setup wizard. Defaults to French.")
     parser.add_argument("--version", help="Native package version. Defaults to the numeric Maven version.")
     parser.add_argument("--output-dir", type=Path, default=BUILD / "package")
     args = parser.parse_args()

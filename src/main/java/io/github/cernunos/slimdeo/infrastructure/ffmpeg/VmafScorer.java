@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.LongConsumer;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -34,16 +35,26 @@ final class VmafScorer {
 
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout) throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty());
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(), null);
     }
 
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout, Duration framePeriod) throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod));
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod), null);
+    }
+
+    static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
+                          Duration timeout, Duration framePeriod, long frameCount, LongConsumer measuredFrames)
+            throws IOException, InterruptedException {
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod), frames -> {
+            if (frames <= frameCount) {
+                measuredFrames.accept(frames);
+            }
+        });
     }
 
     private static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                                  Duration timeout, Optional<Duration> framePeriod)
+                                  Duration timeout, Optional<Duration> framePeriod, LongConsumer measuredFrames)
             throws IOException, InterruptedException {
         Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
         // The verifier checks native timestamps separately. Here each decoded frame is
@@ -52,13 +63,18 @@ final class VmafScorer {
                 + "[1:v]settb=1/25,setpts=N[ref];"
                 + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION
                 + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=4:log_fmt=xml:log_path=" + log.getFileName();
-        MediaCommands.run(workDirectory, List.of(
+        var command = List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", candidate.toAbsolutePath().toString(),
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
-                "-lavfi", filter, "-an", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "null", "-"), timeout);
+                "-lavfi", filter, "-an", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "null", "-");
+        if (measuredFrames == null) {
+            MediaCommands.run(workDirectory, command, timeout);
+        } else {
+            MediaCommands.runReportingFrames(workDirectory, command, timeout, measuredFrames);
+        }
         Report report = read(log, coverage, framePeriod);
         Files.delete(log);
         return report;

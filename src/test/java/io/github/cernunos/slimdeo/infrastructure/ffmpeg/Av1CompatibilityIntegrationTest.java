@@ -17,6 +17,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
@@ -171,20 +172,59 @@ class Av1CompatibilityIntegrationTest {
     }
 
     @Test
-    void refusesUnqualifiedHdrInputAndLeavesItsOriginalIntact() throws Exception {
-        var source = directory.resolve("hdr source.mkv");
-        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv420p10le", "-t", "1",
-                "-c:v", "ffv1", "-pix_fmt", "yuv420p10le", "-colorspace", "bt2020nc",
-                "-color_trc", "smpte2084", "-color_primaries", "bt2020", source.toString());
+    void convertsUhdH264At50FramesPerSecondWithPcmAndIdentifiesADedicatedTimecodeTrack() throws Exception {
+        var source = directory.resolve("UHD 50p PCM.mp4");
+        ffmpeg("-f", "lavfi", "-i", "color=c=black:s=3840x2160:r=50", "-f", "lavfi", "-i", STEREO,
+                "-t", "0.12", "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "2", "-pix_fmt", "yuv420p",
+                "-x264-params", BT_709, "-c:a", "pcm_s16le", source.toString());
+        var sourceBytes = Files.readAllBytes(source);
+        var verifiedOutput = directory.resolve("UHD vérifiée.mkv");
+        var result = converter().convert(source, verifiedOutput, TARGET, AudioMode.AUTO, step -> { });
+        assertVerified(result, source, sourceBytes, 6);
+
+        var timedSource = directory.resolve("UHD 50p avec timecode.mp4");
+        ffmpeg("-i", source.toString(), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+                "-timecode", "01:00:00:00", timedSource.toString());
+        var original = Files.readAllBytes(timedSource);
+        var output = directory.resolve("non publié.mkv");
+
+        var rejection = assertThrows(UnsupportedSourceException.class,
+                () -> converter().convert(timedSource, output, TARGET, AudioMode.AUTO, step -> { }));
+
+        assertEquals(Reason.TIMECODE_TRACK, rejection.reason());
+        assertFalse(Files.exists(output));
+        assertArrayEquals(original, Files.readAllBytes(timedSource));
+    }
+
+    @Test
+    void identifiesUnqualified10Bit422PixelsAndLeavesTheOriginalIntact() throws Exception {
+        var source = directory.resolve("source 422 10 bits.mp4");
+        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv422p10le", "-t", "1",
+                "-c:v", "libx264", "-profile:v", "high422", "-g", "1", "-pix_fmt", "yuv422p10le", source.toString());
         var original = Files.readAllBytes(source);
         var output = directory.resolve("non publié.mkv");
 
-        assertThrows(UnsupportedSourceException.class,
+        var rejection = assertThrows(UnsupportedSourceException.class,
                 () -> converter().convert(source, output, TARGET, AudioMode.AUTO, step -> { }));
 
+        assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, rejection.reason());
         assertFalse(Files.exists(output));
         assertArrayEquals(original, Files.readAllBytes(source));
         assertOnlyMedia(source);
+    }
+
+    @Test
+    void identifiesTheDeclaredTransferEvenWithSupported8Bit420Pixels() throws Exception {
+        var source = directory.resolve("transfert non qualifié.mp4");
+        ffmpeg("-f", "lavfi", "-i", PICTURE, "-t", "1", "-c:v", "libx264", "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p", "-x264-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=tv",
+                source.toString());
+        var scratch = Files.createDirectory(directory.resolve("controle"));
+
+        var rejection = assertThrows(UnsupportedSourceException.class,
+                () -> new FfmpegAv1Verifier().validateSource(source, scratch, AudioMode.AUTO));
+
+        assertEquals(Reason.UNSUPPORTED_COLOR_TRANSFER, rejection.reason());
     }
 
     private Path camera(String name, String audioOffset, List<String> audioOptions) throws Exception {

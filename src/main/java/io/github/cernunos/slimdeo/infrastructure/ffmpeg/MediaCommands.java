@@ -14,6 +14,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 
 /** Runs the native media tools directly, with cancellation and bounded diagnostics. */
 final class MediaCommands {
@@ -22,6 +24,7 @@ final class MediaCommands {
 
     private static final int MAX_OUTPUT_BYTES = 1024 * 1024;
     private static final int MAX_ERROR_BYTES = 8192;
+    private static final long PROGRESS_POLL_NANOS = Duration.ofMillis(200).toNanos();
 
     private MediaCommands() {
     }
@@ -33,16 +36,26 @@ final class MediaCommands {
 
     static byte[] runBytes(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE);
+        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, null);
     }
 
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
             throws IOException, InterruptedException {
-        execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()));
+        execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()), null);
+    }
+
+    /** Uses stdout only for FFmpeg's key/value progress stream. */
+    static void runReportingFrames(Path workingDirectory, List<String> command, Duration timeout,
+                                    LongConsumer processedFrames) throws IOException, InterruptedException {
+        var reportingCommand = new ArrayList<>(command);
+        reportingCommand.addAll(1, List.of("-nostats", "-progress", "pipe:1", "-stats_period", "0.5"));
+        execute(workingDirectory, reportingCommand, timeout, ProcessBuilder.Redirect.PIPE,
+                new FrameUpdates(processedFrames));
     }
 
     private static byte[] execute(Path workingDirectory, List<String> command, Duration timeout,
-                                  ProcessBuilder.Redirect outputRedirect) throws IOException, InterruptedException {
+                                  ProcessBuilder.Redirect outputRedirect, FrameUpdates updates)
+            throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
         }
@@ -51,21 +64,24 @@ final class MediaCommands {
                 .directory(workingDirectory.toFile())
                 .redirectOutput(outputRedirect)
                 .start();
-        var stdout = new FutureTask<>(() -> readOutput(process.getInputStream()));
+        var stdout = new FutureTask<>(() -> updates == null ? readOutput(process.getInputStream())
+                : updates.read(process.getInputStream()));
         var stderr = new FutureTask<>(() -> readDiagnostic(process.getErrorStream()));
         try {
             process.getOutputStream().close();
             Thread.ofVirtual().start(stdout);
             Thread.ofVirtual().start(stderr);
-            if (!process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS)) {
-                throw new TimeoutException();
-            }
+            waitFor(process, deadline, updates);
             var diagnostic = stderr.get(remaining(deadline), TimeUnit.NANOSECONDS);
             if (process.exitValue() != 0) {
                 var context = diagnostic.isBlank() ? "" : "\n" + diagnostic;
                 throw new IOException(command.getFirst() + " exited with code " + process.exitValue() + context);
             }
-            return stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
+            byte[] output = stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
+            if (updates != null) {
+                updates.publishLatest();
+            }
+            return output;
         } catch (ExecutionException error) {
             throw new IOException("Could not read the " + command.getFirst() + " output", error.getCause());
         } catch (TimeoutException error) {
@@ -74,6 +90,49 @@ final class MediaCommands {
             stop(process);
             stdout.cancel(true);
             stderr.cancel(true);
+        }
+    }
+
+    private static void waitFor(Process process, long deadline, FrameUpdates updates)
+            throws InterruptedException, TimeoutException {
+        if (updates == null) {
+            if (!process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS)) {
+                throw new TimeoutException();
+            }
+            return;
+        }
+        while (!process.waitFor(Math.min(remaining(deadline), PROGRESS_POLL_NANOS), TimeUnit.NANOSECONDS)) {
+            if (remaining(deadline) == 0) {
+                throw new TimeoutException();
+            }
+            updates.publishLatest();
+        }
+    }
+
+    /** The pipe reader coalesces updates. Only the job thread calls the observer. */
+    private static final class FrameUpdates {
+        private final LongConsumer observer;
+        private final AtomicLong latest = new AtomicLong(-1);
+        private long published = -1;
+
+        private FrameUpdates(LongConsumer observer) {
+            this.observer = observer;
+        }
+
+        byte[] read(InputStream input) throws IOException {
+            FfmpegFrameProgress.read(input, count -> latest.accumulateAndGet(count, Math::max));
+            return new byte[0];
+        }
+
+        void publishLatest() throws InterruptedException {
+            long count = latest.get();
+            if (count > published) {
+                published = count;
+                observer.accept(count);
+            }
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
         }
     }
 

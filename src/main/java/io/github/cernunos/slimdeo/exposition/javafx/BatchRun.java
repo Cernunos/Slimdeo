@@ -5,6 +5,7 @@ package io.github.cernunos.slimdeo.exposition.javafx;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
@@ -20,17 +21,20 @@ final class BatchRun {
         void run(Consumer<Update> updates) throws IOException, InterruptedException;
     }
 
+    record Progress(String text, OptionalDouble fraction) {
+    }
+
     private final BatchPlan plan;
     private final long readyCount;
     private final Messages messages;
     private final Consumer<Update> showRow;
-    private final Consumer<String> showProgress;
+    private final Consumer<Progress> showProgress;
     private final ConcurrentLinkedQueue<Update> pending = new ConcurrentLinkedQueue<>();
     private final AnimationTimer refresh;
     private final Set<Integer> completed = new HashSet<>();
 
     BatchRun(BatchPlan plan, List<Update> previousUpdates, Messages messages, Consumer<Update> showRow,
-             Consumer<String> showProgress) {
+             Consumer<Progress> showProgress) {
         this.plan = plan;
         readyCount = plan.readyCount();
         this.messages = messages;
@@ -80,8 +84,9 @@ final class BatchRun {
         };
     }
 
-    private String progress(Update update) {
+    private Progress progress(Update update) {
         var source = plan.entries().get(update.index()).source().getFileName().toString();
-        return messages.format("batch.progress", source, messages.batchUpdate(update), completed.size(), readyCount);
+        return new Progress(messages.format("batch.progress", source, messages.phaseProgress(update),
+                completed.size(), readyCount), update.progress());
     }
 }

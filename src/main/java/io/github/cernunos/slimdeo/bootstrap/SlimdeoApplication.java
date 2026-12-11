@@ -8,6 +8,7 @@ import java.util.Map;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.scene.image.Image;
 import javafx.stage.Stage;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
@@ -26,10 +27,15 @@ public final class SlimdeoApplication extends Application {
         var app = DesktopComponents.create(options.stateDirectory());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
                 options.locale(), MediaExecutables.usesBundledTools());
+        window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
         if (report != null) {
             checkWindow(window, report, options.locale().getLanguage());
         }
+    }
+
+    private static Image windowIcon(int size) {
+        return new Image(SlimdeoApplication.class.getResource("/branding/slimdeo-" + size + ".png").toExternalForm());
     }
 
     private static void checkWindow(Stage window, Path report, String language) {
@@ -38,6 +44,9 @@ public final class SlimdeoApplication extends Application {
             try {
                 if (!window.isShowing() || window.getScene().getRoot().getLayoutBounds().getWidth() <= 0) {
                     throw new IOException("The installed application did not open a laid-out window");
+                }
+                if (window.getIcons().isEmpty() || window.getIcons().stream().anyMatch(Image::isError)) {
+                    throw new IOException("The installed application did not load its window icons");
                 }
                 DesktopReports.write(report, Map.of("status", "ready", "language", language,
                         "javaVersion", System.getProperty("java.runtime.version"), "javaHome", System.getProperty("java.home")));

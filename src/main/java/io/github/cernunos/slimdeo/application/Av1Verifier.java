@@ -5,6 +5,8 @@ package io.github.cernunos.slimdeo.application;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.OptionalLong;
+import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 
 public interface Av1Verifier {
@@ -55,6 +57,17 @@ public interface Av1Verifier {
     interface PreparedSource {
         Duration duration();
 
+        /** The number of video frames actually decoded during source validation. */
+        default OptionalLong frameCount() {
+            return OptionalLong.empty();
+        }
+
         PublicationEvidence verify(Path candidate) throws IOException, InterruptedException;
+
+        /** Reports frames processed by the quality measurement when available. */
+        default PublicationEvidence verify(Path candidate, LongConsumer measuredFrames)
+                throws IOException, InterruptedException {
+            return verify(candidate);
+        }
     }
 }

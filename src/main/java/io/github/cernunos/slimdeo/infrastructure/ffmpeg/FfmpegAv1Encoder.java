@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
@@ -149,8 +150,19 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT);
     }
 
+    @Override
+    public void encode(Path source, Path candidate, int crf, AudioMode audioMode, LongConsumer encodedFrames)
+            throws IOException, InterruptedException {
+        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, encodedFrames);
+    }
+
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout)
             throws IOException, InterruptedException {
+        encode(source, candidate, crf, audioMode, timeout, null);
+    }
+
+    private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
+                               LongConsumer encodedFrames) throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
             throw new IllegalArgumentException("Expected an SVT-AV1 CRF between 1 and 63");
         }
@@ -165,7 +177,11 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"));
         command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
         command.addAll(List.of("-f", "matroska", output.toString()));
-        MediaCommands.run(output.getParent(), command, timeout);
+        if (encodedFrames == null) {
+            MediaCommands.run(output.getParent(), command, timeout);
+        } else {
+            MediaCommands.runReportingFrames(output.getParent(), command, timeout, encodedFrames);
+        }
     }
 
     private static String seconds(long milliseconds) {

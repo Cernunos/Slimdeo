@@ -35,6 +35,11 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 1. Convertir un MP4 H.264/AAC avec amorçage et remplissage AAC en fin de piste, un MOV H.264/PCM avec un décalage audio volontaire et un MKV avec FLAC 7.1. Vérifier le codec de sortie, les valeurs décodées, l’ordre des canaux et la synchronisation. Comparer les octets des originaux et remesurer le VMAF intégral des sorties plus petites.
 2. Faire varier le contenu ou la chronologie d’une piste candidate. Vérifier le refus de publication. Vérifier le motif pour un profil HDR 10 bits hors du périmètre actuel.
 3. Vérifier le 5e centile et la fenêtre la plus faible avec une série connue et une mesure FFmpeg. Ouvrir le comparatif dans les deux langues. Contrôler que la même image est affichée des deux côtés et qu’un fichier modifié depuis la conversion empêche le comparatif.
+4. Comparer un MP4 H.264 progressif 4K à 50 images/s, en 4:2:0 8 bits avec du PCM, et la même vidéo avec une piste de timecode. Vérifier la distinction entre la compatibilité des images et le refus lié à la piste. Contrôler aussi le motif pour un profil 4:2:2 10 bits et la restauration des motifs depuis le lot enregistré.
+
+## Recette de la progression
+
+Observer une conversion assez longue pour distinguer l’encodage et la comparaison VMAF. Contrôler que la barre affiche une activité pendant les contrôles sans mesure directe, puis un pourcentage d’images traitées pour la phase mesurée. Vérifier que le compteur reste un nombre de vidéos du lot. Annuler pendant l’encodage et contrôler l’original, l’absence de publication et le retrait des fichiers temporaires.
 
 ## Recette de l’analyse et des coûts
 
@@ -46,7 +51,7 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 
 ## Construction des candidats bêta
 
-- **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage` et WiX. L’assistant présente Slimdeo et propose de l’ouvrir à la fin. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie le cycle complet et un second runner convertit avec le même EXE sous Windows 11 Arm en émulation x64. La recette interactive sur un PC Windows 11 x64 couvre le téléchargement, SmartScreen, l’assistant, le raccourci et Applications installées. [Distribution Windows](distribution-windows.md)
+- **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage`, WiX et le SDK Windows. L’assistant choisit sa langue au lancement, présente Slimdeo et propose de l’ouvrir à la fin. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie le cycle complet et un second runner convertit avec le même EXE sous Windows 11 Arm en émulation x64. La recette interactive sur un PC Windows 11 x64 couvre le téléchargement, SmartScreen, l’assistant, le raccourci et Applications installées. [Distribution Windows](distribution-windows.md)
 - **Ubuntu 24.04.** Construire le `.deb` x64 avec JDK 25 et `jpackage`. Le paquet fournit directement l’entrée de menu et son icône. La recette installe le paquet exact via APT, lance la fenêtre dans une session graphique virtuelle, puis vérifie la suppression et la purge du paquet. Le contrôle dans une session Ubuntu Desktop couvre le lancement depuis son menu.
 - **Runtime et outils.** Les deux paquets embarquent Java, FFmpeg et ffprobe. La qualification isole le `PATH` de l’application et vérifie que les exécutables réellement utilisés résident dans Slimdeo. Les binaires sont identifiés par leurs empreintes. L’archive de distribution fournit les sources correspondantes. [Construction des outils vidéo](../packaging/media/README.md)
 

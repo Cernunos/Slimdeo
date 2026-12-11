@@ -6,13 +6,16 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -21,6 +24,8 @@ import org.w3c.dom.Element;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.application.VideoInfo.Details;
+import io.github.cernunos.slimdeo.application.VideoInfo.Track;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 import io.github.cernunos.slimdeo.application.VideoInspectionException.Reason;
 import io.github.cernunos.slimdeo.application.VideoInspector;
@@ -30,6 +35,10 @@ import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 public final class Ffprobe implements VideoInspector {
     private static final int TIMEOUT_SECONDS = 20;
     private static final int MAX_REPORT_BYTES = 64 * 1024;
+    private static final String REPORT_FIELDS = "stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,"
+            + "profile,avg_frame_rate,field_order,color_primaries,color_transfer,color_space,color_range,"
+            + "channels,sample_rate,bits_per_sample:stream_disposition=attached_pic:stream_side_data=side_data_type"
+            + ":chapter=id:format=duration";
 
     @Override
     public VideoInfo inspect(Path input) throws IOException, InterruptedException {
@@ -72,8 +81,7 @@ public final class Ffprobe implements VideoInspector {
                 .orElseThrow(() -> new VideoInspectionException(Reason.PROBE_UNAVAILABLE));
         List<String> command = List.of(
                 ffprobe.toString(), "-v", "error", "-protocol_whitelist", "file",
-                "-select_streams", "V:0",
-                "-show_entries", "stream=codec_name,width,height,pix_fmt:format=duration",
+                "-show_entries", REPORT_FIELDS,
                 "-of", "xml", "-i", source.toString());
         try {
             return new ProcessBuilder(command)
@@ -104,7 +112,17 @@ public final class Ffprobe implements VideoInspector {
                 throw new VideoInspectionException(Reason.INVALID_REPORT);
             }
 
-            Element video = (Element) document.getElementsByTagName("stream").item(0);
+            var streams = document.getElementsByTagName("stream");
+            var tracks = new ArrayList<Track>();
+            Element video = null;
+            for (int index = 0; index < streams.getLength(); index++) {
+                Element stream = (Element) streams.item(index);
+                Track track = track(stream);
+                tracks.add(track);
+                if (video == null && "video".equals(track.type()) && !attachedPicture(stream)) {
+                    video = stream;
+                }
+            }
             if (video == null) {
                 throw new VideoInspectionException(Reason.NO_VIDEO_STREAM);
             }
@@ -116,10 +134,52 @@ public final class Ffprobe implements VideoInspector {
                 throw new VideoInspectionException(Reason.INVALID_VIDEO_PROPERTIES);
             }
             Element format = (Element) document.getElementsByTagName("format").item(0);
-            return new VideoInfo(codec, width, height, video.getAttribute("pix_fmt"), duration(format), fileSize);
+            int chapters = document.getElementsByTagName("chapter").getLength();
+            var details = new Details(video.getAttribute("profile"), frameRate(video.getAttribute("avg_frame_rate")),
+                    video.getAttribute("field_order"), video.getAttribute("color_primaries"),
+                    video.getAttribute("color_transfer"), video.getAttribute("color_space"),
+                    video.getAttribute("color_range"), sideData(video), tracks, chapters);
+            return new VideoInfo(codec, width, height, video.getAttribute("pix_fmt"), duration(format), fileSize,
+                    Optional.of(details));
         } catch (ParserConfigurationException | SAXException | ArithmeticException | NumberFormatException error) {
             throw new VideoInspectionException(Reason.INVALID_REPORT, error);
         }
+    }
+
+    private static Track track(Element stream) {
+        return new Track(stream.getAttribute("codec_type"), stream.getAttribute("codec_name"),
+                stream.getAttribute("codec_tag_string"), positiveInt(stream, "channels"),
+                positiveInt(stream, "sample_rate"), positiveInt(stream, "bits_per_sample"));
+    }
+
+    private static OptionalInt positiveInt(Element stream, String attribute) {
+        String value = stream.getAttribute(attribute);
+        return value.matches("[1-9][0-9]*") ? OptionalInt.of(Integer.parseInt(value)) : OptionalInt.empty();
+    }
+
+    private static boolean attachedPicture(Element stream) {
+        Element disposition = (Element) stream.getElementsByTagName("disposition").item(0);
+        return disposition != null && "1".equals(disposition.getAttribute("attached_pic"));
+    }
+
+    private static List<String> sideData(Element stream) {
+        var result = new ArrayList<String>();
+        var values = stream.getElementsByTagName("side_data");
+        for (int index = 0; index < values.getLength(); index++) {
+            String type = ((Element) values.item(index)).getAttribute("side_data_type");
+            if (!type.isBlank()) {
+                result.add(type);
+            }
+        }
+        return result;
+    }
+
+    private static Optional<BigDecimal> frameRate(String value) {
+        if (!value.matches("[1-9][0-9]*/[1-9][0-9]*")) {
+            return Optional.empty();
+        }
+        String[] parts = value.split("/");
+        return Optional.of(new BigDecimal(parts[0]).divide(new BigDecimal(parts[1]), MathContext.DECIMAL128));
     }
 
     private static Optional<Duration> duration(Element format) {

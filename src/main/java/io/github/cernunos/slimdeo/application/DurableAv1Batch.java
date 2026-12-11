@@ -21,7 +21,6 @@ import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 
 import static io.github.cernunos.slimdeo.application.StoredRow.EXISTS;
 import static io.github.cernunos.slimdeo.application.StoredRow.OTHER;
-import static io.github.cernunos.slimdeo.application.StoredRow.UNSUPPORTED;
 
 /** Restores an approved plan and reconciles each output with the durable publication record. */
 public final class DurableAv1Batch {
@@ -254,16 +253,19 @@ public final class DurableAv1Batch {
     private static String issue(IOException error) {
         return switch (error) {
             case ConversionPreflightException preflight -> preflight.reason().name();
-            case UnsupportedSourceException unsupported -> UNSUPPORTED;
+            case UnsupportedSourceException unsupported -> unsupported.issueCode();
             case FileAlreadyExistsException conflict -> EXISTS;
             default -> OTHER;
         };
     }
 
     private static IOException restoredError(String code, Path destination) {
+        var unsupported = UnsupportedSourceException.reasonForIssue(code);
+        if (unsupported.isPresent()) {
+            return new UnsupportedSourceException(unsupported.orElseThrow(), null);
+        }
         return switch (code) {
             case EXISTS -> new FileAlreadyExistsException(destination.toString());
-            case UNSUPPORTED -> new UnsupportedSourceException(null);
             case OTHER -> new IOException();
             default -> new ConversionPreflightException(ConversionPreflightException.Reason.valueOf(code));
         };
