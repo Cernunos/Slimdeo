@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -21,7 +22,7 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 public final class ConvertAv1 {
     public enum Step { VALIDATING, SAMPLING, ENCODING, VERIFYING, PUBLISHING }
 
-    private static final QualityTarget TARGET = QualityTarget.VMAF_95;
+    private static final QualityTarget DEFAULT_TARGET = QualityTarget.VMAF_95;
     private static final List<Integer> CRF_SETTINGS = List.of(38, 32, 26, 20, 14);
 
     private final Av1Encoder encoder;
@@ -34,8 +35,18 @@ public final class ConvertAv1 {
         this.workspace = workspace;
     }
 
+    public List<Integer> supportedTargets() {
+        return Arrays.stream(QualityTarget.values()).map(QualityTarget::points).toList();
+    }
+
     public Av1ConversionResult convert(Path source, Path destination, Consumer<Step> progress)
             throws IOException, InterruptedException {
+        return convert(source, destination, DEFAULT_TARGET.points(), progress);
+    }
+
+    public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
+            throws IOException, InterruptedException {
+        QualityTarget target = QualityTarget.forPoints(targetVmaf);
         Path input = source.toAbsolutePath();
         Path output = destination.toAbsolutePath();
         if (output.getFileName() == null || !output.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".mkv")) {
@@ -47,8 +58,8 @@ public final class ConvertAv1 {
         try (Staging staging = workspace.open(input, output)) {
             Duration duration = verifier.validateSource(input, staging.directory());
             report(progress, Step.SAMPLING);
-            int firstSetting = chooseSetting(input, duration, staging.directory());
-            result = convertAndVerify(input, output, staging, firstSetting, progress);
+            int firstSetting = chooseSetting(input, duration, staging.directory(), target);
+            result = convertAndVerify(input, output, staging, firstSetting, target, progress);
         } catch (IOException failure) {
             // A cleanup error after a completed attempt does not undo an already published file.
             if (result != null) {
@@ -64,11 +75,12 @@ public final class ConvertAv1 {
         return result;
     }
 
-    private int chooseSetting(Path source, Duration duration, Path directory) throws IOException, InterruptedException {
+    private int chooseSetting(Path source, Duration duration, Path directory, QualityTarget target)
+            throws IOException, InterruptedException {
         for (int index = 0; index < CRF_SETTINGS.size(); index++) {
             checkCancelled();
             var sampleScore = encoder.sampleScore(source, duration, directory, CRF_SETTINGS.get(index));
-            if (sampleScore.compareTo(TARGET.minimumScore()) >= 0) {
+            if (sampleScore.compareTo(target.minimumScore()) >= 0) {
                 return index;
             }
         }
@@ -76,7 +88,8 @@ public final class ConvertAv1 {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
-                                                  Consumer<Step> progress) throws IOException, InterruptedException {
+                                                  QualityTarget target, Consumer<Step> progress)
+            throws IOException, InterruptedException {
         int index = firstSetting;
         while (true) {
             int crf = CRF_SETTINGS.get(index);
@@ -85,7 +98,7 @@ public final class ConvertAv1 {
             encoder.encode(source, candidate, crf);
             report(progress, Step.VERIFYING);
             PublicationEvidence evidence = verifier.verify(source, candidate, staging.directory());
-            PublicationDecision decision = PublicationPolicy.assess(TARGET, evidence);
+            PublicationDecision decision = PublicationPolicy.assess(target, evidence);
 
             if (decision == PublicationDecision.BELOW_QUALITY_TARGET && index + 1 < CRF_SETTINGS.size()) {
                 staging.discard(candidate);
@@ -100,8 +113,9 @@ public final class ConvertAv1 {
                 staging.publish(candidate);
                 rejection = Optional.empty();
             }
-            return new Av1ConversionResult(destination, crf, evidence.measurement().map(VmafMeasurement::score),
-                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false);
+            return new Av1ConversionResult(destination, target.points(), crf,
+                    evidence.measurement().map(VmafMeasurement::score), evidence.sourceBytes(), evidence.candidateBytes(),
+                    rejection, false);
         }
     }
 

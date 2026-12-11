@@ -8,14 +8,15 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 
 - Inspect a local video with `ffprobe` to see its codec, dimensions, pixel format, duration and file size.
 - Check whether the installed FFmpeg provides the `libsvtav1` encoder and the `libvmaf` quality filter.
-- Convert a supported local video to AV1 in a Matroska (`.mkv`) file. Slimdeo selects the quality setting automatically and publishes the output only if it is smaller, scores at least 95 VMAF points on the entire video, and passes the media checks.
+- Convert a supported local video to AV1 in a Matroska (`.mkv`) file. Choose a target of **95**, **97** or **99** VMAF points. Slimdeo selects an encoder setting and publishes the output only if it is smaller, meets the selected target on the entire video and passes the media checks.
 - Use the interface in English or French. A translation can be contributed as a single UTF-8 properties file.
 
 ## Convert a video
 
 1. Select **Check AV1 tools** to verify the installed FFmpeg build.
-2. Select **Convert to AV1**, choose the source, then choose a new `.mkv` filename.
-3. Wait for Slimdeo to test settings, encode and verify the full output. The result shows the score and file sizes or explains why publication was refused.
+2. Select a **VMAF target**. The default is **95**. A higher target can require more encoding work and leave less room for file size savings.
+3. Select **Convert to AV1**, choose the source, then choose a new `.mkv` filename.
+4. Wait for Slimdeo to test settings, encode and verify the full output. The result shows the chosen target, the measured score when available, the file sizes and the outcome.
 
 The first profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in an MP4, MOV, Matroska or WebM file, with up to one audio track copied as-is. Inputs with other tracks, chapters, HDR, interlacing or variable frame rate are out of scope. An audio track is accepted only when its encoded packets and timing can be preserved in the output container. This can rule out some MP4 files with AAC priming information that is changed during remuxing.
 

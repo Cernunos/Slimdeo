@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PublicationPolicyTest {
     @ParameterizedTest
-    @CsvSource({"VMAF_95, 95.000", "VMAF_98, 98", "VMAF_99, 99.0"})
+    @CsvSource({"VMAF_95, 95.000", "VMAF_97, 97", "VMAF_99, 99.0"})
     void acceptsTheExactThresholdWhenAllOtherCriteriaPass(QualityTarget target, String score) {
         var evidence = evidence(1_000, 900, measurement(score, Coverage.FULL_FILE));
 
@@ -26,7 +26,7 @@ class PublicationPolicyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"VMAF_95, 94.99", "VMAF_98, 97.99", "VMAF_99, 98.99"})
+    @CsvSource({"VMAF_95, 94.99", "VMAF_97, 96.99", "VMAF_99, 98.99"})
     void comparesTheUnroundedScore(QualityTarget target, String score) {
         var evidence = evidence(1_000, 900, measurement(score, Coverage.FULL_FILE));
 

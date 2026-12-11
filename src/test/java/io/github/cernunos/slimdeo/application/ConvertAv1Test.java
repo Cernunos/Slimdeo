@@ -13,6 +13,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -40,6 +43,7 @@ class ConvertAv1Test {
 
         assertTrue(result.published());
         assertEquals(DESTINATION, result.destination());
+        assertEquals(95, result.targetVmaf());
         assertEquals(32, result.crf());
         assertEquals(Optional.of(new BigDecimal("95")), result.vmafScore());
         assertEquals(1_000, result.sourceBytes());
@@ -51,20 +55,51 @@ class ConvertAv1Test {
         assertTrue(fixture.closed);
     }
 
-    @Test
-    void retriesAtHigherQualityIfTheUnroundedWholeVideoScoreIsTooLow() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"95,94.99", "97,96.99", "99,98.99"})
+    void appliesTheChosenTargetToSamplingAndToWholeVideoRetries(int target, String belowTarget) throws Exception {
         var fixture = new Fixture();
-        fixture.evidence.add(evidence("94.99", 720, Coverage.FULL_FILE));
-        fixture.evidence.add(evidence("95.20", 810, Coverage.FULL_FILE));
+        fixture.sampleScores.put(38, new BigDecimal(belowTarget));
+        fixture.defaultSampleScore = BigDecimal.valueOf(target);
+        fixture.evidence.add(evidence(belowTarget, 720, Coverage.FULL_FILE));
+        fixture.evidence.add(evidence(Integer.toString(target), 810, Coverage.FULL_FILE));
 
-        var result = fixture.converter().convert(SOURCE, DESTINATION, step -> { });
+        var result = fixture.converter().convert(SOURCE, DESTINATION, target, step -> { });
 
         assertTrue(result.published());
-        assertEquals(32, result.crf());
-        assertEquals(List.of(38, 32), fixture.encodedCrfs);
+        assertEquals(target, result.targetVmaf());
+        assertEquals(26, result.crf());
+        assertEquals(List.of(38, 32), fixture.sampledCrfs);
+        assertEquals(List.of(32, 26), fixture.encodedCrfs);
         assertEquals(List.of(fixture.candidates.getFirst()), fixture.discardedCandidates);
         assertEquals(fixture.candidates.getLast(), fixture.publishedCandidate);
         assertTrue(fixture.closed);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"95,94.999", "97,96.999", "99,98.999"})
+    void doesNotLowerTheTargetWhenNoSettingQualifies(int target, String belowTarget) throws Exception {
+        var fixture = new Fixture();
+        fixture.defaultSampleScore = new BigDecimal(belowTarget);
+        fixture.evidence.add(evidence(belowTarget, 800, Coverage.FULL_FILE));
+
+        var result = fixture.converter().convert(SOURCE, DESTINATION, target, step -> { });
+
+        assertFalse(result.published());
+        assertEquals(target, result.targetVmaf());
+        assertEquals(Optional.of("BELOW_QUALITY_TARGET"), result.rejectionCode());
+        assertNull(fixture.publishedCandidate);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void exposesOnlyTheThreeSupportedTargets() {
+        var fixture = new Fixture();
+        var converter = fixture.converter();
+
+        assertEquals(List.of(95, 97, 99), converter.supportedTargets());
+        assertThrows(IllegalArgumentException.class, () -> converter.convert(SOURCE, DESTINATION, 96, step -> { }));
+        assertFalse(fixture.opened);
     }
 
     @Test
@@ -95,12 +130,14 @@ class ConvertAv1Test {
         assertTrue(fixture.closed);
     }
 
-    @Test
-    void rejectsACandidateOfTheSameSizeEvenWithSufficientQuality() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {95, 97, 99})
+    void rejectsACandidateOfTheSameSizeEvenWithSufficientQuality(int target) throws Exception {
         var fixture = new Fixture();
-        fixture.evidence.add(evidence("98", 1_000, Coverage.FULL_FILE));
+        fixture.defaultSampleScore = BigDecimal.valueOf(target);
+        fixture.evidence.add(evidence(Integer.toString(target), 1_000, Coverage.FULL_FILE));
 
-        var result = fixture.converter().convert(SOURCE, DESTINATION, step -> { });
+        var result = fixture.converter().convert(SOURCE, DESTINATION, target, step -> { });
 
         assertFalse(result.published());
         assertEquals(Optional.of("NO_SIZE_GAIN"), result.rejectionCode());
@@ -177,6 +214,7 @@ class ConvertAv1Test {
         private IOException cleanupFailure;
         private boolean sourceChecked;
         private boolean sourceCheckedBeforePublication;
+        private boolean opened;
         private boolean closed;
 
         private ConvertAv1 converter() {
@@ -210,6 +248,7 @@ class ConvertAv1Test {
 
         @Override
         public Staging open(Path source, Path destination) {
+            opened = true;
             return this;
         }
 

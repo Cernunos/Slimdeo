@@ -2,12 +2,17 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
+import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MessagesTest {
     @Test
@@ -38,6 +43,19 @@ class MessagesTest {
 
         assertEquals("Size  12,345 bytes", messages.format("report.fileSize", 12345));
         assertEquals("Inspecting Amy’s {2026}.mkv…", messages.format("status.inspecting", "Amy’s {2026}.mkv"));
+    }
+
+    @Test
+    void showsTheSelectedTargetAndTheMeasuredScoreWhenQualityFallsShort() {
+        var french = new Messages(Locale.FRENCH);
+        var result = new Av1ConversionResult(Path.of("candidate.mkv"), 99, 14,
+                Optional.of(new BigDecimal("98.997")), 2000, 1000, Optional.of("BELOW_QUALITY_TARGET"), false);
+
+        var report = french.conversionResult(result).lines().toList();
+
+        assertTrue(report.contains("Candidat rejeté. Le score VMAF est inférieur à la cible choisie."));
+        assertTrue(report.contains("Cible VMAF  99 points"));
+        assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997"));
     }
 
     @Test
