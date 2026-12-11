@@ -30,7 +30,7 @@ Chaque essai porte la cible, la phase sur extraits ou fichier entier, les versio
 
 ## Périmètre des sources et des sorties
 
-- Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo SDR progressive, 8 bits, 4:2:0 et à cadence constante. Le corpus comprend des MP4 H.264/AAC, des MOV H.264/PCM de type caméra et des MKV. La liste de conteneurs exclut les listes de lecture et les séquences d’images qui dépendent d’autres fichiers.
+- Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo SDR progressive, 4:2:0 en 8 ou 10 bits, en plage limitée ou pleine et à cadence constante. Le corpus comprend des MP4 H.264/AAC et HEVC/AAC, des MOV H.264/PCM de type caméra, des MKV et des WebM VP9 avec audio Opus ou Vorbis. La liste de conteneurs exclut les listes de lecture et les séquences d’images qui dépendent d’autres fichiers.
 - Sortie AV1 dans Matroska, mêmes dimensions, représentation couleur et chronologie. Recherche de réglage sur des extraits suivie d’une vérification du fichier entier après assemblage.
 - Refuser les entrées hors périmètre avec une raison explicite. Les vidéos HDR, entrelacées, à cadence variable, dans un autre format de pixels, les pistes multiples et les sous-titres seront traités dans des incréments qualifiés. Déclarer les métadonnées contrôlées avant d’étendre le périmètre.
 
@@ -47,6 +47,8 @@ L’analyse du brouillon mesure ces extraits et extrapole leur taille au prorata
 Le 5e centile prend le rang supérieur de 5 % du nombre d’images dans la série ordonnée des scores par image, avec une précision d’un centième de point arrondi vers le bas. La fenêtre la plus faible est celle dont la moyenne est la plus faible parmi les fenêtres glissantes d’environ une seconde. L’intervalle est ramené à la durée du clip s’il dure moins d’une seconde. La première fenêtre est retenue en cas d’égalité. Ces observations complètent le score global de publication.
 
 Pour une source H.264 sans indication de plage de signal, la vérification applique la plage limitée définie par défaut dans H.264. Une sortie en plage pleine reste un changement de colorimétrie. [ITU-T H.264, annexe E](https://www.itu.int/rec/T-REC-H.264)
+
+Le format `yuvj420p` de FFmpeg représente du 4:2:0 8 bits en plage pleine. Slimdeo emploie la représentation équivalente `yuv420p` avec la plage pleine explicite, en conservant les valeurs des plans. La mesure VMAF s’effectue à la profondeur native. La vérification refuse un changement de profondeur ou de plage. À partir de la surface UHD, Slimdeo réduit le parallélisme de l’encodeur pour les flux 10 bits afin de limiter la mémoire utilisée. [Formats de pixels FFmpeg](https://ffmpeg.org/doxygen/trunk/pixfmt_8h.html)
 
 ## Invariants et états
 

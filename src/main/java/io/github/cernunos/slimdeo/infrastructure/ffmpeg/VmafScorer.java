@@ -35,36 +35,42 @@ final class VmafScorer {
 
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout) throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(), null);
+        var format = FfmpegPictureFormat.read(source, workDirectory);
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(), format.normalizationFilter(), null);
     }
 
-    static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                          Duration timeout, Duration framePeriod) throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod), null);
-    }
-
-    static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                          Duration timeout, Duration framePeriod, long frameCount, LongConsumer measuredFrames)
+    static Report measureExcerpts(Path source, Path candidate, Path workDirectory, Duration timeout)
             throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod), frames -> {
-            if (frames <= frameCount) {
-                measuredFrames.accept(frames);
-            }
-        });
+        // The FFV1 reference already uses the canonical sample format with its original bit depth and range.
+        return measure(source, candidate, workDirectory, VmafMeasurement.Coverage.EXCERPTS, timeout,
+                Optional.empty(), "", null);
+    }
+
+    static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout, Duration framePeriod,
+                                   FfmpegPictureFormat format, long frameCount, LongConsumer measuredFrames)
+            throws IOException, InterruptedException {
+        return measure(source, candidate, workDirectory, VmafMeasurement.Coverage.FULL_FILE, timeout,
+                Optional.of(framePeriod), format.normalizationFilter(), frames -> {
+                    if (frames <= frameCount) {
+                        measuredFrames.accept(frames);
+                    }
+                });
     }
 
     private static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                                  Duration timeout, Optional<Duration> framePeriod, LongConsumer measuredFrames)
+                                  Duration timeout, Optional<Duration> framePeriod, String normalizeReference,
+                                  LongConsumer measuredFrames)
             throws IOException, InterruptedException {
         Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
         // The verifier checks native timestamps separately. Here each decoded frame is
         // compared with the reference frame at the same index, regardless of muxer rounding.
+        String referenceFilters = normalizeReference.isEmpty() ? "" : normalizeReference + ",";
         String filter = "[0:v]settb=1/25,setpts=N[dist];"
-                + "[1:v]settb=1/25,setpts=N[ref];"
+                + "[1:v]" + referenceFilters + "settb=1/25,setpts=N[ref];"
                 + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION
                 + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=4:log_fmt=xml:log_path=" + log.getFileName();
         var command = List.of(
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-noauto_conversion_filters",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", candidate.toAbsolutePath().toString(),
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,

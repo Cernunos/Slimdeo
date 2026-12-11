@@ -30,8 +30,6 @@ import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -105,6 +103,49 @@ class Av1CompatibilityIntegrationTest {
         var work = Files.createDirectory(directory.resolve("controle"));
         var evidence = new FfmpegAv1Verifier().verify(source, changed, work, AudioMode.COPY);
         assertEquals(CheckResult.FAILED, evidence.mediaChecks().get(MediaCheck.COLOR));
+        assertArrayEquals(original, Files.readAllBytes(source));
+    }
+
+    @Test
+    void convertsFullRange8BitH264AndKeepsTheOriginalSampleRangeAndChromaPosition() throws Exception {
+        var source = directory.resolve("caméra pleine plage.mov");
+        // Exercise all 256 sample codes in the luma and chroma planes, including values outside TV range.
+        String fullRange = "nullsrc=s=320x180:r=25,geq=lum='mod(X+Y*2+N*7,256)'"
+                + ":cb='mod(X*3+Y+N*7,256)':cr='mod(X+Y*3+N*7,256)',setparams=range=full";
+        ffmpeg("-f", "lavfi", "-i", fullRange, "-f", "lavfi", "-i", STEREO, "-t", "2",
+                "-c:v", "libx264", "-qp", "0", "-threads:v", "2", "-pix_fmt", "yuv420p",
+                "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=pc:chromaloc=0",
+                "-color_range", "pc", "-c:a", "pcm_s16le", source.toString());
+        var original = Files.readAllBytes(source);
+        String fields = "pix_fmt,color_range,color_space,color_transfer,color_primaries,chroma_location";
+        assertStream(source, "v:0", fields, "yuvj420p", "pc", "bt709", "bt709", "bt709", "left");
+
+        var sampleWork = Files.createDirectory(directory.resolve("extraits"));
+        var encoder = new FfmpegAv1Encoder();
+        try (var samples = encoder.prepareSamples(source, Duration.ofSeconds(2), sampleWork)) {
+            Path reference;
+            try (var paths = Files.walk(sampleWork)) {
+                reference = paths.filter(path -> path.getFileName().toString().equals("reference-0.mkv"))
+                        .findFirst().orElseThrow();
+            }
+            assertStream(reference, "v:0", fields, "yuv420p", "pc", "bt709", "bt709", "bt709", "left");
+            assertEquals(videoHash(source, "yuvj420p"), videoHash(reference, "yuv420p"));
+            assertEquals(Coverage.EXCERPTS, samples.measure(26).measurement().orElseThrow().coverage());
+        }
+
+        var output = directory.resolve("pleine plage vérifiée.mkv");
+        var result = converter().convert(source, output, TARGET, AudioMode.FLAC, step -> { });
+        assertVerified(result, source, original, 50);
+        assertStream(output, "v:0", fields, "yuv420p", "pc", "bt709", "bt709", "bt709", "left");
+        assertEquals(audioHash(source, List.of()), audioHash(output, List.of()));
+
+        var changed = directory.resolve("plage changée.mkv");
+        ffmpeg("-i", output.toString(), "-vf", "setparams=range=limited", "-color_range", "tv", "-c:v", "libsvtav1",
+                "-preset", "8", "-crf", "26", "-svtav1-params", "lp=4", "-c:a", "copy", changed.toString());
+        var work = Files.createDirectory(directory.resolve("controle"));
+        var evidence = new FfmpegAv1Verifier().verify(source, changed, work, AudioMode.FLAC);
+        assertEquals(CheckResult.FAILED, evidence.mediaChecks().get(MediaCheck.COLOR));
+        assertTrue(evidence.measurement().isEmpty());
         assertArrayEquals(original, Files.readAllBytes(source));
     }
 
@@ -204,14 +245,12 @@ class Av1CompatibilityIntegrationTest {
         assertArrayEquals(original, Files.readAllBytes(timedSource));
     }
 
-    @ParameterizedTest
-    @CsvSource({"high422,yuv422p10le,tv,yuv422p10le", "high,yuv420p,pc,yuvj420p"})
-    void reportsTheDetectedPixelFormatInAnalysisAndConversionAndLeavesTheOriginalIntact(
-            String profile, String sourcePixelFormat, String colorRange, String detectedPixelFormat) throws Exception {
+    @Test
+    void reportsTheDetected422PixelFormatInAnalysisAndConversionAndLeavesTheOriginalIntact() throws Exception {
         var source = directory.resolve("source hors profil.mp4");
-        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=" + sourcePixelFormat, "-t", "1",
-                "-c:v", "libx264", "-profile:v", profile, "-g", "1", "-pix_fmt", sourcePixelFormat,
-                "-color_range", colorRange, source.toString());
+        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv422p10le", "-t", "1",
+                "-c:v", "libx264", "-profile:v", "high422", "-g", "1", "-pix_fmt", "yuv422p10le",
+                "-color_range", "tv", source.toString());
         var original = Files.readAllBytes(source);
         var files = new LocalBatchFiles();
         var plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(), Optional.empty(),
@@ -226,7 +265,7 @@ class Av1CompatibilityIntegrationTest {
                 () -> converter.convert(source, output, TARGET, AudioMode.AUTO, step -> { }));
 
         assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, analysisError.reason());
-        assertEquals(Optional.of(detectedPixelFormat), analysisError.detectedPixelFormat());
+        assertEquals(Optional.of("yuv422p10le"), analysisError.detectedPixelFormat());
         assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, rejection.reason());
         assertEquals(analysisError.detectedPixelFormat(), rejection.detectedPixelFormat());
         assertFalse(Files.exists(output));
@@ -327,6 +366,12 @@ class Av1CompatibilityIntegrationTest {
         String result = MediaCommands.run(directory, args, TIMEOUT).strip();
         assertTrue(result.matches("SHA256=[0-9a-f]{64}"), result);
         return result;
+    }
+
+    private String videoHash(Path file, String pixelFormat) throws IOException, InterruptedException {
+        return MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-xerror", "-i", file.toString(),
+                "-map", "0:v:0", "-pix_fmt", "+" + pixelFormat, "-c:v", "rawvideo", "-f", "hash", "-hash", "SHA256", "-"),
+                TIMEOUT).strip();
     }
 
     private void ffmpeg(String... arguments) throws IOException, InterruptedException {

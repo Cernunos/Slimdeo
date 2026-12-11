@@ -36,6 +36,8 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 2. Faire varier le contenu ou la chronologie d’une piste candidate. Vérifier le refus de publication. Vérifier le motif pour un profil HDR 10 bits hors du périmètre actuel.
 3. Vérifier le 5e centile et la fenêtre la plus faible avec une série connue et une mesure FFmpeg. Ouvrir le comparatif dans les deux langues. Contrôler que la même image est affichée des deux côtés et qu’un fichier modifié depuis la conversion empêche le comparatif.
 4. Comparer un MP4 H.264 progressif 4K à 50 images/s, en 4:2:0 8 bits avec du PCM, et la même vidéo avec une piste de timecode. Vérifier la distinction entre la compatibilité des images et le refus lié à la piste. Contrôler aussi le motif pour un profil 4:2:2 10 bits et la restauration des motifs depuis le lot enregistré.
+5. Convertir des sources SDR 4:2:0 en pleine plage et en 10 bits, dont un échantillon 3840 × 2160 à 50 images/s. Vérifier les plans des extraits, la profondeur et la plage de l’AV1 décodé, puis le compte d’images comparées sur le fichier entier. Un changement de profondeur ou de plage doit bloquer la publication. La recette du paquet convertit aussi une source FFV1 10 bits en pleine plage avec les outils embarqués.
+6. Convertir un HEVC/AAC en MP4 et des VP9/Opus et VP9/Vorbis en WebM. Vérifier le gain de taille, la qualité intégrale, la piste audio attendue et l’empreinte des originaux.
 
 ## Recette de la progression
 

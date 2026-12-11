@@ -13,7 +13,7 @@ Slimdeo publie une vidéo plus petite après comparaison de la source et du cand
 | Qualité perceptuelle | Comparaison VMAF de chaque image du candidat et de l’image source correspondante, avec le modèle `vmaf_v0.6.1`. Le nombre de scores doit correspondre au nombre d’images validées. |
 | Publication | Tous les contrôles média doivent réussir, le score global doit atteindre le seuil choisi avant l’arrondi d’affichage et le nombre total d’octets doit diminuer. L’empreinte de l’original est reconfirmée avant de donner un nom définitif à la sortie, avec création exclusive de ce nom. |
 
-Ce périmètre couvre une piste vidéo SDR progressive 8 bits 4:2:0 à cadence constante et au plus une piste audio. Les profils Sony 4:2:2 10 bits et S-Log3, les LUT, le HDR et les fichiers à plusieurs pistes demandent des chaînes de mesure et de lecture qualifiées séparément. [Périmètre et règles de publication](modele-metier.md)
+Ce périmètre couvre une piste vidéo SDR progressive 4:2:0 en 8 ou 10 bits à cadence constante et au plus une piste audio. La mesure s’effectue à la profondeur native. Les profils Sony 4:2:2 10 bits et S-Log3, les LUT, le HDR et les fichiers à plusieurs pistes demandent des chaînes de mesure et de lecture qualifiées séparément. [Périmètre et règles de publication](modele-metier.md)
 
 ## Ce que le score permet de conclure
 

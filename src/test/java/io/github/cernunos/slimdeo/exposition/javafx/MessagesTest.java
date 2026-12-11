@@ -164,16 +164,16 @@ class MessagesTest {
 
     @Test
     void reportsTheDetectedPixelFormatWithTheSupportedFormatInAnalysisAndConversion() {
-        var unsupported = UnsupportedSourceException.forPixelFormat("yuvj420p");
+        var unsupported = UnsupportedSourceException.forPixelFormat("yuv422p10le");
         var estimate = new Estimate(0, Optional.empty(), Optional.of(unsupported));
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ENGLISH);
 
         String report = french.analysisDetails(estimate, 95);
-        assertTrue(report.startsWith("Format de pixels détecté  yuvj420p"));
-        assertTrue(report.contains("yuv420p (4:2:0 en 8 bits)"));
+        assertTrue(report.startsWith("Format de pixels détecté  yuv422p10le"));
+        assertTrue(report.contains("4:2:0 SDR en 8 ou 10 bits"));
         assertTrue(report.contains("VMAF et taille estimée  indisponibles"));
-        assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuvj420p"));
+        assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuv422p10le"));
         assertTrue(english.conversionError(UnsupportedSourceException.forPixelFormat("")).contains(
                 "The detected value is unavailable"));
     }
