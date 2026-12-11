@@ -20,8 +20,9 @@ public final class SlimdeoApplication extends Application {
     public void start(Stage window) {
         String language = getParameters().getNamed().get("language");
         Locale locale = language == null ? Locale.getDefault(Locale.Category.DISPLAY) : Locale.forLanguageTag(language);
-        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace());
-        inspectionView = new SlimdeoView(new Ffprobe(), new FfmpegToolsProbe(), converter, locale);
+        var tools = new FfmpegToolsProbe();
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace(), tools);
+        inspectionView = new SlimdeoView(new Ffprobe(), tools, converter, locale);
         inspectionView.show(window);
     }
 

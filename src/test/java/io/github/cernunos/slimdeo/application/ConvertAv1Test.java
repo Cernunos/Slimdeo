@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -32,6 +33,56 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConvertAv1Test {
     private static final Path SOURCE = Path.of("source.mkv").toAbsolutePath();
     private static final Path DESTINATION = Path.of("source-av1.mkv").toAbsolutePath();
+
+    @ParameterizedTest
+    @CsvSource({
+            "false, true, true, true, FFMPEG_MISSING",
+            "true, false, true, true, FFPROBE_MISSING",
+            "true, true, false, true, SVT_AV1_MISSING",
+            "true, true, true, false, VMAF_MISSING"
+    })
+    void stopsBeforeOpeningTheWorkspaceWhenAToolRequirementIsMissing(
+            boolean ffmpeg, boolean ffprobe, boolean svtAv1, boolean vmaf, Reason reason) {
+        var fixture = new Fixture();
+        fixture.toolStatus = new EncodingToolStatus(
+                ffmpeg ? Optional.of("8.1.4") : Optional.empty(),
+                ffprobe ? Optional.of("8.1.4") : Optional.empty(), svtAv1, vmaf);
+        var steps = new ArrayList<ConvertAv1.Step>();
+
+        var failure = assertThrows(ConversionPreflightException.class,
+                () -> fixture.converter().convert(SOURCE, DESTINATION, steps::add));
+
+        assertEquals(reason, failure.reason());
+        assertEquals(List.of(ConvertAv1.Step.VALIDATING), steps);
+        assertFalse(fixture.opened);
+        assertTrue(fixture.sampledCrfs.isEmpty());
+        assertTrue(fixture.encodedCrfs.isEmpty());
+    }
+
+    @Test
+    void reportsADiagnosticFailureWithItsCause() {
+        var fixture = new Fixture();
+        fixture.toolCheckFailure = new IOException("Cannot run ffprobe");
+
+        var failure = assertThrows(ConversionPreflightException.class,
+                () -> fixture.converter().convert(SOURCE, DESTINATION, step -> { }));
+
+        assertEquals(Reason.TOOL_CHECK_FAILED, failure.reason());
+        assertSame(fixture.toolCheckFailure, failure.getCause());
+        assertFalse(fixture.opened);
+    }
+
+    @Test
+    void refusesAnInvalidDestinationBeforeInspectingTools() {
+        var fixture = new Fixture();
+
+        var failure = assertThrows(ConversionPreflightException.class,
+                () -> fixture.converter().convert(SOURCE, Path.of("output.mp4"), step -> { }));
+
+        assertEquals(Reason.INVALID_DESTINATION, failure.reason());
+        assertEquals(0, fixture.toolChecks);
+        assertFalse(fixture.opened);
+    }
 
     @Test
     void selectsTheFirstQualifyingSettingAndPublishesAtExactly95() throws Exception {
@@ -208,6 +259,10 @@ class ConvertAv1Test {
         private final List<Path> candidates = new ArrayList<>();
         private final List<Path> discardedCandidates = new ArrayList<>();
         private final ArrayDeque<PublicationEvidence> evidence = new ArrayDeque<>();
+        private EncodingToolStatus toolStatus =
+                new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
+        private IOException toolCheckFailure;
+        private int toolChecks;
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
@@ -218,7 +273,15 @@ class ConvertAv1Test {
         private boolean closed;
 
         private ConvertAv1 converter() {
-            return new ConvertAv1(this, this, this);
+            return new ConvertAv1(this, this, this, this::inspectTools);
+        }
+
+        private EncodingToolStatus inspectTools() throws IOException {
+            toolChecks++;
+            if (toolCheckFailure != null) {
+                throw toolCheckFailure;
+            }
+            return toolStatus;
         }
 
         @Override

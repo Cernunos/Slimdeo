@@ -161,7 +161,7 @@ class Av1ConversionIntegrationTest {
     }
 
     private static ConvertAv1 conversion(Av1Encoder encoder) {
-        return new ConvertAv1(encoder, new FfmpegAv1Verifier(), new LocalConversionWorkspace());
+        return new ConvertAv1(encoder, new FfmpegAv1Verifier(), new LocalConversionWorkspace(), new FfmpegToolsProbe());
     }
 
     private Path fixture(String filename, String pattern, boolean audio) throws Exception {

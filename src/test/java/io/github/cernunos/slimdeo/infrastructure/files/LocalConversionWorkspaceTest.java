@@ -2,16 +2,22 @@
 
 package io.github.cernunos.slimdeo.infrastructure.files;
 
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,6 +39,9 @@ class LocalConversionWorkspaceTest {
         try (var staging = workspace.open(source, destination)) {
             stage = staging.directory();
             assertEquals(files.toRealPath(), stage.getParent());
+            try (var entries = Files.list(stage)) {
+                assertEquals(0, entries.count());
+            }
             Path candidate = Files.writeString(stage.resolve("candidate.mkv"), "result");
             assertFalse(Files.exists(destination));
 
@@ -56,6 +65,57 @@ class LocalConversionWorkspaceTest {
         assertThrows(FileAlreadyExistsException.class, () -> workspace.open(source, source));
         assertEquals("already here", Files.readString(destination));
         assertEquals("source", Files.readString(source));
+        try (var entries = Files.list(files)) {
+            assertEquals(2, entries.count());
+        }
+    }
+
+    @Test
+    void rejectsMissingOrNonDirectoryDestinationParents() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path missingParent = files.resolve("missing");
+
+        assertEquals(Reason.DESTINATION_UNAVAILABLE, assertThrows(ConversionPreflightException.class,
+                () -> workspace.open(source, missingParent.resolve("output.mkv"))).reason());
+        assertEquals(Reason.DESTINATION_UNAVAILABLE, assertThrows(ConversionPreflightException.class,
+                () -> workspace.open(source, source.resolve("output.mkv"))).reason());
+        assertFalse(Files.exists(missingParent));
+        assertEquals("source", Files.readString(source));
+    }
+
+    @Test
+    void checksForExhaustedSpaceWithoutEstimatingTheOutputSize() {
+        assertEquals(Reason.INSUFFICIENT_SPACE, assertThrows(ConversionPreflightException.class,
+                () -> LocalConversionWorkspace.requireUsableSpace(0)).reason());
+        assertDoesNotThrow(() -> LocalConversionWorkspace.requireUsableSpace(1));
+    }
+
+    @Test
+    void rejectsAFileSystemWithoutHardLinksBeforeOpeningTheSource() throws Exception {
+        Path missingSource = files.resolve("source.mkv");
+        Path archive = files.resolve("destination.zip");
+
+        try (var zip = FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
+            Path root = zip.getPath("/");
+            Path destination = root.resolve("output.mkv");
+
+            assertEquals(Reason.PUBLICATION_UNSUPPORTED, assertThrows(ConversionPreflightException.class,
+                    () -> workspace.open(missingSource, destination)).reason());
+            try (var entries = Files.list(root)) {
+                assertEquals(0, entries.count());
+            }
+        }
+    }
+
+    @Test
+    void cleansUpStagingWhenTheSourceCannotBeOpened() throws Exception {
+        Path missingSource = files.resolve("source.mkv");
+        Path destination = files.resolve("output.mkv");
+
+        assertThrows(NoSuchFileException.class, () -> workspace.open(missingSource, destination));
+        try (var entries = Files.list(files)) {
+            assertEquals(0, entries.count());
+        }
     }
 
     @Test

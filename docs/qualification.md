@@ -26,6 +26,7 @@ La désinstallation complète devra retirer les composants, les raccourcis et le
 
 1. Partir d’un système propre sans Java préinstallé. Installer le paquet avec un compte du périmètre pris en charge et ouvrir l’application depuis son raccourci.
 2. Analyser et convertir un média synthétique. Vérifier l’original, la sortie, le rapport de conversion et le comportement si l’outil requis est indisponible.
+   Vérifier les versions affichées et les actions proposées en français et en anglais. Tester une destination occupée, un volume sans liens physiques et un volume plein. En cas de collision créée pendant la conversion, comparer les deux fichiers existants octet par octet à leurs versions avant publication.
 3. Tester la mise à jour dès qu’une version précédente existe. Vérifier les paramètres et le parcours de conversion après mise à jour.
 4. Désinstaller. Vérifier la suppression des fichiers et raccourcis gérés par le paquet, le résultat de l’action de nettoyage et la conservation des vidéos et outils partagés. Réinstaller sur le même système.
 5. Publier le paquet effectivement testé et son SHA-256. Conserver le commit, les versions du JDK, de JavaFX, de WiX sous Windows et des outils vidéo, le système testé, la date et les résultats. Toute reconstruction produit un nouvel artefact à qualifier.

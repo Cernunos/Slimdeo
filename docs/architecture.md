@@ -27,7 +27,7 @@ Slimdeo est une application de bureau pour produire des vidéos plus petites et 
 | `infrastructure` | Piloter les outils avec des arguments distincts, traiter les sorties et délais, gérer les temporaires et la publication finale. |
 | `bootstrap` | Assembler les composants et démarrer JavaFX. |
 
-Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose le diagnostic via `ffmpeg`. `ConvertAv1` orchestre la sélection des réglages, l’encodage, la vérification et la publication.
+Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose les versions des deux outils et les fonctions d’encodage et de mesure requises. `ConvertAv1` orchestre le contrôle préalable, la sélection des réglages, l’encodage, la vérification et la publication.
 
 **Décision sur Spring Boot.** On assemble les composants par constructeurs dans `bootstrap`. Le démarrage reste lisible et le moteur se teste sans lancer JavaFX. Les performances de conversion se mesurent sur les étapes qui pilotent FFmpeg et AVM, avec l’interface réactive pendant leur exécution. Réexaminer la décision si un service indépendant ou une exigence de configuration justifie un conteneur.
 
@@ -50,6 +50,8 @@ Les cibles 95, 97 et 99 sont exprimées en points VMAF pour un modèle défini. 
 ## Conservation des fichiers
 
 L’original est ouvert en lecture seule. La conversion se déroule dans un fichier temporaire au voisinage de la destination. La publication intervient après vérification et sans écraser un fichier existant, sur les systèmes de fichiers validés. Tester qu’une annulation, un manque d’espace, une erreur d’encodeur ou une collision laissent intacts l’original et les fichiers préexistants.
+
+Le contrôle préalable vérifie le nom de sortie et les outils, puis délègue à l’espace de travail la vérification de la destination. L’infrastructure crée un lien de test dans le répertoire temporaire privé sur le volume de sortie et ne publie le candidat qu’après vérification complète. Le résultat du contrôle préalable décrit l’état observé à cet instant. La création finale du lien refuse toujours une destination occupée.
 
 Si la suppression de l’original est proposée ultérieurement, elle dépend d’une préférence explicite, désactivée par défaut. La désinstallation doit retirer les fichiers et réglages gérés par l’application tout en préservant les originaux et les vidéos produites.
 

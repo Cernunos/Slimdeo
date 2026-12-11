@@ -24,6 +24,7 @@ import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 import io.github.cernunos.slimdeo.application.VideoInspectionException.Reason;
 import io.github.cernunos.slimdeo.application.VideoInspector;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 
 /** Lit les caractéristiques d'une vidéo locale en utilisant ffprobe. */
 public final class Ffprobe implements VideoInspector {
@@ -67,8 +68,10 @@ public final class Ffprobe implements VideoInspector {
     }
 
     private static Process startProbe(Path source, Path report) throws IOException {
+        Path ffprobe = MediaExecutables.installed().ffprobe()
+                .orElseThrow(() -> new VideoInspectionException(Reason.PROBE_UNAVAILABLE));
         List<String> command = List.of(
-                "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                ffprobe.toString(), "-v", "error", "-protocol_whitelist", "file",
                 "-select_streams", "V:0",
                 "-show_entries", "stream=codec_name,width,height,pix_fmt:format=duration",
                 "-of", "xml", "-i", source.toString());
