@@ -91,6 +91,33 @@ class MessagesTest {
     }
 
     @Test
+    void explainsWhatWholeVideoMeasuresAndHowTheyAffectPublication() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+
+        assertTrue(french.qualityHelp().contains("points"));
+        assertTrue(french.qualityHelp().contains("vidéo entière"));
+        assertTrue(french.qualityHelp().contains("fenêtre d’environ une seconde"));
+        assertTrue(french.qualityHelp().contains("comparaison pixel à pixel"));
+        assertTrue(english.qualityHelp().contains("5th percentile"));
+        assertTrue(english.qualityHelp().contains("smaller output"));
+        assertNotEquals(french.text("conversion.targetHelp"), english.text("conversion.targetHelp"));
+    }
+
+    @Test
+    void aboutReportShowsPackageVersionRuntimeAndExternalToolRequirements() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+
+        String report = french.about("0.1.0", "25.0.2+10", "Windows 11", "amd64");
+
+        assertTrue(report.contains("Slimdeo  0.1.0"));
+        assertTrue(report.contains("25.0.2+10  ·  Windows 11 amd64"));
+        assertTrue(report.contains("FFmpeg et ffprobe sur le PATH"));
+        assertTrue(english.about("0.1.0", "25.0.2+10", "Linux", "amd64").contains("libvmaf"));
+    }
+
+    @Test
     void explainsEveryBatchProblemAndStateInFrenchAndEnglish() {
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ROOT);
@@ -217,7 +244,7 @@ class MessagesTest {
 
         assertTrue(report.contains("Candidat rejeté. Le score VMAF est inférieur à la cible choisie."));
         assertTrue(report.contains("Cible VMAF  99 points"));
-        assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997"));
+        assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997 points"));
     }
 
     @Test
@@ -233,9 +260,25 @@ class MessagesTest {
         assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
         assertTrue(french.conversionResult(result).contains("5e percentile des scores par image  95,62 points"));
         assertTrue(french.conversionResult(result).contains("96,45 points  ·  0:00:01,200 à 0:00:02,200"));
+        assertTrue(french.conversionResult(result).contains("À examiner, score sous la cible globale"));
+        assertTrue(french.conversionResult(result).startsWith("Vidéo AV1 vérifiée enregistrée"));
+        assertTrue(english.conversionResult(result).contains("Review suggested, score below the overall target"));
         assertTrue(french.conversionResult(result).contains("Audio de sortie  PCM 24 bits"));
         assertTrue(english.conversionResult(result).contains("Output audio  24-bit PCM"));
         assertEquals("Passage from 0:00:01.200 to 0:00:02.200", english.passageRange(passage));
+    }
+
+    @Test
+    void doesNotFlagAWindowExactlyAtTheTarget() {
+        var french = new Messages(Locale.FRENCH);
+        var sufficient = new PassageReport(new BigDecimal("95.62"), new BigDecimal("97.000"), Duration.ZERO,
+                Duration.ofSeconds(1), 0, 25);
+        var result = new Av1ConversionResult(Path.of("conversion.mkv"), 97, 14,
+                Optional.of(new BigDecimal("98.712")), 2000, 1000, Optional.empty(), false, Optional.of(sufficient),
+                Optional.empty());
+
+        assertFalse(french.conversionResult(result).contains("À examiner"));
+        assertTrue(french.conversionResult(result).startsWith("Vidéo AV1 vérifiée enregistrée"));
     }
 
     @Test

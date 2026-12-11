@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Desktop Entry]
+Type=Application
+Name=Slimdeo
+Comment=Desktop video compression with quality verification
+Comment[fr]=Compression vidéo avec vérification de la qualité
+Exec=/opt/slimdeo/bin/Slimdeo
+Icon=/opt/slimdeo/lib/Slimdeo.png
+Terminal=false
+Categories=AudioVideo;Video;

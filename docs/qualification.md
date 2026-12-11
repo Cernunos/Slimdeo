@@ -14,6 +14,8 @@ Exécuter d’abord les tests ciblés, puis `verify`. Consigner les résultats p
 
 La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubuntu 24.04 et Windows Server 2025 avec les archives FFmpeg x86-64 d’une même publication datée. Les empreintes SHA-256 sont vérifiées avant extraction. Les tests AV1 utilisent SVT-AV1 et VMAF sur de vrais médias synthétiques. La CI valide le moteur et la publication sur les systèmes de fichiers des runners. Les tests graphiques et la recette des installateurs ciblent les environnements de bureau.
 
+La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local peut être visible malgré un score global élevé. La [recette sur une vidéo filmée](recette-video-filmee.md) complète les séquences synthétiques et consigne la provenance, la préparation, les mesures et la comparaison des images décodées.
+
 ## Recette du traitement par lot
 
 1. Importer plusieurs fichiers par le sélecteur puis un dossier avec et sans sous-dossiers. Tester également le dépôt de fichiers et de dossiers. Utiliser des noms accentués et un fichier présent dans deux imports.
@@ -34,13 +36,19 @@ La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubun
 2. Faire varier le contenu ou la chronologie d’une piste candidate. Vérifier le refus de publication. Vérifier le motif pour un profil HDR 10 bits hors du périmètre actuel.
 3. Vérifier le 5e centile et la fenêtre la plus faible avec une série connue et une mesure FFmpeg. Ouvrir le comparatif dans les deux langues. Contrôler que la même image est affichée des deux côtés et qu’un fichier modifié depuis la conversion empêche le comparatif.
 
-## Construction et désinstallation
+## Construction des candidats bêta
 
-- **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.
-- **Ubuntu 24.04.** Produire un `.deb` sous Linux. Sur Ubuntu Desktop, vérifier l’installation avec APT et le lancement depuis le menu, puis tester `apt remove` et `apt purge`. La purge couvre les fichiers gérés par le paquet. Si l’application conserve des données dans le dossier utilisateur, prévoir un parcours de désinstallation complète qui les nettoie dans le contexte du compte utilisateur puis déclenche le retrait du paquet.
-- **Pour les deux systèmes.** Embarquer le runtime Java. Vérifier la détection et la version de chaque outil vidéo. Documenter ceux que le paquet embarque et ceux qu’il utilise sur la machine.
+- **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage` et WiX. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie l’installation, la mise à jour et la désinstallation. Un second runner installe le même fichier sous Windows 11 Arm en émulation x64. La recette sur un PC Windows 11 x64 couvre également le raccourci et l’interface Applications installées.
+- **Ubuntu 24.04.** Construire le `.deb` x64 avec JDK 25 et `jpackage`. Le paquet fournit directement l’entrée de menu et son icône. La recette installe le paquet exact via APT, lance la fenêtre dans une session graphique virtuelle, puis vérifie la suppression et la purge du paquet. Le contrôle dans une session Ubuntu Desktop couvre le lancement depuis son menu.
+- **Runtime et outils.** Le runtime Java est embarqué dans les deux paquets. Les outils externes `ffmpeg` et `ffprobe` restent sur le `PATH`. La qualification enregistre leurs versions et le chemin du runtime réellement utilisé par le lanceur installé. Les binaires FFmpeg testés sont identifiés par leurs empreintes.
 
-La désinstallation complète devra retirer les composants, les raccourcis et les données de l’application pour le compte concerné. Le nettoyage cible les réglages, journaux, caches et temporaires que l’application gère. Les vidéos, les exports et les outils partagés restent accessibles. Les traces gérées par le système d’exploitation sont hors du contrôle de l’application.
+Le workflow [Packaging](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) archive les installateurs effectivement testés, leurs SHA-256 et les justificatifs. Les candidats sont non signés. La mise à niveau automatisée installe un paquet de version inférieure construit à partir de la même révision, puis le candidat. Elle vérifie ainsi la mécanique de mise à niveau et la conservation de l’état. Le passage entre deux versions différentes du code fait l’objet de la recette lorsqu’elles existent.
+
+`--state-dir=<chemin absolu>` permet de qualifier et de réutiliser un dossier d’état dédié. L’état local conserve des chemins absolus pour les médias et les sorties. Fermer Slimdeo avant de copier ce dossier et garantir que ces chemins restent accessibles dans le contexte de reprise.
+
+## Suppression du programme et des données
+
+L’effacement explicite depuis **Journal des essais** retire le lot et le journal du compte concerné avant la désinstallation. La recette automatisée exerce le même nettoyage via le lanceur avec `--purge-local-data=<chemin absolu du reçu>`. Le fichier de verrouillage vide reste dans le dossier d’état pour assurer la coordination entre instances. Le retrait du paquet supprime les fichiers installés et les raccourcis qu’il gère. Les vidéos, les exports, les outils partagés et les traces du système ont leur propre cycle de vie.
 
 ## Recette avant distribution
 

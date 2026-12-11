@@ -100,6 +100,7 @@ public final class SlimdeoView {
     public void show(Stage window) {
         this.window = window;
         dialogs = new BatchDialogs(window, messages);
+        var help = new DesktopHelp(messages, dialogs);
         previewDelay.setOnFinished(event -> preview());
         rows.control().getSelectionModel().selectedItemProperty().addListener((property, previous, selected) ->
                 refreshActions());
@@ -107,12 +108,16 @@ public final class SlimdeoView {
 
         var title = new Label(messages.text("batch.title"));
         title.getStyleClass().add("batch-title");
+        title.setMinWidth(Region.USE_PREF_SIZE);
         var inspect = new Button(messages.text("action.chooseVideo"));
         inspect.setOnAction(event -> inspectVideo());
         var tools = new Button(messages.text("action.checkAv1Tools"));
         tools.setOnAction(event -> runDiagnostic("action.checkAv1Tools", messages.text("status.checkingTools"),
                 () -> messages.toolsStatus(toolsProbe.inspect()), messages::toolsError));
-        var heading = new HBox(8, title, spacer(), inspect, tools, journalMenu());
+        var actions = new FlowPane(8, 8, inspect, tools, journalMenu(), help.menu(this::showAbout));
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        HBox.setHgrow(actions, Priority.ALWAYS);
+        var heading = new HBox(8, title, actions);
         heading.setAlignment(Pos.CENTER_LEFT);
 
         draftControls.getChildren().setAll(importControls(), settings.control(), tableControls());
@@ -129,6 +134,7 @@ public final class SlimdeoView {
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
         scene.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
+        help.installShortcuts(scene, addFiles, this::canEditDraft, start, resume, rows, comparePassage);
         window.setTitle(messages.text("app.title"));
         window.setMinWidth(760);
         window.setMinHeight(620);
@@ -443,6 +449,7 @@ public final class SlimdeoView {
                 addFiles.requestFocus();
             } else {
                 showSavedBatch(savedBatch);
+                rows.focusResults();
             }
             refreshActions();
         }, failure -> {
@@ -510,6 +517,15 @@ public final class SlimdeoView {
             runDiagnostic("dialog.chooseVideo", messages.format("status.inspecting", file.getName()),
                     () -> file.getName() + "\n\n" + messages.videoInformation(inspector.inspect(file.toPath())), messages::inspectionError);
         }
+    }
+
+    private void showAbout() {
+        String details = messages.about(System.getProperty("slimdeo.version", messages.text("help.developmentVersion")),
+                System.getProperty("java.runtime.version", ""), System.getProperty("os.name", ""),
+                System.getProperty("os.arch", ""));
+        runDiagnostic("help.about", messages.text("status.checkingTools"),
+                () -> details + "\n\n" + messages.toolsStatus(toolsProbe.inspect()),
+                error -> details + "\n\n" + messages.toolsError(error));
     }
 
     private void runDiagnostic(String title, String status, Callable<String> diagnostic,

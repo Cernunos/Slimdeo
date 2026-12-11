@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.bootstrap;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
+import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
+
+/** Class-path entry point used by the native desktop launcher. */
+public final class SlimdeoLauncher {
+    private SlimdeoLauncher() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            var options = DesktopOptions.parse(args);
+            if (options.qualification().isPresent()) {
+                qualify(options, options.qualification().orElseThrow());
+            } else if (options.purgeReport().isPresent()) {
+                purge(options, options.purgeReport().orElseThrow());
+            } else {
+                SlimdeoApplication.main(args);
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            System.err.println("Slimdeo interrupted");
+            System.exit(1);
+        } catch (IOException | IllegalArgumentException failure) {
+            System.err.println("Slimdeo: " + failure.getMessage());
+            System.exit(1);
+        }
+    }
+
+    private static void qualify(DesktopOptions options, DesktopOptions.Conversion request)
+            throws IOException, InterruptedException {
+        if (request.report().equals(request.input()) || request.report().equals(request.output())
+                || request.output().getParent() == null) {
+            throw new IllegalArgumentException("Choose separate media and qualification report paths");
+        }
+        Path report = DesktopReports.requireNew(request.report(), options.stateDirectory());
+        var app = DesktopComponents.create(options.stateDirectory());
+        var source = app.files().sourceIdentity(request.input())
+                .orElseThrow(() -> new IOException("Qualification source is unavailable"));
+        var entry = new BatchPlan.Entry(request.input(), Optional.of(source), Optional.of(request.output().getParent()),
+                Optional.of(request.output()), Optional.empty());
+        String previousBatch = app.batches().restore().map(Snapshot::id).map(Object::toString).orElse("");
+        var tools = app.tools().inspect();
+        app.batches().start(new BatchPlan(List.of(entry)), 95, AudioMode.AUTO, update -> { });
+        var update = app.batches().restore().orElseThrow().updates().getFirst();
+        var result = update.result();
+        var fields = new LinkedHashMap<String, String>();
+        fields.put("status", update.state().name().toLowerCase(java.util.Locale.ROOT));
+        fields.put("previousBatch", previousBatch);
+        fields.put("javaVersion", System.getProperty("java.runtime.version"));
+        fields.put("javaHome", System.getProperty("java.home"));
+        fields.put("ffmpegVersion", tools.ffmpegVersion().orElse(""));
+        fields.put("ffprobeVersion", tools.ffprobeVersion().orElse(""));
+        result.ifPresent(value -> recordResult(fields, value));
+        update.error().ifPresent(error -> fields.put("detail", error.toString()));
+        DesktopReports.write(report, fields);
+        if (result.filter(Av1ConversionResult::published).isEmpty()) {
+            throw new IOException("The packaged conversion did not publish its output. See the qualification report.");
+        }
+    }
+
+    private static void recordResult(Map<String, String> report, Av1ConversionResult result) {
+        report.put("vmaf", result.vmafScore().map(java.math.BigDecimal::toPlainString).orElse(""));
+        report.put("sourceBytes", Long.toString(result.sourceBytes()));
+        report.put("candidateBytes", Long.toString(result.candidateBytes()));
+        report.put("targetVmaf", Integer.toString(result.targetVmaf()));
+        result.passage().ifPresent(passage -> {
+            report.put("vmafP5", passage.percentile5().toPlainString());
+            report.put("weakestVmaf", passage.worstScore().toPlainString());
+            report.put("weakestStart", passage.start().toString());
+            report.put("weakestDuration", passage.duration().toString());
+        });
+        result.rejectionCode().ifPresent(code -> report.put("detail", code));
+    }
+
+    private static void purge(DesktopOptions options, Path report) throws IOException {
+        Path checkedReport = DesktopReports.requireNew(report, options.stateDirectory());
+        DesktopComponents.create(options.stateDirectory()).batches().purge();
+        DesktopReports.write(checkedReport, Map.of("status", "purged"));
+    }
+}

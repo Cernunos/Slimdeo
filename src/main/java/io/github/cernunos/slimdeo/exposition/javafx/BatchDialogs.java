@@ -56,14 +56,19 @@ final class BatchDialogs {
         if (!owner.isShowing()) {
             return;
         }
-        var dialog = new Alert(Alert.AlertType.NONE, "", ButtonType.OK);
+        var close = new ButtonType(messages.text("passage.close"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        var dialog = new Alert(Alert.AlertType.NONE, "", close);
         configure(dialog, title);
         var text = new TextArea(report);
+        text.setId("desktop-report");
+        text.setAccessibleText(messages.text(title));
         text.setEditable(false);
         text.setWrapText(true);
         text.setPrefColumnCount(54);
-        text.setPrefRowCount(7);
+        text.setPrefRowCount(9);
         dialog.getDialogPane().setContent(text);
+        dialog.setResizable(true);
+        dialog.setOnShown(event -> text.requestFocus());
         dialog.show();
     }
 

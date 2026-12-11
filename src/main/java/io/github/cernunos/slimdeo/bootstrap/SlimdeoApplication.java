@@ -2,37 +2,50 @@
 
 package io.github.cernunos.slimdeo.bootstrap;
 
-import java.util.Locale;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
+import javafx.animation.PauseTransition;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.stage.Stage;
-import io.github.cernunos.slimdeo.application.ConvertAv1;
-import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
-import io.github.cernunos.slimdeo.application.DurableAv1Batch;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPassagePreview;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
-import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
 
 public final class SlimdeoApplication extends Application {
     private SlimdeoView view;
 
     @Override
-    public void start(Stage window) {
-        String language = getParameters().getNamed().get("language");
-        Locale locale = language == null ? Locale.getDefault(Locale.Category.DISPLAY) : Locale.forLanguageTag(language);
-        var tools = new FfmpegToolsProbe();
-        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace(), tools);
-        var files = new LocalBatchFiles();
-        var inspector = new Ffprobe();
-        var batch = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, new LocalBatchStore());
-        view = new SlimdeoView(inspector, tools, new PlanAv1Batch(files), batch, new FfmpegPassagePreview(), locale);
+    public void start(Stage window) throws IOException {
+        var options = DesktopOptions.from(getParameters().getNamed());
+        Path report = options.windowReport().orElse(null);
+        if (report != null) {
+            report = DesktopReports.requireNew(report, options.stateDirectory());
+        }
+        var app = DesktopComponents.create(options.stateDirectory());
+        view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), options.locale());
         view.show(window);
+        if (report != null) {
+            checkWindow(window, report, options.locale().getLanguage());
+        }
+    }
+
+    private static void checkWindow(Stage window, Path report, String language) {
+        var delay = new PauseTransition(javafx.util.Duration.millis(350));
+        delay.setOnFinished(event -> {
+            try {
+                if (!window.isShowing() || window.getScene().getRoot().getLayoutBounds().getWidth() <= 0) {
+                    throw new IOException("The installed application did not open a laid-out window");
+                }
+                DesktopReports.write(report, Map.of("status", "ready", "language", language,
+                        "javaVersion", System.getProperty("java.runtime.version"), "javaHome", System.getProperty("java.home")));
+                Platform.exit();
+            } catch (IOException failure) {
+                System.err.println("Slimdeo: " + failure.getMessage());
+                System.exit(1);
+            }
+        });
+        delay.play();
     }
 
     @Override

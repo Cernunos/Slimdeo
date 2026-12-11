@@ -4,6 +4,17 @@ Desktop video compression with quality verification for Windows and Linux.
 
 Slimdeo aims to reduce file size while measuring the quality of the resulting video. It runs locally. Windows 11 and Ubuntu 24.04 are the first platforms targeted for installers.
 
+## Install a beta candidate
+
+The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) provides x64 candidates for Windows (`.exe`) and Ubuntu 24.04 (`.deb`) with an embedded Java runtime. Use the artifact from a successful run and compare its SHA-256 with the checksum in the artifact. These are unsigned test builds.
+
+- **Windows.** Run the installer for the current account and open Slimdeo from its desktop shortcut. Uninstall it through **Installed apps**.
+- **Ubuntu.** Open a terminal in the download folder and run `sudo apt install ./<downloaded-file>.deb`. Open Slimdeo from the application menu. Remove it with `sudo apt remove slimdeo` or `sudo apt purge slimdeo`.
+
+Install FFmpeg and ffprobe separately and make both available on the `PATH`. The FFmpeg build must provide `libsvtav1` and `libvmaf`. Restart Slimdeo after a PATH change and use **Check AV1 tools** for the diagnostic.
+
+Before removing Slimdeo, you can clear its recorded queue and journal from **Attempt journal**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
+
 ## Current development build
 
 - Inspect a local video with `ffprobe` to see its codec, dimensions, pixel format, duration and file size.
@@ -18,7 +29,7 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 3. Optionally switch from a suffix to a naming template. For example, `{nom}-{codec}-{cible}-{index}` gives `Holidays-av1-97-1.mkv` at 97 VMAF points. The preview resolves the file names, including the fixed `.mkv` extension, before you approve them.
 4. Review the proposed paths and resolve any names that collide. The preview creates no output folders or videos. Starting the batch processes the ready rows one at a time. Each row shows its own progress and result, with the score and file sizes when available. You can stop the batch and keep the results already published.
 
-The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files.
+The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
 ## Resume a batch and export attempts
 
@@ -27,6 +38,8 @@ Slimdeo saves the approved batch, including its target, exact output paths and r
 The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal** lets you export a UTF-8 CSV without source or destination paths or fingerprints. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
 
 Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. A sudden process stop can leave its staging directory on the output volume. The resumed batch does not reuse an incomplete candidate.
+
+For a separate or portable state folder, launch the app with `--state-dir=<absolute-path-to-a-dedicated-folder>`. Close Slimdeo before copying its state. Approved batches use absolute media paths. Those paths must still be valid when you reopen the state.
 
 ## Supported media and quality report
 
@@ -42,6 +55,8 @@ The current profile accepts one progressive SDR 8-bit 4:2:0 video track at const
 For PCM and FLAC output, Slimdeo compares the decoded 24-bit samples, sample count, sample rate, channel order and audio timing relative to the video. It accounts for AAC decoder priming and the final padding exposed by some MP4/MOV files. The 24-bit reference is derived from the AAC decoder. Integer PCM with up to 24 meaningful bits remains sample-equivalent. A saved batch from before the audio selector retains its original copy policy.
 
 Full-video verification reports the aggregate VMAF score, the 5th percentile of per-frame scores, and the weakest rolling window of about one second. On a published result, **Compare passage** opens the same decoded frame from the source and output at the middle of that window. Slimdeo checks both files against the recorded fingerprints before extracting their images. Extraction decodes from the beginning with a time limit, so a late passage in a long video can exceed the comparison budget.
+
+VMAF points estimate perceptual fidelity under the selected model. The acceptance threshold applies to the whole-video score. A weak passage is flagged separately. See the [video fidelity audit](docs/qualite-video.md) for a measured example and the checks required to prove equality of decoded images.
 
 Slimdeo checks the FFmpeg tools at the start of the batch and validates each ready row before encoding. **Check AV1 tools** shows the versions and features detected. Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding.
 
@@ -59,6 +74,8 @@ Install JDK 25 and add the folder containing `ffmpeg` and `ffprobe` to the `PATH
 ```
 
 On Windows, use `.\mvnw.cmd` in place of `./mvnw`. The first command runs unit and architecture tests. The second adds inspection tests. The third also runs full AV1 conversion tests on synthetic media and requires FFmpeg with `libsvtav1` and `libvmaf`. The last command opens the desktop application.
+
+To build a candidate with JDK 25 and Python 3, run `python3 packaging/package.py --type deb` on Ubuntu or `python packaging/package.py --type exe` with WiX on Windows. The installer and application image are placed in `target/package` by default.
 
 ## Project structure
 

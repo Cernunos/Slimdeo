@@ -115,6 +115,9 @@ final class BatchSettings {
         target.setId("batch-target");
         var targetLabel = new Label(messages.text("conversion.target"));
         targetLabel.setLabelFor(target);
+        var targetHelp = messages.text("conversion.targetHelp");
+        target.setAccessibleHelp(targetHelp);
+        target.setTooltip(new Tooltip(targetHelp));
         var targetControl = new HBox(8, targetLabel, target);
         targetControl.setAlignment(Pos.CENTER_LEFT);
 

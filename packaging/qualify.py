@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Qualify exact distributable files on a fresh Windows or Ubuntu runner."""
+
+import argparse
+import configparser
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from decimal import Decimal
+from pathlib import Path
+
+
+VERSION = "0.1.0"
+PREVIOUS_VERSION = "0.0.9"
+ROOT = Path(__file__).resolve().parent
+DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
+DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def run(*arguments, **options):
+    return subprocess.run(arguments, check=True, timeout=300, **options)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read_receipt(path):
+    data = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith(("#", "!")):
+            key, value = line.split("=", 1)
+            check(key not in data, f"Duplicate receipt key {key}")
+            data[key] = value
+    return data
+
+
+def find_single(directory, glob):
+    paths = sorted(directory.glob(glob))
+    check(len(paths) == 1, f"Expected exactly one {glob} in {directory}, found {paths}")
+    return paths[0]
+
+
+class Desktop:
+    def __init__(self):
+        self.windows = os.name == "nt"
+        self.extension = "exe" if self.windows else "deb"
+        self.architecture = "windows-x64" if self.windows else "ubuntu-amd64"
+
+    def candidate(self, directory):
+        return find_single(directory / "installers", f"*.{self.extension}")
+
+    def image_launcher(self, image):
+        return image / ("Slimdeo.exe" if self.windows else "bin/Slimdeo")
+
+    def installed_launcher(self):
+        if self.windows:
+            return Path(os.environ["LOCALAPPDATA"]) / "Slimdeo-Desktop" / "Slimdeo.exe"
+        files = run("dpkg-query", "-L", "slimdeo", capture_output=True, text=True).stdout.splitlines()
+        paths = [Path(file) for file in files if file.endswith("/bin/Slimdeo")]
+        check(len(paths) == 1, "The installed DEB does not contain a unique Slimdeo launcher")
+        return paths[0]
+
+    def windows_shortcut(self):
+        import winreg
+
+        folders = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, folders) as key:
+            directory, _ = winreg.QueryValueEx(key, "Desktop")
+        return Path(directory) / "Slimdeo.lnk"
+
+    def desktop_files(self):
+        return (self.windows_shortcut(),) if self.windows else (DEB_MENU_ENTRY, DEB_MENU_ICON)
+
+    def verify_deb_menu(self, launcher):
+        ownership = run("dpkg-query", "-S", *self.desktop_files(), capture_output=True, text=True).stdout.splitlines()
+        check(set(ownership) == {f"slimdeo: {path}" for path in self.desktop_files()},
+              "dpkg does not own the Slimdeo menu and icon")
+        desktop_file = configparser.ConfigParser(interpolation=None)
+        desktop_file.read(DEB_MENU_ENTRY, encoding="utf-8")
+        entry = desktop_file["Desktop Entry"]
+        check(entry["Exec"] == str(launcher) and entry["Icon"] == str(DEB_MENU_ICON),
+              "The Slimdeo menu entry points outside the installed launcher and icon")
+
+    def windows_installations(self):
+        import winreg
+
+        uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+        found = {}
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+                access = winreg.KEY_READ | view
+                try:
+                    with winreg.OpenKey(root, uninstall, access=access) as keys:
+                        names = [winreg.EnumKey(keys, i) for i in range(winreg.QueryInfoKey(keys)[0])]
+                except FileNotFoundError:
+                    continue
+                for name in names:
+                    try:
+                        with winreg.OpenKey(root, uninstall + "\\" + name, access=access) as entry:
+                            display, _ = winreg.QueryValueEx(entry, "DisplayName")
+                            if display == "Slimdeo":
+                                version, _ = winreg.QueryValueEx(entry, "DisplayVersion")
+                                found[name] = version
+                    except FileNotFoundError:
+                        continue
+        return found
+
+    def installed_versions(self):
+        if self.windows:
+            return list(self.windows_installations().values())
+        query = subprocess.run(
+            ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}", "slimdeo"),
+            capture_output=True, text=True, timeout=30
+        )
+        return [query.stdout.split("\t", 1)[1]] if query.returncode == 0 and query.stdout.startswith("ii") else []
+
+    def package_registered(self):
+        if self.windows:
+            return bool(self.windows_installations())
+        query = subprocess.run(
+            ("dpkg-query", "-W", "-f=${db:Status-Status}", "slimdeo"),
+            capture_output=True, text=True, timeout=30
+        )
+        check(query.returncode in (0, 1), f"Could not query Slimdeo package status: {query.stderr.strip()}")
+        return query.returncode == 0 and query.stdout.strip() != "not-installed"
+
+    def install(self, installer, version, log):
+        expected = version if self.windows else run(
+            "dpkg-deb", "-f", installer, "Version", capture_output=True, text=True
+        ).stdout.strip()
+        if self.windows:
+            try:
+                run(installer, "/quiet", "/norestart", "/l*v", log)
+            except subprocess.SubprocessError:
+                print_msi_failure(log)
+                raise
+        else:
+            run("sudo", "apt-get", "install", "-y", "--no-install-recommends", installer)
+        check(self.installed_versions() == [expected], f"Expected a single installed Slimdeo {expected}")
+        launcher = self.installed_launcher()
+        check(launcher.is_file(), "The installed launcher is missing")
+        check(all(path.is_file() for path in self.desktop_files()), "The installed desktop integration is missing")
+        if not self.windows:
+            self.verify_deb_menu(launcher)
+
+    def uninstall(self, log):
+        installed_files = (self.installed_launcher(), *self.desktop_files())
+        if self.windows:
+            product_codes = list(self.windows_installations())
+            check(len(product_codes) == 1, "Expected one Slimdeo Windows Installer registration")
+            product_code = product_codes[0]
+            uuid.UUID(product_code)
+            msi = Path(os.environ["SystemRoot"]) / "System32" / "msiexec.exe"
+            try:
+                run(msi, "/x", product_code, "/quiet", "/norestart", "/l*v", log)
+            except subprocess.SubprocessError:
+                print_msi_failure(log)
+                raise
+        else:
+            run("sudo", "apt-get", "remove", "-y", "slimdeo")
+            check(not any(os.path.lexists(path) for path in installed_files),
+                  "apt remove left the installed Slimdeo launcher or desktop integration")
+            run("sudo", "apt-get", "purge", "-y", "slimdeo")
+        check(not self.package_registered(), "Slimdeo is still registered after uninstalling")
+        check(not any(os.path.lexists(path) for path in installed_files),
+              "Uninstalling left the installed Slimdeo launcher or desktop integration")
+
+    def cleanup(self, log):
+        if not self.package_registered():
+            return
+        if self.windows:
+            self.uninstall(log)
+        else:
+            # A failed postinst can leave the package registered before it is fully installed.
+            run("sudo", "apt-get", "purge", "-y", "slimdeo")
+            check(not self.package_registered(), "Cleanup left the temporary Slimdeo package registered")
+
+    def launch(self, launcher, *args, graphical=False):
+        external = shutil.which("ffmpeg")
+        env = os.environ.copy()
+        java_environment = ("JAVA_HOME", "JDK_HOME", "JRE_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+        for variable in java_environment:
+            env.pop(variable, None)
+        check(launcher.is_file(), f"Launcher not found: {launcher}")
+        check((self.runtime_path(launcher) / "release").is_file(), "No Java runtime is bundled with the launcher")
+        paths = [str(Path(external).parent)] if external else []
+        if self.windows:
+            system = Path(os.environ["SystemRoot"])
+            paths.extend((str(system / "System32"), str(system)))
+        # Keep Xvfb's own environment intact. Only the application receives the Java-free PATH.
+        java_free_path = os.pathsep.join(paths)
+        env["PATH"] = java_free_path
+        check(shutil.which("java", path=java_free_path) is None, "A host Java is visible on the isolated PATH")
+        if graphical and not self.windows:
+            run("xvfb-run", "-a", "/usr/bin/env", f"PATH={java_free_path}", launcher, *args,
+                env=env | {"PATH": os.environ["PATH"]})
+        else:
+            run(launcher, *args, env=env)
+
+    def runtime_path(self, launcher):
+        return launcher.parent / "runtime" if self.windows else launcher.parent.parent / "lib" / "runtime"
+
+    def app_receipt(self, launcher, path, status):
+        data = read_receipt(path)
+        check(data["status"] == status, f"Unexpected receipt status in {path.name}")
+        check(data["javaVersion"].split(".")[0] == "25", "The installed app did not use Java 25")
+        if "javaHome" in data:
+            observed = Path(data["javaHome"])
+            check(observed.samefile(self.runtime_path(launcher)), "The app did not run with the bundled Java")
+        return data
+
+
+def print_msi_failure(log):
+    if log.is_file():
+        raw = log.read_bytes()
+        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+        print("\n".join(raw.decode(encoding, errors="replace").splitlines()[-100:]))
+
+
+def prepare_media(work):
+    source = work / "Original avec audio.mkv"
+    run("ffmpeg", "-nostdin", "-v", "error", "-n",
+        "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25",
+        "-f", "lavfi", "-i", "sine=frequency=350:sample_rate=48000",
+        "-t", "4", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", source)
+    real = work / "Original filmé.mkv"
+    run(sys.executable, ROOT / "prepare-real-media.py", real)
+    return source, real
+
+
+def smoke(desktop, launcher, state, report, language):
+    desktop.launch(launcher, f"--state-dir={state}", f"--language={language}", f"--smoke-window={report}",
+                   graphical=True)
+    receipt = desktop.app_receipt(launcher, report, "ready")
+    check(receipt["language"] == language, f"The packaged window did not use locale {language}")
+    return receipt
+
+
+def convert(desktop, launcher, state, source, output, report, previous):
+    before = digest(source)
+    desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
+                   f"--qualify-output={output}", f"--qualify-report={report}")
+    receipt = desktop.app_receipt(launcher, report, "published")
+    check(before == digest(source), "The original media was modified")
+    check(receipt["targetVmaf"] == "95", "The installed app used the wrong VMAF threshold")
+    check(Decimal("95") <= Decimal(receipt["vmaf"]) <= Decimal("100"), "Whole-video VMAF did not reach 95")
+    check(all(Decimal("0") <= Decimal(receipt[key]) <= Decimal("100") for key in ("vmafP5", "weakestVmaf")),
+          "The installed app did not report valid passage scores")
+    check(0 < output.stat().st_size == int(receipt["candidateBytes"]) < source.stat().st_size
+          == int(receipt["sourceBytes"]), "The published output must be smaller and match its report")
+    output_streams = run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type",
+                         "-of", "json", output, capture_output=True, text=True).stdout
+    check(any(stream.get("codec_name") == "av1" and stream.get("codec_type") == "video"
+              for stream in json.loads(output_streams)["streams"]), "The published video is not AV1")
+    check(bool(receipt["previousBatch"]) == previous, "The local batch state was not carried forward as expected")
+    if previous:
+        uuid.UUID(receipt["previousBatch"])
+    return receipt
+
+
+def record_environment(desktop, windows_arm=False):
+    lines = [f"Host: {platform.platform()} ({platform.machine()})"]
+    if desktop.windows:
+        host = run("pwsh", "-NoProfile", "-Command",
+                   "(Get-CimInstance Win32_OperatingSystem).Caption", capture_output=True, text=True).stdout.strip()
+        lines.append(host)
+    if windows_arm:
+        lines.append("Windows 11 Arm. Exact Windows x64 package tested with emulation.")
+    if os.environ.get("GITHUB_SHA"):
+        lines.append(f"Workflow commit: {os.environ['GITHUB_SHA']}")
+    return lines
+
+
+def verify_preserved(hashes):
+    for path, expected in hashes.items():
+        check(path.is_file() and digest(path) == expected, f"Qualification file changed: {path.name}")
+
+
+def upgrade_cycle(desktop, installer, previous, image, work):
+    source, real = prepare_media(work)
+    state = work / "portable-state"
+    lines = record_environment(desktop)
+    image_receipt = smoke(desktop, desktop.image_launcher(image), work / "image-state", work / "image.txt", "en")
+    lines.append(f"App image launched in English with embedded Java {image_receipt['javaVersion']}")
+
+    desktop.install(previous, PREVIOUS_VERSION, work / "install-prior.log")
+    previous_report = work / "previous.txt"
+    previous_output = work / "previous.mkv"
+    convert(desktop, desktop.installed_launcher(), state, source, previous_output, previous_report, previous=False)
+    previous_hashes = {path: digest(path) for path in (source, previous_output, previous_report)}
+
+    desktop.install(installer, VERSION, work / "install-upgrade.log")
+    launcher = desktop.installed_launcher()
+    verify_preserved(previous_hashes)
+    for language in ("fr", "en"):
+        smoke(desktop, launcher, state, work / f"installed-{language}.txt", language)
+    lines.append(f"Upgraded a {PREVIOUS_VERSION} fixture to {VERSION} from the same source revision.")
+    lines.append("Installed GUI launched in French and English with the embedded Java runtime.")
+
+    conversions = ((source, work / "audio-AV1.mkv", work / "audio-report.txt"),
+                   (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"))
+    for input_file, output, report in conversions:
+        receipt = convert(desktop, launcher, state, input_file, output, report, previous=True)
+        lines.append(
+            f"{input_file.name}: VMAF {receipt['vmaf']}, {receipt['sourceBytes']} to "
+            f"{receipt['candidateBytes']} bytes, p5 {receipt['vmafP5']}, "
+            f"weakest window {receipt['weakestVmaf']} at {receipt['weakestStart']}. "
+            f"FFmpeg {receipt['ffmpegVersion']}; ffprobe {receipt['ffprobeVersion']}."
+        )
+    preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
+
+    purge = work / "purge.txt"
+    desktop.launch(launcher, f"--state-dir={state}", f"--purge-local-data={purge}")
+    check(read_receipt(purge)["status"] == "purged", "The app did not confirm local data purge")
+    check(not list(state.glob("*.properties")), "The local state still contains Slimdeo records")
+    verify_preserved(preserved)
+    desktop.uninstall(work / "uninstall.log")
+    verify_preserved(preserved)
+    lines.append("Local data purged, package and shortcuts uninstalled, original media and exports preserved.")
+
+    desktop.install(installer, VERSION, work / "reinstall.log")
+    smoke(desktop, desktop.installed_launcher(), work / "fresh-state", work / "reinstalled.txt", "en")
+    desktop.uninstall(work / "uninstall-reinstalled.log")
+    verify_preserved(preserved)
+    lines.append("The same installer was reinstalled, launched with fresh state, and uninstalled.")
+    return lines
+
+
+def arm_cycle(desktop, installer, directory):
+    names = {name: checksum for checksum, name in (line.split(None, 1)
+             for line in (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines())}
+    check(names[installer.name] == digest(installer), "Downloaded x64 installer SHA-256 mismatch")
+    with tempfile.TemporaryDirectory(prefix="slimdeo-windows11-") as tmp:
+        work = Path(tmp)
+        desktop.install(installer, VERSION, work / "install.log")
+        try:
+            smoke(desktop, desktop.installed_launcher(), work / "state", work / "window.txt", "fr")
+        finally:
+            desktop.uninstall(work / "uninstall.log")
+    lines = record_environment(desktop, windows_arm=True)
+    lines.append("Verified SHA-256, installed, launched in French and uninstalled.")
+    for line in lines:
+        print(line)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--prior-build-dir", type=Path)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--windows-arm-smoke", action="store_true")
+    args = parser.parse_args()
+    desktop = Desktop()
+    check(not desktop.package_registered(), "Qualification requires a fresh machine without Slimdeo package records")
+    artifacts = args.artifacts.resolve()
+    if args.windows_arm_smoke:
+        check(desktop.windows, "The Windows arm smoke test requires Windows")
+        arm_cycle(desktop, find_single(artifacts, "*.exe"), artifacts)
+        return
+    if args.build_dir is None or args.prior_build_dir is None:
+        parser.error("--build-dir and --prior-build-dir are required to qualify a build")
+
+    build = args.build_dir.resolve()
+    installer = desktop.candidate(build)
+    previous = desktop.candidate(args.prior_build_dir.resolve())
+    image = build / "images" / "Slimdeo"
+    package_hash = digest(installer)
+    with tempfile.TemporaryDirectory(prefix="slimdeo-qualification-") as tmp:
+        work = Path(tmp)
+        try:
+            evidence = upgrade_cycle(desktop, installer, previous, image, work)
+        except Exception as failure:
+            try:
+                desktop.cleanup(work / "cleanup.log")
+            except (OSError, RuntimeError, subprocess.SubprocessError) as cleanup_failure:
+                failure.add_note(f"The temporary package cleanup also failed: {cleanup_failure}")
+            raise
+
+    check(digest(installer) == package_hash, "The installer bytes changed during qualification")
+    artifacts.mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(installer, artifacts / installer.name)
+    archive = Path(shutil.make_archive(str(artifacts / f"Slimdeo-{desktop.architecture}-app-image"),
+                                     "zip" if desktop.windows else "gztar", image.parent, image.name))
+    checksums = [f"{package_hash}  {installer.name}", f"{digest(archive)}  {archive.name}"]
+    (artifacts / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    (artifacts / "qualification.txt").write_text("\n".join(evidence) + "\n", encoding="utf-8")
+    for line in evidence:
+        print(line)
+
+
+if __name__ == "__main__":
+    main()
