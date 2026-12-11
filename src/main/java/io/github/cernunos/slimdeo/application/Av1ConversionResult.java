@@ -4,17 +4,30 @@ package io.github.cernunos.slimdeo.application;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /** Presents the final full-file assessment and the outcome of publication. */
 public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
                                   long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
-                                  boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec) {
+                                  boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec,
+                                  List<StageCost> costs) {
+    public Av1ConversionResult {
+        costs = List.copyOf(costs);
+    }
+
     public Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
                                long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
                                boolean cleanupWarning) {
         this(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes, rejectionCode, cleanupWarning,
-                Optional.empty(), Optional.empty());
+                Optional.empty(), Optional.empty(), List.of());
+    }
+
+    public Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
+                               long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
+                               boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec) {
+        this(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes, rejectionCode, cleanupWarning,
+                passage, outputAudioCodec, List.of());
     }
 
     public boolean published() {
@@ -23,6 +36,11 @@ public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Opt
 
     Av1ConversionResult withCleanupWarning() {
         return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
-                rejectionCode, true, passage, outputAudioCodec);
+                rejectionCode, true, passage, outputAudioCodec, costs);
+    }
+
+    Av1ConversionResult withCosts(List<StageCost> measuredCosts) {
+        return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
+                rejectionCode, cleanupWarning, passage, outputAudioCodec, measuredCosts);
     }
 }

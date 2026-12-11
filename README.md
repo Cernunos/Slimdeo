@@ -31,6 +31,12 @@ Before removing Slimdeo, you can clear its recorded queue and journal from **Att
 
 The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
+## Estimate a batch before conversion
+
+In a draft, select **Analyze batch** (`Ctrl+Shift+A`). Slimdeo checks distinct sources and measures short AV1 excerpts for the selected quality target. A source can be analyzed when its destination is blocked. Select a row to see the sampled VMAF score, the selected CRF, an estimated video size without audio and the measured stage costs. Slimdeo uses the system temporary directory for this action. The estimate stays in the draft and is cleared when you change its settings.
+
+The final size depends on the full video, audio and container. Publication requires a separate complete conversion and verification. The report for a completed conversion shows time by stage and the highest logical staging size observed in each stage. The reported disk observations come from periodic measurements. Peaks between samples can be missed.
+
 ## Resume a batch and export attempts
 
 Slimdeo saves the approved batch, including its target, exact output paths and results. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.

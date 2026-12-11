@@ -144,6 +144,6 @@ public final class ConvertAv1Batch {
             if (step != ConvertAv1.Step.VALIDATING) {
                 updates.accept(Update.step(index, step));
             }
-        }, recording.observe(index, source, tools));
+        }, recording.observe(index, source, tools), tools);
     }
 }

@@ -15,14 +15,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
+import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
@@ -48,6 +53,42 @@ class Av1ConversionIntegrationTest {
     Path directory;
 
     @Test
+    void analyzesDraftSourcesWithoutOpeningTheirDestinationsAndKeepsEvidenceSeparate() throws Exception {
+        Path source = fixture("entrée caméra.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS);
+        Path blocked = fixture("entrée en conflit.mkv", TEST_PATTERN, false, FULL_VIDEO_SECONDS);
+        Path output = Files.writeString(directory.resolve("entrée en conflit-av1.mkv"), "previous export");
+        byte[] sourceBytes = Files.readAllBytes(source);
+        byte[] blockedBytes = Files.readAllBytes(blocked);
+        var files = new LocalBatchFiles();
+        var planner = new PlanAv1Batch(files);
+        var analyzer = new AnalyzeAv1Batch(conversion(new FfmpegAv1Encoder()), files);
+        var plan = planner.plan(new BatchRequest(List.of(source, blocked, source), List.of(), Optional.empty(),
+                false, "-av1"));
+
+        assertEquals(1, plan.readyCount());
+        assertEquals(Problem.DESTINATION_EXISTS, plan.entries().get(1).problem().orElseThrow());
+        assertEquals(Problem.DUPLICATE_SOURCE, plan.entries().get(2).problem().orElseThrow());
+        var visited = new ArrayList<Integer>();
+        var estimates = analyzer.analyze(plan, 95, AudioMode.COPY, visited::add);
+
+        assertEquals(List.of(0, 1), visited);
+        assertEquals(visited, estimates.stream().map(AnalyzeAv1Batch.Estimate::index).toList());
+        var analysis = estimates.getFirst().analysis().orElseThrow();
+        assertEquals(sourceBytes.length, analysis.sourceBytes());
+        assertTrue(analysis.reachesSampleTarget());
+        assertTrue(analysis.estimatedVideoBytes().orElseThrow() > 0);
+        assertEquals(List.of(Step.VALIDATING, Step.SAMPLING), analysis.costs().stream().map(StageCost::step).toList());
+        assertTrue(analysis.costs().stream().allMatch(cost -> !cost.elapsed().isZero()
+                && cost.observedTemporaryBytes().orElseThrow() > 0));
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        assertArrayEquals(blockedBytes, Files.readAllBytes(blocked));
+        assertEquals("previous export", Files.readString(output));
+        try (var contents = Files.list(directory)) {
+            assertEquals(List.of(source, blocked, output).stream().sorted().toList(), contents.sorted().toList());
+        }
+    }
+
+    @Test
     void restoresARealConversionAndExportsBothMeasuredScopesWithoutMediaPaths() throws Exception {
         Path source = fixture("source privée.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS);
         byte[] sourceBytes = Files.readAllBytes(source);
@@ -66,6 +107,10 @@ class Av1ConversionIntegrationTest {
         assertTrue(report.published());
         assertTrue(report.candidateBytes() < sourceBytes.length);
         assertTrue(report.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        assertEquals(List.of(Step.VALIDATING, Step.SAMPLING, Step.ENCODING, Step.VERIFYING, Step.PUBLISHING),
+                report.costs().stream().map(StageCost::step).toList());
+        assertTrue(report.costs().stream().allMatch(cost -> !cost.elapsed().isZero()
+                && cost.observedTemporaryBytes().orElseThrow() >= 0));
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
         String csv = Files.readString(export);
         assertTrue(csv.contains("\"target_vmaf\""));

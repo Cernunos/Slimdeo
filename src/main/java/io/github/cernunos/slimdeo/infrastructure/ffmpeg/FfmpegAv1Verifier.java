@@ -49,6 +49,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public Duration validateSource(Path source, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
+        return inspectSource(source, workDirectory, requestedAudio, workDirectory.resolve("source-frames.xml")).duration();
+    }
+
+    @Override
+    public PreparedSource prepareSource(Path source, Path workDirectory, AudioMode requestedAudio)
+            throws IOException, InterruptedException {
+        Path frames = Files.createTempFile(workDirectory, "inspected-source-frames-", ".xml");
+        var inspection = inspectSource(source, workDirectory, requestedAudio, frames);
+        return new PreparedMedia(source, workDirectory, requestedAudio, inspection);
+    }
+
+    private static SourceInspection inspectSource(Path source, Path workDirectory, AudioMode requestedAudio, Path frameReport)
+            throws IOException, InterruptedException {
         Tracks tracks = readTracks(source, workDirectory);
         Row video = tracks.video();
         boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
@@ -64,8 +77,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         period = BigDecimal.ONE.divide(period, MathContext.DECIMAL128);
         BigDecimal timeBase = timeBase(video);
         BigDecimal tolerance = timeBase.min(MAX_TICK);
-        Path report = decodeFrameReport(source, workDirectory, "source-frames.xml");
-        try (var frames = new ProbeRows(report, "frame")) {
+        decodeFrameReport(source, workDirectory, frameReport);
+        try (var frames = new ProbeRows(frameReport, "frame")) {
             Row first = frames.next();
             if (first == null) {
                 throw new UnsupportedSourceException("The input has no decodable video frames.");
@@ -87,7 +100,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 end = start.add(actualDuration);
                 index++;
             }
-            return Duration.ofNanos(end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
+            long nanos = end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
+            return new SourceInspection(tracks, frameReport, Duration.ofNanos(nanos));
         } catch (ArithmeticException tooLong) {
             throw new IOException("The input duration cannot be represented", tooLong);
         }
@@ -102,12 +116,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
+        return verify(source, candidate, workDirectory, requestedAudio, Optional.empty());
+    }
+
+    private static PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio,
+                                              Optional<SourceInspection> inspection)
+            throws IOException, InterruptedException {
         long sourceBytes = Files.size(source);
         long candidateBytes = Files.size(candidate);
         if (sourceBytes <= 0 || candidateBytes <= 0) {
             throw new IOException("The source and candidate must be nonempty");
         }
-        Tracks original = readTracks(source, workDirectory);
+        Tracks original = inspection.isPresent() ? inspection.orElseThrow().tracks() : readTracks(source, workDirectory);
         Tracks converted;
         try {
             converted = readTracks(candidate, workDirectory);
@@ -130,7 +150,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 || !convertedVideo.sideData().isEmpty()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
         }
-        Alignment alignment = compareFrames(source, candidate, workDirectory, originalVideo, convertedVideo);
+        Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
+                : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
+        Alignment alignment = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo);
         if (alignment == null) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -185,10 +207,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return new Tracks(video, Optional.ofNullable(audio), matroska);
     }
 
-    private static Alignment compareFrames(Path source, Path candidate, Path directory, Row original, Row converted)
+    private static Alignment compareFrames(Path originalReport, Path candidate, Path directory, Row original, Row converted)
             throws IOException, InterruptedException {
-        Path originalReport = decodeFrameReport(source, directory, "source-frames.xml");
-        Path convertedReport = decodeFrameReport(candidate, directory, "candidate-frames.xml");
+        Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
         BigDecimal sourceTimeBase = timeBase(original);
         BigDecimal candidateTimeBase = timeBase(converted);
         BigDecimal tolerance = tolerance(sourceTimeBase, candidateTimeBase);
@@ -280,9 +301,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return true;
     }
 
-    private static Path decodeFrameReport(Path input, Path directory, String fileName)
+    private static Path decodeFrameReport(Path input, Path directory, Path report)
             throws IOException, InterruptedException {
-        Path report = directory.resolve(fileName);
         MediaCommands.runToFile(directory, probe(input, "-err_detect", "explode", "-select_streams", "v:0",
                 "-show_entries", FRAME_FIELDS), MEDIA_TIMEOUT, report);
         return report;
@@ -385,6 +405,21 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     }
 
     private record Tracks(Row video, Optional<Row> audio, boolean matroska) { }
+
+    private record SourceInspection(Tracks tracks, Path frames, Duration duration) { }
+
+    private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, SourceInspection inspection)
+            implements PreparedSource {
+        @Override
+        public Duration duration() {
+            return inspection.duration();
+        }
+
+        @Override
+        public PublicationEvidence verify(Path candidate) throws IOException, InterruptedException {
+            return FfmpegAv1Verifier.verify(source, candidate, workDirectory, audioMode, Optional.of(inspection));
+        }
+    }
 
     private record Alignment(long frames, BigDecimal sourceOrigin, BigDecimal candidateOrigin) { }
 }

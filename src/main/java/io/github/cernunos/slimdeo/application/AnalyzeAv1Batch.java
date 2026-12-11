@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
+import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.domain.QualityTarget;
+
+/** Estimates each distinct source in a draft without preparing or writing its destination. */
+public final class AnalyzeAv1Batch {
+    public record Estimate(int index, Optional<Av1Analysis> analysis, Optional<IOException> error) {
+    }
+
+    private final ConvertAv1 converter;
+    private final BatchFiles files;
+
+    public AnalyzeAv1Batch(ConvertAv1 converter, BatchFiles files) {
+        this.converter = converter;
+        this.files = files;
+    }
+
+    public static boolean canAnalyze(Entry entry) {
+        return entry.sourceIdentity().isPresent() && !entry.problem().equals(Optional.of(Problem.DUPLICATE_SOURCE));
+    }
+
+    public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Integer> progress)
+            throws IOException, InterruptedException {
+        QualityTarget.forPoints(vmafTarget);
+        if (plan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze)) {
+            return List.of();
+        }
+        var tools = converter.validateTools();
+        var estimates = new ArrayList<Estimate>();
+        for (int index = 0; index < plan.entries().size(); index++) {
+            Entry entry = plan.entries().get(index);
+            if (canAnalyze(entry)) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException("Batch analysis interrupted");
+                }
+                progress.accept(index);
+                estimates.add(analyze(index, entry, vmafTarget, audioMode, tools));
+            }
+        }
+        return List.copyOf(estimates);
+    }
+
+    private Estimate analyze(int index, Entry entry, int target, AudioMode audioMode, EncodingToolStatus tools)
+            throws InterruptedException {
+        try {
+            checkSource(entry);
+            var source = entry.sourceIdentity().orElseThrow();
+            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), target, audioMode, tools);
+            checkSource(entry);
+            return new Estimate(index, Optional.of(analysis), Optional.empty());
+        } catch (IOException failure) {
+            return new Estimate(index, Optional.empty(), Optional.of(failure));
+        }
+    }
+
+    private void checkSource(Entry entry) throws IOException {
+        if (!files.sourceIdentity(entry.source()).equals(entry.sourceIdentity())) {
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        }
+    }
+}

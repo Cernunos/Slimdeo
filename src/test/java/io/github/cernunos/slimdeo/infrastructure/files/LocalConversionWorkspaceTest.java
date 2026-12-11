@@ -17,7 +17,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,6 +58,72 @@ class LocalConversionWorkspaceTest {
         assertEquals("source", Files.readString(source));
         assertEquals("result", Files.readString(destination));
         assertFalse(Files.exists(stage));
+    }
+
+    @Test
+    void analyzesInPrivateScratchSpaceAndKeepsTheMediaDirectoryUnchanged() throws Exception {
+        Path source = Files.writeString(files.resolve("vidéo originale.mkv"), "source");
+        Path destination = Files.writeString(files.resolve("vidéo originale-av1.mkv"), "existing output");
+        Path stage;
+
+        try (var staging = workspace.openAnalysis(source)) {
+            stage = staging.directory();
+            assertFalse(stage.toRealPath().startsWith(files.toRealPath()));
+            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            assertEquals(OptionalLong.of(0), staging.temporaryBytes());
+            Path excerpts = Files.createDirectory(stage.resolve("excerpts"));
+            Files.write(excerpts.resolve("reference.mkv"), new byte[7]);
+            Path report = Files.write(stage.resolve("report.xml"), new byte[3]);
+            assertEquals(OptionalLong.of(10), staging.temporaryBytes());
+            Files.delete(report);
+            assertEquals(OptionalLong.of(7), staging.temporaryBytes());
+            staging.checkSourceIdentity();
+            staging.checkSource();
+        }
+
+        assertFalse(Files.exists(stage));
+        assertEquals("source", Files.readString(source));
+        assertEquals("existing output", Files.readString(destination));
+        try (var entries = Files.list(files)) {
+            assertEquals(List.of(destination, source), entries.sorted().toList());
+        }
+    }
+
+    @Test
+    void rejectsASourceChangedAfterAnalysisBegan() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "original");
+        var modificationTime = Files.getLastModifiedTime(source);
+
+        try (var staging = workspace.openAnalysis(source)) {
+            Files.writeString(source, "different size");
+            assertEquals(Reason.SOURCE_CHANGED,
+                    assertThrows(ConversionPreflightException.class, staging::checkSourceIdentity).reason());
+
+            Files.writeString(source, "modified");
+            Files.setLastModifiedTime(source, modificationTime);
+            assertEquals(Reason.SOURCE_CHANGED,
+                    assertThrows(ConversionPreflightException.class, staging::checkSource).reason());
+        }
+
+        assertEquals("modified", Files.readString(source));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void measuresAndCleansScratchWithoutFollowingDirectoryLinks() throws Exception {
+        Path outside = Files.createDirectory(files.resolve("outside"));
+        Path source = Files.writeString(outside.resolve("source.mkv"), "source");
+        Path stage;
+
+        try (var staging = workspace.openAnalysis(source)) {
+            stage = staging.directory();
+            Files.createSymbolicLink(stage.resolve("redirection"), outside);
+            Files.write(stage.resolve("report.txt"), new byte[3]);
+            assertEquals(OptionalLong.of(3), staging.temporaryBytes());
+        }
+
+        assertFalse(Files.exists(stage));
+        assertEquals("source", Files.readString(source));
     }
 
     @Test
@@ -290,6 +358,7 @@ class LocalConversionWorkspaceTest {
         Files.createDirectory(replacement);
         Path unrelated = Files.writeString(replacement.resolve("unrelated.txt"), "keep this");
 
+        assertEquals(OptionalLong.empty(), staging.temporaryBytes());
         assertThrows(IOException.class, staging::close);
         assertEquals("keep this", Files.readString(unrelated));
         assertEquals("source", Files.readString(source));

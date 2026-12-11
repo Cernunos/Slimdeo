@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 
 public interface Av1Encoder {
@@ -18,6 +19,12 @@ public interface Av1Encoder {
     default Sample sample(Path source, Duration sourceDuration, Path workDirectory, int crf)
             throws IOException, InterruptedException {
         return new Sample(sampleScore(source, sourceDuration, workDirectory, crf), Optional.empty());
+    }
+
+    /** Opens the references for one job. Recipes are measured sequentially before closing the session. */
+    default PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory)
+            throws IOException, InterruptedException {
+        return crf -> sample(source, sourceDuration, workDirectory, crf);
     }
 
     default OptionalInt preset() {
@@ -34,6 +41,25 @@ public interface Av1Encoder {
         encode(source, candidate, crf);
     }
 
-    record Sample(BigDecimal score, Optional<VmafMeasurement> measurement) {
+    @FunctionalInterface
+    interface PreparedSamples extends AutoCloseable {
+        Sample measure(int crf) throws IOException, InterruptedException;
+
+        @Override
+        default void close() throws IOException {
+        }
+    }
+
+    /** The optional size extrapolates video-only excerpts. It is not a measurement of the final file. */
+    record Sample(BigDecimal score, Optional<VmafMeasurement> measurement, OptionalLong estimatedVideoBytes) {
+        public Sample {
+            if (estimatedVideoBytes.isPresent() && estimatedVideoBytes.getAsLong() <= 0) {
+                throw new IllegalArgumentException("An estimated video size must be positive");
+            }
+        }
+
+        public Sample(BigDecimal score, Optional<VmafMeasurement> measurement) {
+            this(score, measurement, OptionalLong.empty());
+        }
     }
 }

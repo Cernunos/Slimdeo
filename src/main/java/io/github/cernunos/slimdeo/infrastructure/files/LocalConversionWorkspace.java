@@ -24,8 +24,11 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 public final class LocalConversionWorkspace implements ConversionWorkspace {
     @Override
@@ -39,15 +42,10 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         DirectoryIdentity identity = readStagingIdentity(directory);
         try {
             probePublication(directory, identity, volume);
-            Path requestedSource = source.toAbsolutePath().normalize();
-            Path sourceFile = requestedSource.toRealPath();
-            if (!LocalPaths.resolvesDirectly(requestedSource, sourceFile)) {
-                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
-            }
-            SourceFingerprint fingerprint = fingerprint(sourceFile);
+            SourceFile sourceFile = SourceFile.inspect(source);
             requireAbsent(finalPath);
             checkInterrupted();
-            return new LocalStaging(requestedSource, sourceFile, fingerprint, finalPath, directory, identity);
+            return new LocalStaging(sourceFile, finalPath, directory, identity);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 deleteOwnedDirectory(directory, identity);
@@ -56,6 +54,15 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             }
             throw failure;
         }
+    }
+
+    @Override
+    public SourceStaging openAnalysis(Path source) throws IOException, InterruptedException {
+        checkInterrupted();
+        SourceFile sourceFile = SourceFile.inspect(source);
+        // The JVM creates a private directory on the system temporary volume.
+        Path directory = Files.createTempDirectory("slimdeo-analysis-");
+        return new LocalSourceStaging(sourceFile, directory, DirectoryIdentity.read(directory));
     }
 
     private static Path resolveDestination(Path destination) throws IOException {
@@ -236,7 +243,10 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
     private record DirectoryIdentity(Object fileKey, FileTime creationTime) {
         static DirectoryIdentity read(Path directory) throws IOException {
-            var attributes = attributes(directory);
+            return from(attributes(directory));
+        }
+
+        static DirectoryIdentity from(BasicFileAttributes attributes) throws IOException {
             if (!attributes.isDirectory()) {
                 throw new IOException("The conversion staging directory was replaced");
             }
@@ -279,19 +289,125 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
     private record SourceFingerprint(FileIdentity identity, String sha256) {
     }
 
-    private record LocalStaging(Path requestedSource, Path sourceFile, SourceFingerprint sourceFingerprint,
-                                Path destination, Path directory, DirectoryIdentity directoryIdentity)
-            implements Staging {
+    private record SourceFile(Path requestedPath, Path realPath, SourceFingerprint fingerprint) {
+        static SourceFile inspect(Path path) throws IOException, InterruptedException {
+            Path requested = path.toAbsolutePath().normalize();
+            Path real = requested.toRealPath();
+            if (!LocalPaths.resolvesDirectly(requested, real)) {
+                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+            }
+            return new SourceFile(requested, real, LocalConversionWorkspace.fingerprint(real));
+        }
+
+        void checkIdentity() throws IOException, InterruptedException {
+            checkInterrupted();
+            try {
+                if (requestedPath.toRealPath().equals(realPath) && FileIdentity.read(realPath).equals(fingerprint.identity())) {
+                    return;
+                }
+            } catch (IOException unavailable) {
+                throw new ConversionPreflightException(Reason.SOURCE_CHANGED, unavailable);
+            }
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        }
+    }
+
+    private static class LocalSourceStaging implements SourceStaging {
+        final SourceFile source;
+        final Path directory;
+        final DirectoryIdentity directoryIdentity;
+
+        private LocalSourceStaging(SourceFile source, Path directory, DirectoryIdentity directoryIdentity) {
+            this.source = source;
+            this.directory = directory;
+            this.directoryIdentity = directoryIdentity;
+        }
+
+        @Override
+        public Path directory() {
+            return directory;
+        }
+
         @Override
         public Optional<String> sourceSha256() {
-            return Optional.of(sourceFingerprint.sha256());
+            return Optional.of(source.fingerprint().sha256());
+        }
+
+        @Override
+        public void checkSourceIdentity() throws IOException, InterruptedException {
+            source.checkIdentity();
         }
 
         @Override
         public void checkSource() throws IOException, InterruptedException {
-            if (!requestedSource.toRealPath().equals(sourceFile) || !fingerprint(sourceFile).equals(sourceFingerprint)) {
-                throw new IOException("The source changed during conversion");
+            checkSourceIdentity();
+            if (!fingerprint(source.realPath()).equals(source.fingerprint())) {
+                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
             }
+        }
+
+        @Override
+        public OptionalLong temporaryBytes() {
+            try {
+                directoryIdentity.requireMatch(directory);
+                var snapshot = new TemporaryBytes(directory, directoryIdentity);
+                Files.walkFileTree(directory, snapshot);
+                directoryIdentity.requireMatch(directory);
+                return OptionalLong.of(snapshot.bytes);
+            } catch (IOException | SecurityException | ArithmeticException inconsistentSample) {
+                return OptionalLong.empty();
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            deleteOwnedDirectory(directory, directoryIdentity);
+        }
+    }
+
+    private static final class TemporaryBytes extends SimpleFileVisitor<Path> {
+        private final Path root;
+        private final DirectoryIdentity rootIdentity;
+        private final Deque<DirectoryIdentity> visited = new ArrayDeque<>();
+        private long bytes;
+
+        private TemporaryBytes(Path root, DirectoryIdentity rootIdentity) {
+            this.root = root;
+            this.rootIdentity = rootIdentity;
+        }
+
+        @Override
+        public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
+            DirectoryIdentity expected = directory.equals(root) ? rootIdentity : DirectoryIdentity.from(attributes);
+            expected.requireMatch(directory);
+            visited.push(expected);
+            return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+            if (attributes.isRegularFile()) {
+                bytes = Math.addExact(bytes, attributes.size());
+            }
+            return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+            visited.pop().requireMatch(directory);
+            return FileVisitResult.CONTINUE;
+        }
+    }
+
+    private static final class LocalStaging extends LocalSourceStaging implements Staging {
+        private final Path destination;
+
+        private LocalStaging(SourceFile source, Path destination, Path directory, DirectoryIdentity directoryIdentity) {
+            super(source, directory, directoryIdentity);
+            this.destination = destination;
         }
 
         @Override
@@ -314,16 +430,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             Files.delete(requireOwnedCandidate(candidate));
         }
 
-        @Override
-        public void close() throws IOException {
-            deleteOwnedDirectory(directory, directoryIdentity);
-        }
-
         private Path requireOwnedCandidate(Path candidate) throws IOException {
             directoryIdentity.requireMatch(directory);
             Path file = candidate.toAbsolutePath();
             if (!directory.equals(file.getParent()) || !attributes(file).isRegularFile()
-                    || Files.isSameFile(file, sourceFile)) {
+                    || Files.isSameFile(file, source.realPath())) {
                 throw new IOException("The candidate must be a separate regular file in this conversion's staging directory");
             }
             return file;
