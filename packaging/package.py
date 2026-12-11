@@ -98,7 +98,7 @@ def build_input(host, staging, artifact, project_version):
 
 
 def build_native(jpackage, package_type, version, icon, image, installers):
-    arguments = [jpackage, "--type", package_type, "--name", NAME, "--app-version", version,
+    arguments = [jpackage, "--verbose", "--type", package_type, "--name", NAME, "--app-version", version,
                  "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image, "--dest", installers,
                  "--icon", icon, "--license-file", ROOT / "LICENSE"]
     if package_type == "deb":

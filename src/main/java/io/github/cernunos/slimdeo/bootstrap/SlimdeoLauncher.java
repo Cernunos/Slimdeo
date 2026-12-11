@@ -45,7 +45,7 @@ public final class SlimdeoLauncher {
                 || request.output().getParent() == null) {
             throw new IllegalArgumentException("Choose separate media and qualification report paths");
         }
-        DesktopReports.requireNew(request.report());
+        Path report = DesktopReports.requireNew(request.report(), options.stateDirectory());
         var app = DesktopComponents.create(options.stateDirectory());
         var source = app.files().sourceIdentity(request.input())
                 .orElseThrow(() -> new IOException("Qualification source is unavailable"));
@@ -65,7 +65,7 @@ public final class SlimdeoLauncher {
         fields.put("ffprobeVersion", tools.ffprobeVersion().orElse(""));
         result.ifPresent(value -> recordResult(fields, value));
         update.error().ifPresent(error -> fields.put("detail", error.toString()));
-        DesktopReports.write(request.report(), fields);
+        DesktopReports.write(report, fields);
         if (result.filter(Av1ConversionResult::published).isEmpty()) {
             throw new IOException("The packaged conversion did not publish its output. See the qualification report.");
         }
@@ -86,8 +86,8 @@ public final class SlimdeoLauncher {
     }
 
     private static void purge(DesktopOptions options, Path report) throws IOException {
-        DesktopReports.requireNew(report);
+        Path checkedReport = DesktopReports.requireNew(report, options.stateDirectory());
         DesktopComponents.create(options.stateDirectory()).batches().purge();
-        DesktopReports.write(report, Map.of("status", "purged"));
+        DesktopReports.write(checkedReport, Map.of("status", "purged"));
     }
 }

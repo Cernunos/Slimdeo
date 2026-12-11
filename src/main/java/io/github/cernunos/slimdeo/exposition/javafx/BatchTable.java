@@ -64,6 +64,13 @@ final class BatchTable {
         return table;
     }
 
+    void focusResults() {
+        table.requestFocus();
+        if (!hasSelection() && !table.getItems().isEmpty()) {
+            table.getSelectionModel().selectFirst();
+        }
+    }
+
     TextArea details() {
         return details;
     }

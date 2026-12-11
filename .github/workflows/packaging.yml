@@ -82,6 +82,7 @@ jobs:
 
       - name: Build the EXE and the upgrade fixture
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python packaging/package.py --type exe --version 0.1.0 --output-dir target/beta-build
           python packaging/package.py --type exe --version 0.0.9 --output-dir target/beta-prior
 

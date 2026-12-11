@@ -9,6 +9,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /** Machine-readable receipts for installed-app smoke tests and explicit local maintenance. */
@@ -16,13 +17,19 @@ public final class DesktopReports {
     private DesktopReports() {
     }
 
-    public static void requireNew(Path report) throws IOException {
+    public static Path requireNew(Path report, Optional<Path> stateDirectory) throws IOException {
         if (Files.exists(report, LinkOption.NOFOLLOW_LINKS)) {
             throw new FileAlreadyExistsException(report.toString());
         }
         if (!Files.isDirectory(report.getParent())) {
             throw new IOException("Report folder does not exist: " + report.getParent());
         }
+        Path parent = report.getParent().toRealPath();
+        Path state = stateDirectory.orElseGet(LocalBatchStore::defaultDirectory).toAbsolutePath().normalize();
+        if (parent.startsWith(state) || (Files.isDirectory(state) && parent.startsWith(state.toRealPath()))) {
+            throw new IOException("Choose a report path outside the Slimdeo state directory");
+        }
+        return parent.resolve(report.getFileName());
     }
 
     public static void write(Path report, Map<String, String> fields) throws IOException {

@@ -49,7 +49,7 @@ public final class LocalBatchStore implements BatchStore {
         }
     }
 
-    private static Path defaultDirectory() {
+    static Path defaultDirectory() {
         Path home = Path.of(System.getProperty("user.home"));
         if (File.separatorChar == '\\') {
             Path local = directoryFromEnvironment("LOCALAPPDATA").orElse(home.resolve("AppData").resolve("Local"));

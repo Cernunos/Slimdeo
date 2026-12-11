@@ -108,6 +108,7 @@ public final class SlimdeoView {
 
         var title = new Label(messages.text("batch.title"));
         title.getStyleClass().add("batch-title");
+        title.setMinWidth(Region.USE_PREF_SIZE);
         var inspect = new Button(messages.text("action.chooseVideo"));
         inspect.setOnAction(event -> inspectVideo());
         var tools = new Button(messages.text("action.checkAv1Tools"));
@@ -115,7 +116,8 @@ public final class SlimdeoView {
                 () -> messages.toolsStatus(toolsProbe.inspect()), messages::toolsError));
         var actions = new FlowPane(8, 8, inspect, tools, journalMenu(), help.menu(this::showAbout));
         actions.setAlignment(Pos.CENTER_RIGHT);
-        var heading = new HBox(8, title, spacer(), actions);
+        HBox.setHgrow(actions, Priority.ALWAYS);
+        var heading = new HBox(8, title, actions);
         heading.setAlignment(Pos.CENTER_LEFT);
 
         draftControls.getChildren().setAll(importControls(), settings.control(), tableControls());
@@ -132,7 +134,7 @@ public final class SlimdeoView {
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
         scene.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
-        help.installShortcuts(scene, addFiles, this::canEditDraft, start, resume, rows.control(), comparePassage);
+        help.installShortcuts(scene, addFiles, this::canEditDraft, start, resume, rows, comparePassage);
         window.setTitle(messages.text("app.title"));
         window.setMinWidth(760);
         window.setMinHeight(620);
@@ -447,7 +449,7 @@ public final class SlimdeoView {
                 addFiles.requestFocus();
             } else {
                 showSavedBatch(savedBatch);
-                rows.control().requestFocus();
+                rows.focusResults();
             }
             refreshActions();
         }, failure -> {

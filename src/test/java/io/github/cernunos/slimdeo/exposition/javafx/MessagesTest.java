@@ -269,7 +269,7 @@ class MessagesTest {
     }
 
     @Test
-    void thresholdAppliesToUnroundedWindowWithoutChangingThePublishedState() {
+    void doesNotFlagAWindowExactlyAtTheTarget() {
         var french = new Messages(Locale.FRENCH);
         var sufficient = new PassageReport(new BigDecimal("95.62"), new BigDecimal("97.000"), Duration.ZERO,
                 Duration.ofSeconds(1), 0, 25);

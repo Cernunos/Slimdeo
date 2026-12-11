@@ -16,12 +16,18 @@ public final class SlimdeoApplication extends Application {
     private SlimdeoView view;
 
     @Override
-    public void start(Stage window) {
+    public void start(Stage window) throws IOException {
         var options = DesktopOptions.from(getParameters().getNamed());
+        Path report = options.windowReport().orElse(null);
+        if (report != null) {
+            report = DesktopReports.requireNew(report, options.stateDirectory());
+        }
         var app = DesktopComponents.create(options.stateDirectory());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), options.locale());
         view.show(window);
-        options.windowReport().ifPresent(report -> checkWindow(window, report, options.locale().getLanguage()));
+        if (report != null) {
+            checkWindow(window, report, options.locale().getLanguage());
+        }
     }
 
     private static void checkWindow(Stage window, Path report, String language) {

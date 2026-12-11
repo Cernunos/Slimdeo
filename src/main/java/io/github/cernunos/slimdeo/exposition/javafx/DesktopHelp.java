@@ -3,7 +3,6 @@
 package io.github.cernunos.slimdeo.exposition.javafx;
 
 import java.util.function.BooleanSupplier;
-import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.MenuButton;
@@ -43,7 +42,7 @@ final class DesktopHelp {
     }
 
     void installShortcuts(Scene scene, Button addFiles, BooleanSupplier canEditDraft, Button start, Button resume,
-                          Node results, Button compare) {
+                          BatchTable results, Button compare) {
         var shortcuts = scene.getAccelerators();
         shortcuts.put(ADD_VIDEOS, () -> {
             if (canEditDraft.getAsBoolean()) {
@@ -57,7 +56,7 @@ final class DesktopHelp {
                 resume.fire();
             }
         });
-        shortcuts.put(RESULTS, results::requestFocus);
+        shortcuts.put(RESULTS, results::focusResults);
         shortcuts.put(COMPARE_PASSAGE, compare::fire);
         shortcuts.put(QUALITY_HELP, this::showQuality);
 
@@ -65,7 +64,7 @@ final class DesktopHelp {
         explainShortcut(start, "batch.start", START_OR_RESUME);
         explainShortcut(resume, "batch.resume", START_OR_RESUME);
         explainShortcut(compare, "passage.compareHelp", COMPARE_PASSAGE);
-        results.setAccessibleHelp(explain("help.results", RESULTS));
+        results.control().setAccessibleHelp(explain("help.results", RESULTS));
     }
 
     private void explainShortcut(Button button, String explanation, KeyCombination key) {
