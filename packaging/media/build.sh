@@ -53,6 +53,7 @@ while read -r archive expected url; do
 done < "$script_dir/sources.lock"
 
 svt_source=$stage/upstream/SVT-AV1-v3.1.2
+aom_source=$stage/upstream/libaom-3.15.3
 vmaf_source=$stage/upstream/vmaf-3.0.0
 dav1d_source=$stage/upstream/dav1d-1.5.3
 zlib_source=$stage/upstream/zlib-1.4
@@ -98,6 +99,15 @@ cmake -S "$svt_source" -B "$stage/svt-build" -G Ninja "${cmake_target[@]}" \
 cmake --build "$stage/svt-build" --parallel "$jobs"
 cmake --install "$stage/svt-build"
 
+cmake -S "$aom_source" -B "$stage/aom-build" -G Ninja "${cmake_target[@]}" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$libraries" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DAOM_TARGET_CPU=x86_64 \
+    -DCONFIG_AV1_ENCODER=1 -DCONFIG_AV1_HIGHBITDEPTH=1 -DCONFIG_AV1_DECODER=0 \
+    -DENABLE_APPS=OFF -DENABLE_DOCS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TESTDATA=OFF \
+    -DENABLE_TESTS=OFF -DENABLE_TOOLS=OFF
+cmake --build "$stage/aom-build" --parallel "$jobs"
+cmake --install "$stage/aom-build"
+
 cmake -S "$zlib_source" -B "$stage/zlib-build" -G Ninja "${cmake_target[@]}" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$libraries" -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_STATIC=ON -DZLIB_BUILD_TESTING=OFF
@@ -123,8 +133,10 @@ build_library dav1d "$dav1d_source" -Denable_tools=false -Denable_examples=false
 
 ffmpeg_settings=(--prefix="$programs" --disable-autodetect --enable-shared --disable-static
     --disable-gpl --disable-nonfree --disable-version3 --disable-network --disable-ffplay --disable-doc --disable-debug
-    --disable-encoders --enable-encoder=ffv1,flac,libsvtav1,pcm_s16le,pcm_s24le,png,rawvideo,wrapped_avframe
-    --enable-libsvtav1 --enable-libvmaf --enable-libdav1d --enable-zlib --pkg-config=pkg-config --pkg-config-flags=--static
+    --disable-encoders --enable-encoder=ffv1,flac,libaom_av1,libsvtav1,pcm_s16le,pcm_s24le,png,rawvideo,wrapped_avframe
+    --disable-decoder=libaom_av1 --enable-filter=lut3d
+    --enable-libaom --enable-libsvtav1 --enable-libvmaf --enable-libdav1d --enable-zlib
+    --pkg-config=pkg-config --pkg-config-flags=--static
     --extra-libs="$ffmpeg_cxx_runtime")
 mkdir -- "$stage/ffmpeg-build"
 (
@@ -166,6 +178,9 @@ install -m 644 -- "$ffmpeg_source/LICENSE.md" "$payload/LICENSES/FFmpeg-notices.
 install -m 644 -- "$svt_source/LICENSE.md" "$payload/LICENSES/SVT-AV1-license.txt"
 install -m 644 -- "$svt_source/LICENSE-BSD2.md" "$payload/LICENSES/SVT-AV1-BSD2.txt"
 install -m 644 -- "$svt_source/PATENTS.md" "$payload/LICENSES/SVT-AV1-patents.txt"
+install -m 644 -- "$aom_source/LICENSE" "$payload/LICENSES/libaom-BSD2.txt"
+install -m 644 -- "$aom_source/PATENTS" "$payload/LICENSES/libaom-patents.txt"
+install -m 644 -- "$aom_source/AUTHORS" "$payload/LICENSES/libaom-authors.txt"
 install -m 644 -- "$vmaf_source/LICENSE" "$payload/LICENSES/VMAF-license.txt"
 install -m 644 -- "$dav1d_source/COPYING" "$payload/LICENSES/dav1d-license.txt"
 install -m 644 -- "$zlib_source/LICENSE" "$payload/LICENSES/zlib-license.txt"
@@ -177,7 +192,7 @@ fi
 
 {
     printf 'Slimdeo private media tools (%s x86-64)\n\n' "$target"
-    printf 'Components: FFmpeg 8.1.4, SVT-AV1 3.1.2, VMAF 3.0.0, dav1d 1.5.3, zlib 1.4\n'
+    printf 'Components: FFmpeg 8.1.4, SVT-AV1 3.1.2, libaom 3.15.3, VMAF 3.0.0, dav1d 1.5.3, zlib 1.4\n'
     printf 'Source and instructions: sources.tar.xz from the same Slimdeo distribution.\n\n'
     printf 'FFmpeg configure arguments:\n'
     printf '%s\n' "${ffmpeg_settings[@]}" "${ffmpeg_target[@]}"
