@@ -90,6 +90,19 @@ final class BatchTable {
         row.describe(messages.batchUpdate(update));
     }
 
+    void showSaved(BatchPlan plan, List<Update> updates) {
+        show(plan);
+        for (Row row : table.getItems()) {
+            if (row.entry.ready()) {
+                row.status.set(messages.text("batch.state.NOT_RUN"));
+            }
+        }
+        updates.forEach(this::update);
+        if (!updates.isEmpty() && !hasSelection() && !table.getItems().isEmpty()) {
+            table.getSelectionModel().selectFirst();
+        }
+    }
+
     private Row plannedRow(BatchPlan.Entry entry) {
         var row = new Row(entry);
         row.status.set(entry.problem().map(this::plannedStatus).orElseGet(() -> messages.text("batch.ready")));

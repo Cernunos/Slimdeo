@@ -53,14 +53,15 @@ public final class PlanAv1Batch {
 
         var entries = new ArrayList<Entry>();
         var distinctPaths = new HashSet<Path>();
-        var distinctKeys = new HashSet<Object>();
+        var distinctKeys = new HashSet<String>();
         boolean validSuffix = Av1OutputNaming.validSuffix(request.suffix());
+        var template = request.nameTemplate().flatMap(Av1OutputNaming::template);
         for (Source source : sources) {
             checkCancelled();
             if (excluded.contains(source.path())) {
                 continue;
             }
-            Entry entry = preview(source, request, outputRoot, validSuffix);
+            Entry entry = preview(source, request, outputRoot, validSuffix, template, entries.size() + 1);
             if (entry.sourceIdentity().isPresent()) {
                 FileIdentity identity = entry.sourceIdentity().orElseThrow();
                 boolean newPath = distinctPaths.add(identity.canonicalPath());
@@ -75,15 +76,22 @@ public final class PlanAv1Batch {
         return new BatchPlan(entries);
     }
 
-    private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix) {
+    private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix,
+                          Optional<Av1OutputNaming.Template> template, int index) {
         Optional<FileIdentity> sourceIdentity = readIdentity(source.path());
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
         }
-        if (!validSuffix) {
+        if (request.nameTemplate().isPresent() && template.isEmpty()) {
+            return blocked(source, sourceIdentity, Problem.INVALID_NAME_TEMPLATE);
+        }
+        if (template.isEmpty() && !validSuffix) {
             return blocked(source, sourceIdentity, Problem.INVALID_SUFFIX);
         }
-        var outputName = Av1OutputNaming.outputName(source.path().getFileName().toString(), request.suffix());
+        String sourceName = source.path().getFileName().toString();
+        var outputName = template.isPresent()
+                ? template.orElseThrow().outputName(sourceName, request.targetVmaf(), index)
+                : Av1OutputNaming.outputName(sourceName, request.suffix());
         if (outputName.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_DESTINATION_NAME);
         }

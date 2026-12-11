@@ -19,7 +19,7 @@ public record BatchPlan(List<Entry> entries) {
 
     public enum Problem {
         SOURCE_UNAVAILABLE, DUPLICATE_SOURCE, INVALID_SUFFIX, INVALID_DESTINATION_NAME, DESTINATION_UNAVAILABLE,
-        DESTINATION_EXISTS, DUPLICATE_DESTINATION, DESTINATION_OVERLAP
+        DESTINATION_EXISTS, DUPLICATE_DESTINATION, DESTINATION_OVERLAP, INVALID_NAME_TEMPLATE
     }
 
     public record Entry(Path source, Optional<FileIdentity> sourceIdentity, Optional<Path> outputRoot,

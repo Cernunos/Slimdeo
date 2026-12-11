@@ -20,6 +20,13 @@
     -fx-background-radius: 4px;
 }
 
+.saved-batch {
+    -fx-padding: 7px 10px;
+    -fx-background-color: #e8eef8;
+    -fx-background-radius: 4px;
+    -fx-text-fill: #17243b;
+}
+
 .import-problem {
     -fx-text-fill: #8d2929;
 }

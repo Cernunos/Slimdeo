@@ -21,6 +21,13 @@ La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubun
 3. Lancer les lignes prêtes. Intercaler une source non prise en charge entre deux sources valides et provoquer la création d’un fichier à une destination pendant son encodage. Vérifier les résultats par ligne, le score sur vidéo entière, le gain de taille et les octets des originaux et de la destination concurrente.
 4. Interrompre un lot ayant déjà publié une sortie et vérifier le résultat de la ligne interrompue, des suivantes et de la sortie publiée. Répéter la recette d’interface en français et en anglais.
 
+## Recette de reprise et du journal
+
+1. Préparer deux vidéos et approuver la cible et les destinations avec un modèle de nom. Fermer puis rouvrir l’application avec des lignes en attente. Lancer la reprise et vérifier la cible et les chemins affichés.
+2. Simuler une coupure avant le lien final, puis après le lien et avant l’enregistrement du résultat. Dans le premier cas, vérifier que la reprise repart de la source revalidée. Dans le second cas, vérifier que la sortie est reconnue et que la vidéo n’est pas réencodée.
+3. Tester une source modifiée et une autre vidéo apparue à la destination. Comparer les octets et vérifier que les deux cas restent distinguables dans le rapport.
+4. Exporter le journal vers un nouveau CSV. Vérifier les versions, réglages, périmètres et mesures disponibles, ainsi que l’absence de chemins et d’empreintes. Tester le refus d’écraser un export. Purger les données locales et vérifier la conservation des médias et exports.
+
 ## Construction et désinstallation
 
 - **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.

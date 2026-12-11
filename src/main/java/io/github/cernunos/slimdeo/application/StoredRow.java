@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
+                        Optional<String> outputSha256, Optional<String> issue) {
+    private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
+    static final String EXISTS = "DESTINATION_EXISTS";
+    static final String UNSUPPORTED = "UNSUPPORTED_SOURCE";
+    static final String OTHER = "CONVERSION_FAILED";
+    private static final Set<String> GENERAL_ISSUES = Set.of(EXISTS, UNSUPPORTED, OTHER);
+
+    public enum Phase { PENDING, RUNNING, PREPARED, PUBLISHED, REJECTED, CONFLICT, FAILED, INTERRUPTED, BLOCKED }
+
+    public StoredRow {
+        Objects.requireNonNull(phase);
+        if (sourceSha256.filter(value -> !SHA_256.matcher(value).matches()).isPresent()
+                || outputSha256.filter(value -> !SHA_256.matcher(value).matches()).isPresent()) {
+            throw new IllegalArgumentException("Invalid stored fingerprint");
+        }
+        boolean verified = phase == Phase.PREPARED || phase == Phase.PUBLISHED;
+        if (verified && (result.filter(StoredRow::admissible).isEmpty() || outputSha256.isEmpty())) {
+            throw new IllegalArgumentException("A verified output requires a result and fingerprint");
+        }
+        if (!verified && (outputSha256.isPresent() || result.filter(Av1ConversionResult::published).isPresent())) {
+            throw new IllegalArgumentException("Unexpected proof for an unpublished output");
+        }
+        if (issue.filter(code -> !knownIssue(code)).isPresent()) {
+            throw new IllegalArgumentException("Invalid stored issue");
+        }
+    }
+
+    static StoredRow in(Phase phase) {
+        return new StoredRow(phase, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    public boolean resumable() {
+        return switch (phase) {
+            case PENDING, RUNNING, PREPARED, INTERRUPTED -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean knownIssue(String code) {
+        return GENERAL_ISSUES.contains(code) || Arrays.stream(ConversionPreflightException.Reason.values())
+                .anyMatch(reason -> reason.name().equals(code));
+    }
+
+    private static boolean admissible(Av1ConversionResult result) {
+        return result.published() && result.candidateBytes() > 0 && result.candidateBytes() < result.sourceBytes()
+                && result.vmafScore().filter(score -> score.compareTo(BigDecimal.valueOf(result.targetVmaf())) >= 0
+                        && score.compareTo(BigDecimal.valueOf(100)) <= 0).isPresent();
+    }
+}

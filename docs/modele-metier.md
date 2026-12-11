@@ -22,6 +22,12 @@ L’aperçu relève les attributs de la source sans calculer d’empreinte et sa
 
 Une ligne prête passe en cours puis à un résultat. Le résultat peut être publié, refusé, en conflit, en échec ou interrompu. Lors d’un arrêt, les lignes suivantes restent sans exécution. Les résultats publiés restent disponibles. Les lignes bloquées à l’aperçu gardent leur motif et sont ignorées pendant l’exécution.
 
+## Reprise et historique des essais
+
+Le lot enregistré porte une cible commune, les sources et chemins approuvés et l’état de chaque ligne. Quand une ligne a commencé, l’empreinte de sa source est conservée et comparée avant un nouvel encodage. Une ligne ayant atteint la publication porte aussi le résultat vérifié et l’empreinte du candidat. Si une interruption survient à cette étape, la présence à destination d’un fichier ayant cette empreinte confirme le résultat enregistré. Si le nom est occupé par un autre fichier, la ligne signale un conflit. Si la sortie est absente, la ligne peut repartir de la source.
+
+Chaque essai porte la cible, la phase sur extraits ou fichier entier, les versions des outils, le réglage, la durée et les mesures obtenues. Enregistrer aussi les essais refusés, échoués ou interrompus. Lorsque le moteur les connaît, la preuve inclut le modèle VMAF, le nombre d’images, le score, les tailles et les contrôles média. Un essai admissible décrit la qualité et le gain mesurés. L’état de la ligne indique si la publication a abouti.
+
 ## Périmètre initial
 
 - Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo SDR progressive, 8 bits, 4:2:0 et à cadence constante. Une éventuelle piste audio est copiée si les paquets et leur synchronisation sont préservés. La liste de conteneurs exclut les listes de lecture et les séquences d’images qui dépendent d’autres fichiers.
@@ -40,7 +46,7 @@ L’utilisateur choisit 95, 97 ou 99 points VMAF, avec 95 par défaut. Slimdeo e
 4. **La publication est atomique et sans remplacement.** Le fichier vérifié est préparé dans un répertoire temporaire voisin de la destination. Un lien physique ajoute le nom final au fichier complet. Une destination déjà occupée ou un système de fichiers incompatible fait échouer la publication. [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createLink(java.nio.file.Path,java.nio.file.Path))
 5. **La publication clôt l’annulation.** L’annulation prise en compte avant la publication empêche la création de la sortie. Après publication, le résultat reste publié et une erreur de nettoyage éventuelle est signalée à part.
 
-Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. L’aperçu et les résultats des lignes sont conservés en mémoire pour la session.
+Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. L’aperçu devient durable quand l’utilisateur approuve le plan. Les états et preuves alors enregistrés permettent de restaurer le lot après fermeture.
 
 ## Critères d’acceptation
 

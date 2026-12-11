@@ -129,6 +129,76 @@ class PlanAv1BatchTest {
     }
 
     @Test
+    void expandsTokensInThePreviewAndKeepsTheFolderStructure() throws Exception {
+        Path removed = createFile("vacances/jour 1/0 retrait.mov");
+        createFile("vacances/jour 1/Les Pyrénées $ {codec}.mov");
+        createFile("vacances/jour 2/Le lac.webm");
+        Path output = Files.createDirectory(files.resolve("sortie"));
+        var imports = List.of(new Folder(files.resolve("vacances"), true));
+        var template = Optional.of("{index}-{nom}-{codec}-{cible}");
+
+        var plan = planner.plan(new BatchRequest(List.of(), imports, Optional.of(output), true,
+                "suffixe:inutilisé", Set.of(removed), template, 97));
+
+        assertEquals(2, plan.readyCount());
+        assertEquals(List.of(output.resolve("jour 1/1-Les Pyrénées $ {codec}-av1-97.mkv"),
+                        output.resolve("jour 2/2-Le lac-av1-97.mkv")),
+                plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+        assertFalse(Files.exists(output.resolve("jour 1")));
+
+        var updated = planner.plan(new BatchRequest(List.of(), imports, Optional.of(output), true,
+                BatchRequest.DEFAULT_SUFFIX, Set.of(removed), template, 99));
+        assertEquals(output.resolve("jour 1/1-Les Pyrénées $ {codec}-av1-99.mkv"),
+                updated.entries().getFirst().destination().orElseThrow());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  ", "{crf}-{nom}", "{nom", "{nom}}", "{n{om}}", "../{nom}", "haut\\{nom}", "C:{nom}"})
+    void refusesInvalidModelsBeforeResolvingAnOutputPath(String template) throws Exception {
+        Path source = createFile("vidéo.mov");
+        var plan = planner.plan(new BatchRequest(List.of(source), List.of(), Optional.empty(), false,
+                BatchRequest.DEFAULT_SUFFIX, Set.of(), Optional.of(template), 95));
+
+        assertEquals(Optional.of(Problem.INVALID_NAME_TEMPLATE), plan.entries().getFirst().problem());
+        assertTrue(plan.entries().getFirst().destination().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CON.{codec}", "COM²", ".", ".."})
+    void refusesNonportableNamesProducedByAValidModel(String template) throws Exception {
+        Path source = createFile("vidéo.mov");
+        var plan = planner.plan(new BatchRequest(List.of(source), List.of(), Optional.empty(), false,
+                BatchRequest.DEFAULT_SUFFIX, Set.of(), Optional.of(template), 95));
+
+        assertEquals(Optional.of(Problem.INVALID_DESTINATION_NAME), plan.entries().getFirst().problem());
+        assertTrue(plan.entries().getFirst().destination().isEmpty());
+    }
+
+    @Test
+    void blocksBothRowsThatGenerateTheSameNameThroughATemplate() throws Exception {
+        Path first = createFile("vacances/vidéo.mov");
+        Path second = createFile("vacances/autre.webm");
+        Path output = Files.createDirectory(files.resolve("sortie"));
+        var plan = planner.plan(new BatchRequest(List.of(first, second), List.of(), Optional.of(output), false,
+                BatchRequest.DEFAULT_SUFFIX, Set.of(), Optional.of("collecte-{codec}"), 95));
+
+        assertEquals(0, plan.readyCount());
+        assertEquals(List.of(Problem.DUPLICATE_DESTINATION, Problem.DUPLICATE_DESTINATION),
+                plan.entries().stream().flatMap(entry -> entry.problem().stream()).toList());
+        assertFalse(Files.exists(output.resolve("collecte-av1.mkv")));
+    }
+
+    @Test
+    void refusesATemplateThatWouldWriteOverTheSource() throws Exception {
+        Path source = createFile("original.mkv");
+        var plan = planner.plan(new BatchRequest(List.of(source), List.of(), Optional.empty(), false,
+                BatchRequest.DEFAULT_SUFFIX, Set.of(), Optional.of("{nom}"), 95));
+
+        assertEquals(Optional.of(Problem.DESTINATION_EXISTS), plan.entries().getFirst().problem());
+        assertEquals("original.mkv", Files.readString(source));
+    }
+
+    @Test
     void showsTheFailedFolderWhenAnImportCannotBeRead() {
         Path missing = files.resolve("inexistant");
 

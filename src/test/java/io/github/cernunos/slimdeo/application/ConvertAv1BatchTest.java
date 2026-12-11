@@ -187,6 +187,11 @@ class ConvertAv1BatchTest {
         }
 
         @Override
+        public String sha256(Path file) {
+            throw new AssertionError("The session-only runner does not journal fingerprints");
+        }
+
+        @Override
         public OutputStatus inspectOutput(Path root, Path destination) {
             throw new AssertionError("Preparing the destination rechecks availability");
         }

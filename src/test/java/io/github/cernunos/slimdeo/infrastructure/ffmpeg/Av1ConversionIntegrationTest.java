@@ -19,11 +19,14 @@ import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
+import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
+import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -43,6 +46,38 @@ class Av1ConversionIntegrationTest {
     private static final int FULL_VIDEO_SECONDS = 4;
     @TempDir
     Path directory;
+
+    @Test
+    void restoresARealConversionAndExportsBothMeasuredScopesWithoutMediaPaths() throws Exception {
+        Path source = fixture("source privée.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS);
+        byte[] sourceBytes = Files.readAllBytes(source);
+        Path export = directory.resolve("essais.csv");
+        var files = new LocalBatchFiles();
+        var state = directory.resolve("état");
+        var plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(), Optional.empty(),
+                false, "-av1"));
+        var runner = new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files);
+
+        new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state)).start(plan, 97, update -> { });
+        var restarted = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state));
+        var report = restarted.restore().orElseThrow().updates().getFirst().result().orElseThrow();
+        restarted.export(export);
+
+        assertTrue(report.published());
+        assertTrue(report.candidateBytes() < sourceBytes.length);
+        assertTrue(report.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        String csv = Files.readString(export);
+        assertTrue(csv.contains("\"target_vmaf\""));
+        assertTrue(csv.contains("\"EXCERPTS\""));
+        assertTrue(csv.contains("\"FULL_FILE\""));
+        assertTrue(csv.contains("\"100\""));
+        assertTrue(csv.contains("\"ffv1\""));
+        assertTrue(csv.contains(report.vmafScore().orElseThrow().toPlainString()));
+        assertFalse(csv.contains(source.getFileName().toString()));
+        assertFalse(csv.contains(report.destination().getFileName().toString()));
+        assertFalse(csv.contains(files.sha256(source)));
+    }
 
     @Test
     void previewsAndRunsAFolderBatchWithIndependentResultsAndSafePublication() throws Exception {
