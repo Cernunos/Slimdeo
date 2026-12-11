@@ -5,9 +5,13 @@ package io.github.cernunos.slimdeo.bootstrap;
 import java.util.Locale;
 import javafx.application.Application;
 import javafx.stage.Stage;
+import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
 public final class SlimdeoApplication extends Application {
     private SlimdeoView inspectionView;
@@ -16,7 +20,8 @@ public final class SlimdeoApplication extends Application {
     public void start(Stage window) {
         String language = getParameters().getNamed().get("language");
         Locale locale = language == null ? Locale.getDefault(Locale.Category.DISPLAY) : Locale.forLanguageTag(language);
-        inspectionView = new SlimdeoView(new Ffprobe(), new FfmpegToolsProbe(), locale);
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace());
+        inspectionView = new SlimdeoView(new Ffprobe(), new FfmpegToolsProbe(), converter, locale);
         inspectionView.show(window);
     }
 

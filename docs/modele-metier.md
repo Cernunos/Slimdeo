@@ -1,6 +1,6 @@
 # Modèle métier de la conversion
 
-L’analyse actuelle expose `VideoInfo`, une vue en lecture des propriétés du fichier. `PublicationPolicy` implémente la décision métier à partir de `QualityTarget` et `PublicationEvidence`. Elle retourne un motif d’acceptation ou de rejet. Le futur cas d’usage de conversion AV1 produira les preuves et appliquera cette décision. Les paramètres FFmpeg et les opérations sur les fichiers relèvent des adaptateurs.
+L’analyse expose `VideoInfo`, une vue en lecture des propriétés du fichier. `PublicationPolicy` implémente la décision métier à partir de `QualityTarget` et `PublicationEvidence`. `ConvertAv1` choisit un réglage, encode une sortie temporaire, obtient les preuves et applique cette décision. Les paramètres FFmpeg et les opérations sur les fichiers relèvent des adaptateurs.
 
 ## Données du premier lot
 
@@ -12,20 +12,24 @@ L’analyse actuelle expose `VideoInfo`, une vue en lecture des propriétés du 
 | Rapport de vérification | Périmètre mesuré, méthode et version du modèle, score, contrôles des images, de la chronologie et des pistes, tailles en octets et motif d’un éventuel rejet. Associer le rapport à la source et au candidat vérifiés. |
 | Résultat | Publié avec emplacement et rapport, rejeté avec motif, annulé, ou échoué avec étape et cause. Conserver les mesures disponibles pour expliquer un rejet. Calculer le gain à partir des deux tailles. |
 
-L’identité du fichier est constatée dans l’adaptateur système. Relever au minimum sa taille et son horodatage de modification, ainsi que l’identifiant fourni par le système de fichiers lorsqu’il existe. La revalider après lecture et avant publication. Une incohérence rend la mesure inutilisable. Ces contrôles détectent les changements observables et n’établissent pas l’identité de chaque octet.
+L’adaptateur système relève l’identité du fichier, sa taille, son horodatage de modification et son empreinte SHA-256 avant la conversion. Il recalcule ces informations juste avant la publication. Une différence entraîne un échec.
 
 ## Périmètre initial
 
-- Entrée locale avec une seule piste vidéo SDR progressive, 8 bits, 4:2:0 et à cadence constante. Prendre en charge une éventuelle piste audio copiée dans le conteneur de sortie.
+- Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo SDR progressive, 8 bits, 4:2:0 et à cadence constante. Une éventuelle piste audio est copiée si les paquets et leur synchronisation sont préservés. La liste de conteneurs exclut les listes de lecture et les séquences d’images qui dépendent d’autres fichiers.
 - Sortie AV1 dans Matroska, mêmes dimensions, représentation couleur et chronologie. Recherche de réglage sur des extraits suivie d’une vérification du fichier entier après assemblage.
 - Refuser les entrées hors périmètre avec une raison explicite. Les vidéos HDR, entrelacées, à cadence variable, dans un autre format de pixels, les pistes multiples et les sous-titres seront traités dans des incréments qualifiés. Déclarer les métadonnées contrôlées avant d’étendre le périmètre.
+
+## Choix automatique du réglage
+
+Slimdeo essaie les CRF 38, 32, 26, 20 puis 14 avec le preset SVT-AV1 8. Pour une vidéo d’au moins 12 secondes, il analyse trois extraits de trois secondes répartis au début, au milieu et à la fin. Pour une vidéo plus courte, il utilise un extrait central de trois secondes au plus. La moyenne des extraits est pondérée par leurs nombres d’images. Le premier réglage qui atteint 95 points sur les extraits est testé sur le fichier entier. À défaut, Slimdeo essaie le CRF 14 sur le fichier entier. Si la qualité intégrale est insuffisante, il peut essayer des CRF inférieurs dans la même liste. Les extraits servent à choisir le réglage. Le verdict dépend du résultat intégral.
 
 ## Invariants et états
 
 1. **L’original est en lecture seule.** Le cas d’usage peut nettoyer uniquement les fichiers temporaires qu’il a créés. Une destination désignant la source est refusée.
-2. **La preuve vient du fichier complet.** Apparier chaque image source à son image de sortie sur la chronologie. Vérifier la lisibilité, la géométrie, la couleur et les pistes prévues. Une mesure absente, partielle ou invalide interdit la publication.
+2. **La preuve vient du fichier complet.** Le vérificateur compare le nombre d’images, leurs positions et leurs durées, avec une tolérance d’au plus une milliseconde liée au changement de conteneur. Il contrôle la géométrie et les propriétés couleur. Quand l’audio est copié, il vérifie les empreintes des paquets, la synchronisation avec la vidéo et la lisibilité de la piste. Le filtre VMAF compare ensuite les images par indice avec le modèle `vmaf_v0.6.1` et un comptage complet. Une mesure absente, partielle ou invalide interdit la publication.
 3. **La cible et le gain doivent être atteints.** Pour le premier lot, le score VMAF du fichier complet vaut au moins 95 points avant arrondi et la sortie complète comporte strictement moins d’octets que l’entrée. Un score VMAF estime une qualité perceptuelle. [Documentation VMAF](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md)
-4. **La publication est atomique et sans remplacement.** Utiliser une opération qualifiée sur le système de fichiers visé. La création concurrente de la destination fait échouer la publication et préserve le fichier existant. L’option `ATOMIC_MOVE` seule laisse ce comportement au fournisseur JDK. [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...))
+4. **La publication est atomique et sans remplacement.** Le fichier vérifié est préparé dans un répertoire temporaire voisin de la destination. Un lien physique ajoute le nom final au fichier complet. Une destination déjà occupée ou un système de fichiers incompatible fait échouer la publication. [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createLink(java.nio.file.Path,java.nio.file.Path))
 5. **La publication clôt l’annulation.** L’annulation prise en compte avant la publication empêche la création de la sortie. Après publication, le résultat reste publié et une erreur de nettoyage éventuelle est signalée à part.
 
 Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. Le résultat décrit l’issue du travail. Le premier lot conserve la progression en mémoire.

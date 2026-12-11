@@ -1,6 +1,6 @@
 # Architecture de Slimdeo
 
-Slimdeo est une application de bureau pour produire des vidéos plus petites et vérifier leur qualité. Le premier incrément livre l’analyse d’un fichier et le diagnostic des outils AV1. Le domaine définit la décision d’accepter une conversion sur la base de preuves. Le prochain lot branchera cette décision sur l’encodage AV1, puis les conversions seront validées sur Windows 11 et Ubuntu avant d’étendre les formats pris en charge.
+Slimdeo est une application de bureau pour produire des vidéos plus petites et vérifier leur qualité. Après l’analyse d’un fichier et le diagnostic des outils AV1, le premier parcours de conversion sélectionne un réglage, encode une sortie temporaire, vérifie les preuves et applique la décision de publication. Les intégrations Linux et Windows couvrent ce parcours avec de vrais outils. La qualification des installateurs reste un lot distinct.
 
 ## Socle technique
 
@@ -27,7 +27,7 @@ Slimdeo est une application de bureau pour produire des vidéos plus petites et 
 | `infrastructure` | Piloter les outils avec des arguments distincts, traiter les sorties et délais, gérer les temporaires et la publication finale. |
 | `bootstrap` | Assembler les composants et démarrer JavaFX. |
 
-Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose le diagnostic via `ffmpeg`. Le premier cas d’usage qui coordonne plusieurs opérations sera la conversion.
+Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose le diagnostic via `ffmpeg`. `ConvertAv1` orchestre la sélection des réglages, l’encodage, la vérification et la publication.
 
 **Décision sur Spring Boot.** On assemble les composants par constructeurs dans `bootstrap`. Le démarrage reste lisible et le moteur se teste sans lancer JavaFX. Les performances de conversion se mesurent sur les étapes qui pilotent FFmpeg et AVM, avec l’interface réactive pendant leur exécution. Réexaminer la décision si un service indépendant ou une exigence de configuration justifie un conteneur.
 

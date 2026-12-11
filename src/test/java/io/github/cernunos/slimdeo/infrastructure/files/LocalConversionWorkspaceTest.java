@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.files;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+class LocalConversionWorkspaceTest {
+    @TempDir
+    Path files;
+
+    private final LocalConversionWorkspace workspace = new LocalConversionWorkspace();
+
+    @Test
+    void publishesOnlyTheCompletedCandidateAndCleansUp() throws Exception {
+        Path source = Files.writeString(files.resolve("video original.mkv"), "source");
+        Path destination = files.resolve("video allégée.mkv");
+        Path stage;
+
+        try (var staging = workspace.open(source, destination)) {
+            stage = staging.directory();
+            assertEquals(files.toRealPath(), stage.getParent());
+            Path candidate = Files.writeString(stage.resolve("candidate.mkv"), "result");
+            assertFalse(Files.exists(destination));
+
+            staging.checkSource();
+            staging.publish(candidate);
+
+            assertTrue(Files.isSameFile(candidate, destination));
+        }
+
+        assertEquals("source", Files.readString(source));
+        assertEquals("result", Files.readString(destination));
+        assertFalse(Files.exists(stage));
+    }
+
+    @Test
+    void rejectsAnExistingDestinationAndTheSourceItself() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = Files.writeString(files.resolve("destination.mkv"), "already here");
+
+        assertThrows(FileAlreadyExistsException.class, () -> workspace.open(source, destination));
+        assertThrows(FileAlreadyExistsException.class, () -> workspace.open(source, source));
+        assertEquals("already here", Files.readString(destination));
+        assertEquals("source", Files.readString(source));
+    }
+
+    @Test
+    void preservesADestinationCreatedWhileConversionWasRunning() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+        Path stage;
+
+        try (var staging = workspace.open(source, destination)) {
+            stage = staging.directory();
+            Path candidate = Files.writeString(stage.resolve("candidate.mkv"), "result");
+            Files.writeString(destination, "concurrent output");
+            assertThrows(FileAlreadyExistsException.class, () -> staging.publish(candidate));
+        }
+
+        assertEquals("concurrent output", Files.readString(destination));
+        assertEquals("source", Files.readString(source));
+        assertFalse(Files.exists(stage));
+    }
+
+    @Test
+    void detectsChangedSourceBytesEvenWhenSizeAndLastModifiedTimeAreRestored() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "before");
+        Path destination = files.resolve("destination.mkv");
+        var modificationTime = Files.getLastModifiedTime(source);
+
+        try (var staging = workspace.open(source, destination)) {
+            Files.writeString(source, "edited");
+            Files.setLastModifiedTime(source, modificationTime);
+            assertThrows(IOException.class, staging::checkSource);
+        }
+
+        assertEquals("edited", Files.readString(source));
+        assertFalse(Files.exists(destination));
+    }
+
+    @Test
+    void rejectsAnUnownedCandidateAndHardLinksToTheSource() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+        Path unrelated = Files.writeString(files.resolve("unrelated.mkv"), "unrelated");
+
+        try (var staging = workspace.open(source, destination)) {
+            Path alias = Files.createLink(staging.directory().resolve("alias.mkv"), source);
+            assertThrows(IOException.class, () -> staging.publish(unrelated));
+            assertThrows(IOException.class, () -> staging.publish(alias));
+            assertThrows(IOException.class, () -> staging.discard(unrelated));
+            assertThrows(IOException.class, () -> staging.discard(alias));
+        }
+
+        assertFalse(Files.exists(destination));
+        assertEquals("source", Files.readString(source));
+        assertEquals("unrelated", Files.readString(unrelated));
+    }
+
+    @Test
+    void discardsRejectedCandidatesBeforeTheNextAttempt() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+
+        try (var staging = workspace.open(source, destination)) {
+            Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "rejected attempt");
+            staging.discard(candidate);
+            assertFalse(Files.exists(candidate));
+            assertFalse(Files.exists(destination));
+
+            Files.writeString(candidate, "next attempt");
+            staging.checkSource();
+            staging.publish(candidate);
+        }
+
+        assertEquals("next attempt", Files.readString(destination));
+        assertEquals("source", Files.readString(source));
+    }
+
+    @Test
+    void treatsDanglingDestinationLinksAsOccupiedAndDoesNotFollowStageLinksOnCleanup() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path dangling = files.resolve("dangling.mkv");
+        try {
+            Files.createSymbolicLink(dangling, files.resolve("missing.mkv"));
+        } catch (IOException | UnsupportedOperationException unavailable) {
+            assumeTrue(false, "Symbolic links unavailable on this test system");
+        }
+        assertThrows(FileAlreadyExistsException.class, () -> workspace.open(source, dangling));
+
+        Path destination = files.resolve("destination.mkv");
+        try (var staging = workspace.open(source, destination)) {
+            Path candidate = Files.createSymbolicLink(staging.directory().resolve("candidate.mkv"), source);
+            assertThrows(IOException.class, () -> staging.publish(candidate));
+        }
+
+        assertTrue(Files.exists(dangling, LinkOption.NOFOLLOW_LINKS));
+        assertFalse(Files.exists(destination));
+        assertEquals("source", Files.readString(source));
+    }
+
+    @Test
+    void anInterruptedSourceCheckLeavesTheExistingFilesUntouched() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+
+        try (var staging = workspace.open(source, destination)) {
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedException.class, staging::checkSource);
+            } finally {
+                Thread.interrupted();
+            }
+        }
+
+        assertEquals("source", Files.readString(source));
+        assertFalse(Files.exists(destination));
+    }
+
+    @Test
+    void doesNotPublishWhenInterruptionArrivesAfterTheSourceCheck() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+
+        try (var staging = workspace.open(source, destination)) {
+            Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "result");
+            staging.checkSource();
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class, () -> staging.publish(candidate));
+            } finally {
+                Thread.interrupted();
+            }
+        }
+
+        assertEquals("source", Files.readString(source));
+        assertFalse(Files.exists(destination));
+    }
+
+    @Test
+    void doesNotCleanUpAReplacementForTheStagingDirectory() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+
+        var staging = workspace.open(source, destination);
+        Path replacement = staging.directory();
+        Files.move(replacement, files.resolve("renamed-stage"));
+        Files.createDirectory(replacement);
+        Path unrelated = Files.writeString(replacement.resolve("unrelated.txt"), "keep this");
+
+        assertThrows(IOException.class, staging::close);
+        assertEquals("keep this", Files.readString(unrelated));
+        assertEquals("source", Files.readString(source));
+    }
+}
