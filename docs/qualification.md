@@ -12,6 +12,8 @@
 
 Exécuter d’abord les tests ciblés, puis `verify`. Consigner les résultats par révision et distinguer les essais planifiés des essais réalisés.
 
+La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubuntu 24.04 et Windows Server 2025 avec les archives FFmpeg x86-64 d’une même publication datée. Les empreintes SHA-256 sont vérifiées avant extraction. Les tests AV1 utilisent SVT-AV1 et VMAF sur de vrais médias synthétiques. La CI valide le moteur et la publication sur les systèmes de fichiers des runners. Les tests graphiques et la recette des installateurs ciblent les environnements de bureau.
+
 ## Construction et désinstallation
 
 - **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.

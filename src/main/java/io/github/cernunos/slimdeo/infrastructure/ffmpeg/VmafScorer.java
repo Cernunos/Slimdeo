@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement;
+
+/** Runs the same VMAF model for excerpts and full verification. */
+final class VmafScorer {
+    private static final String MODEL_VERSION = "vmaf_v0.6.1";
+
+    private VmafScorer() {
+    }
+
+    record Report(VmafMeasurement measurement, long frameCount) {
+    }
+
+    static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
+                          Duration timeout) throws IOException, InterruptedException {
+        Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
+        // The verifier checks native timestamps separately. Here each decoded frame is
+        // compared with the reference frame at the same index, regardless of muxer rounding.
+        String filter = "[0:v]settb=1/25,setpts=N[dist];"
+                + "[1:v]settb=1/25,setpts=N[ref];"
+                + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION
+                + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=4:log_fmt=xml:log_path=" + log.getFileName();
+        MediaCommands.run(workDirectory, List.of(
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-noautorotate", "-i", candidate.toAbsolutePath().toString(),
+                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-noautorotate", "-i", source.toAbsolutePath().toString(),
+                "-lavfi", filter, "-an", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "null", "-"), timeout);
+        Report report = read(log, coverage);
+        Files.delete(log);
+        return report;
+    }
+
+    private static Report read(Path log, VmafMeasurement.Coverage coverage) throws IOException, InterruptedException {
+        var factory = XMLInputFactory.newDefaultFactory();
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        try (var input = Files.newInputStream(log)) {
+            var reader = factory.createXMLStreamReader(input);
+            BigDecimal mean = null;
+            long frameCount = 0;
+            try {
+                while (reader.hasNext()) {
+                    if (Thread.interrupted()) {
+                        throw new InterruptedException();
+                    }
+                    if (reader.next() != XMLStreamConstants.START_ELEMENT) {
+                        continue;
+                    }
+                    if (reader.getLocalName().equals("frame")) {
+                        String number = reader.getAttributeValue(null, "frameNum");
+                        if (!Long.toString(frameCount).equals(number)) {
+                            throw new IOException("VMAF did not report a continuous frame sequence");
+                        }
+                        readScore(reader.getAttributeValue(null, "vmaf"));
+                        frameCount++;
+                    } else if (reader.getLocalName().equals("metric")
+                            && "vmaf".equals(reader.getAttributeValue(null, "name"))) {
+                        if (mean != null) {
+                            throw new IOException("The VMAF report contains several means");
+                        }
+                        mean = readScore(reader.getAttributeValue(null, "mean"));
+                    }
+                }
+            } finally {
+                reader.close();
+            }
+            if (frameCount == 0 || mean == null) {
+                throw new IOException("The VMAF report is incomplete");
+            }
+            return new Report(new VmafMeasurement("vmaf", MODEL_VERSION, mean, coverage), frameCount);
+        } catch (XMLStreamException | IllegalArgumentException error) {
+            throw new IOException("The VMAF report could not be read", error);
+        }
+    }
+
+    private static BigDecimal readScore(String value) throws IOException {
+        if (value == null) {
+            throw new IOException("A VMAF score is missing");
+        }
+        var score = new BigDecimal(value);
+        if (score.signum() < 0 || score.compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new IOException("The VMAF score is outside the expected range");
+        }
+        return score;
+    }
+}

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import io.github.cernunos.slimdeo.application.Av1Encoder;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+
+/** Encodes Matroska candidates with SVT-AV1 and checks settings on short excerpts. */
+public final class FfmpegAv1Encoder implements Av1Encoder {
+    private static final long SAMPLE_MILLIS = 3000;
+    private static final Duration SAMPLE_TIMEOUT = Duration.ofMinutes(10);
+    private static final Duration ENCODE_TIMEOUT = Duration.ofHours(6);
+
+    @Override
+    public BigDecimal sampleScore(Path source, Duration sourceDuration, Path workDirectory, int crf)
+            throws IOException, InterruptedException {
+        long sourceMillis = sourceDuration.toMillis();
+        if (sourceMillis <= 0) {
+            throw new IOException("A positive source duration is required for sampling");
+        }
+        long sampleMillis = Math.min(SAMPLE_MILLIS, sourceMillis);
+        long lastStart = sourceMillis - sampleMillis;
+        List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
+                ? List.of(0L, lastStart / 2, lastStart)
+                : List.of(lastStart / 2);
+
+        long frameCount = 0;
+        BigDecimal weightedScore = BigDecimal.ZERO;
+        for (long start : sampleStarts) {
+            var report = measureExcerpt(source, workDirectory, crf, start, sampleMillis);
+            frameCount += report.frameCount();
+            weightedScore = weightedScore.add(report.measurement().score().multiply(BigDecimal.valueOf(report.frameCount())));
+        }
+        return weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
+    }
+
+    private static VmafScorer.Report measureExcerpt(Path source, Path workDirectory, int crf, long start, long length)
+            throws IOException, InterruptedException {
+        Path excerptDirectory = Files.createTempDirectory(workDirectory, "excerpt-");
+        Path reference = excerptDirectory.resolve("reference.mkv");
+        Path compressed = excerptDirectory.resolve("encoded.mkv");
+        MediaCommands.run(excerptDirectory, List.of(
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
+                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-ss", seconds(start), "-noautorotate", "-i", source.toAbsolutePath().toString(),
+                "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
+                "-c:v", "ffv1", "-fps_mode", "passthrough", "-f", "matroska", reference.toAbsolutePath().toString()),
+                SAMPLE_TIMEOUT);
+        encode(reference, compressed, crf, SAMPLE_TIMEOUT);
+        var report = VmafScorer.measure(reference, compressed, excerptDirectory, Coverage.EXCERPTS, SAMPLE_TIMEOUT);
+        Files.delete(compressed);
+        Files.delete(reference);
+        Files.delete(excerptDirectory);
+        return report;
+    }
+
+    @Override
+    public void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException {
+        encode(source, candidate, crf, ENCODE_TIMEOUT);
+    }
+
+    private static void encode(Path source, Path candidate, int crf, Duration timeout)
+            throws IOException, InterruptedException {
+        if (crf < 1 || crf > 63) {
+            throw new IllegalArgumentException("Expected an SVT-AV1 CRF between 1 and 63");
+        }
+        Path output = candidate.toAbsolutePath();
+        MediaCommands.run(output.getParent(), List.of(
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-copyts", "-start_at_zero",
+                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-noautorotate", "-i", source.toAbsolutePath().toString(),
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
+                "-c:v", "libsvtav1", "-preset", "8", "-crf", Integer.toString(crf), "-svtav1-params", "lp=4",
+                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-c:a", "copy", "-f", "matroska", output.toString()),
+                timeout);
+    }
+
+    private static String seconds(long milliseconds) {
+        return BigDecimal.valueOf(milliseconds, 3).toPlainString();
+    }
+}

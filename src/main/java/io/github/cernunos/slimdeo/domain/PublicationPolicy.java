@@ -14,6 +14,17 @@ public final class PublicationPolicy {
 
     public static PublicationDecision assess(QualityTarget target, PublicationEvidence evidence) {
         Objects.requireNonNull(target, "target");
+        boolean incompleteChecks = false;
+        for (var check : MediaCheck.values()) {
+            switch (evidence.mediaChecks().getOrDefault(check, CheckResult.NOT_VERIFIED)) {
+                case NOT_VERIFIED -> incompleteChecks = true;
+                case FAILED -> {
+                    return failedCheck(check);
+                }
+                case PASSED -> { }
+            }
+        }
+
         var measurement = evidence.measurement();
         if (measurement.isEmpty()) {
             return PublicationDecision.MISSING_VMAF_MEASUREMENT;
@@ -23,16 +34,8 @@ public final class PublicationPolicy {
             return PublicationDecision.PARTIAL_VMAF_MEASUREMENT;
         }
 
-        for (var check : MediaCheck.values()) {
-            switch (evidence.mediaChecks().getOrDefault(check, CheckResult.NOT_VERIFIED)) {
-                case NOT_VERIFIED -> {
-                    return PublicationDecision.INCOMPLETE_MEDIA_CHECKS;
-                }
-                case FAILED -> {
-                    return failedCheck(check);
-                }
-                case PASSED -> { }
-            }
+        if (incompleteChecks) {
+            return PublicationDecision.INCOMPLETE_MEDIA_CHECKS;
         }
 
         if (quality.score().compareTo(target.minimumScore()) < 0) {

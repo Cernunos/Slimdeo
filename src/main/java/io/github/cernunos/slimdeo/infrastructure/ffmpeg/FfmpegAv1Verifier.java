@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import io.github.cernunos.slimdeo.application.Av1Verifier;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
+
+/** Proves alignment, signal preservation and quality before a staged AV1 file can be published. */
+public final class FfmpegAv1Verifier implements Av1Verifier {
+    private static final Duration MEDIA_TIMEOUT = Duration.ofHours(6);
+    private static final BigDecimal MAX_TICK = new BigDecimal("0.001");
+    private static final Set<String> SDR_TRANSFERS = Set.of("", "bt709", "gamma22", "gamma28", "smpte170m",
+            "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
+    private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
+            + "color_range,color_space,color_transfer,color_primaries,chroma_location";
+    private static final String STREAM_FIELDS = "stream=codec_type,codec_name,time_base,r_frame_rate,field_order,"
+            + "sample_rate,channels,channel_layout,extradata_hash," + PICTURE_FIELDS
+            + ":stream_disposition:stream_side_data=side_data_type:chapter=id:format=format_name";
+    private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
+            + PICTURE_FIELDS + ":frame_side_data=side_data_type";
+    private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
+            + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
+
+    @Override
+    public Duration validateSource(Path source, Path workDirectory) throws IOException, InterruptedException {
+        Tracks tracks = readTracks(source, workDirectory);
+        Row video = tracks.video();
+        if (!"yuv420p".equals(video.field("pix_fmt")) || !SDR_TRANSFERS.contains(video.field("color_transfer"))
+                || !progressive(video.field("field_order")) || !video.sideData().isEmpty()) {
+            throw new UnsupportedSourceException("The input must have a progressive SDR 8-bit 4:2:0 video track.");
+        }
+        BigDecimal period = ratio(video.field("r_frame_rate"), "source frame rate");
+        period = BigDecimal.ONE.divide(period, MathContext.DECIMAL128);
+        BigDecimal timeBase = timeBase(video);
+        BigDecimal tolerance = timeBase.min(MAX_TICK);
+        Path report = decodeFrameReport(source, workDirectory, "source-frames.xml");
+        try (var frames = new ProbeRows(report, "frame")) {
+            Row first = frames.next();
+            if (first == null) {
+                throw new UnsupportedSourceException("The input has no decodable video frames.");
+            }
+            long firstPts = first.number("pts");
+            long index = 0;
+            BigDecimal end = BigDecimal.ZERO;
+            for (Row frame = first; frame != null; frame = frames.next()) {
+                long duration = positiveDuration(frame);
+                BigDecimal start = time(frame.number("pts"), timeBase).subtract(time(firstPts, timeBase));
+                BigDecimal actualDuration = time(duration, timeBase);
+                if (!progressiveFrame(frame) || !geometry(frame).equals(geometry(video))
+                        || !color(frame).equals(color(video)) || !videoFrameSideDataSupported(frame)
+                        || !close(start, period.multiply(BigDecimal.valueOf(index)), tolerance)
+                        || !close(actualDuration, period, tolerance)) {
+                    throw new UnsupportedSourceException("The input changes format or does not have a constant frame rate.");
+                }
+                end = start.add(actualDuration);
+                index++;
+            }
+            return Duration.ofNanos(end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
+        } catch (ArithmeticException tooLong) {
+            throw new IOException("The input duration cannot be represented", tooLong);
+        }
+    }
+
+    @Override
+    public PublicationEvidence verify(Path source, Path candidate, Path workDirectory)
+            throws IOException, InterruptedException {
+        long sourceBytes = Files.size(source);
+        long candidateBytes = Files.size(candidate);
+        if (sourceBytes <= 0 || candidateBytes <= 0) {
+            throw new IOException("The source and candidate must be nonempty");
+        }
+        Tracks original = readTracks(source, workDirectory);
+        Tracks converted;
+        try {
+            converted = readTracks(candidate, workDirectory);
+        } catch (UnsupportedSourceException invalidLayout) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
+        }
+
+        Row originalVideo = original.video();
+        Row convertedVideo = converted.video();
+        if (!"av1".equals(convertedVideo.field("codec_name")) || !converted.matroska()
+                || !originalVideo.disposition().equals(convertedVideo.disposition())
+                || original.audio().isPresent() != converted.audio().isPresent()) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
+        }
+        if (!geometry(originalVideo).equals(geometry(convertedVideo))) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.DIMENSIONS);
+        }
+        if (!color(originalVideo).equals(color(convertedVideo)) || !convertedVideo.sideData().isEmpty()) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
+        }
+        Alignment alignment = compareFrames(source, candidate, workDirectory, originalVideo, convertedVideo);
+        if (alignment == null) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
+        }
+        if (original.audio().isPresent() && !compareAudio(source, candidate, workDirectory, alignment,
+                original.audio().orElseThrow(), converted.audio().orElseThrow())) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
+        }
+
+        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT);
+        if (report.frameCount() != alignment.frames()) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
+        }
+        var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
+        for (MediaCheck check : MediaCheck.values()) {
+            checks.put(check, CheckResult.PASSED);
+        }
+        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(report.measurement()), checks);
+    }
+
+    private static PublicationEvidence rejected(long sourceBytes, long candidateBytes, MediaCheck reason) {
+        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.empty(),
+                Map.of(reason, CheckResult.FAILED));
+    }
+
+    private static Tracks readTracks(Path input, Path directory) throws IOException, InterruptedException {
+        String metadata = MediaCommands.run(directory,
+                probe(input, "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), Duration.ofMinutes(2));
+        Row video = null;
+        Row audio = null;
+        boolean matroska = false;
+        try (var rows = new ProbeRows(metadata, "stream", "chapter", "format")) {
+            for (Row row; (row = rows.next()) != null; ) {
+                if ("format".equals(row.name())) {
+                    matroska = row.field("format_name").startsWith("matroska");
+                } else if ("stream".equals(row.name()) && "video".equals(row.field("codec_type"))
+                        && video == null && !"1".equals(row.disposition().get("attached_pic"))) {
+                    video = row;
+                } else if ("stream".equals(row.name()) && "audio".equals(row.field("codec_type")) && audio == null) {
+                    audio = row;
+                } else {
+                    throw new UnsupportedSourceException("This version accepts one video track and at most one audio track, without chapters.");
+                }
+            }
+        }
+        if (video == null) {
+            throw new UnsupportedSourceException("The input has no video track.");
+        }
+        return new Tracks(video, Optional.ofNullable(audio), matroska);
+    }
+
+    private static Alignment compareFrames(Path source, Path candidate, Path directory, Row original, Row converted)
+            throws IOException, InterruptedException {
+        Path originalReport = decodeFrameReport(source, directory, "source-frames.xml");
+        Path convertedReport = decodeFrameReport(candidate, directory, "candidate-frames.xml");
+        BigDecimal sourceTimeBase = timeBase(original);
+        BigDecimal candidateTimeBase = timeBase(converted);
+        BigDecimal tolerance = tolerance(sourceTimeBase, candidateTimeBase);
+        try (var originals = new ProbeRows(originalReport, "frame");
+             var conversions = new ProbeRows(convertedReport, "frame")) {
+            long frames = 0;
+            BigDecimal sourceOrigin = BigDecimal.ZERO;
+            BigDecimal candidateOrigin = BigDecimal.ZERO;
+            for (;;) {
+                Row before = originals.next();
+                Row after = conversions.next();
+                if (before == null || after == null) {
+                    return before == null && after == null && frames > 0
+                            ? new Alignment(frames, sourceOrigin, candidateOrigin) : null;
+                }
+                BigDecimal sourcePts = time(before.number("pts"), sourceTimeBase);
+                BigDecimal candidatePts = time(after.number("pts"), candidateTimeBase);
+                if (frames == 0) {
+                    sourceOrigin = sourcePts;
+                    candidateOrigin = candidatePts;
+                }
+                if (!progressiveFrame(before) || !progressiveFrame(after) || !videoFrameSideDataSupported(after)
+                        || !geometry(before).equals(geometry(after)) || !color(before).equals(color(after))
+                        || !close(sourcePts.subtract(sourceOrigin), candidatePts.subtract(candidateOrigin), tolerance)
+                        || !close(time(positiveDuration(before), sourceTimeBase),
+                                time(positiveDuration(after), candidateTimeBase), tolerance)) {
+                    return null;
+                }
+                frames++;
+            }
+        }
+    }
+
+    private static boolean compareAudio(Path source, Path candidate, Path directory, Alignment video,
+                                        Row original, Row converted) throws IOException, InterruptedException {
+        if (!audioProperties(original).equals(audioProperties(converted))
+                || !original.disposition().equals(converted.disposition())
+                || !original.sideData().equals(converted.sideData())) {
+            return false;
+        }
+        Path originalReport = audioPacketReport(source, directory, "source-audio.xml");
+        Path convertedReport = audioPacketReport(candidate, directory, "candidate-audio.xml");
+        BigDecimal originalTimeBase = timeBase(original);
+        BigDecimal candidateTimeBase = timeBase(converted);
+        BigDecimal tolerance = tolerance(originalTimeBase, candidateTimeBase);
+        try (var originals = new ProbeRows(originalReport, "packet");
+             var conversions = new ProbeRows(convertedReport, "packet")) {
+            boolean containsAudio = false;
+            for (;;) {
+                Row before = originals.next();
+                Row after = conversions.next();
+                if (before == null || after == null) {
+                    if (before != null || after != null || !containsAudio) {
+                        return false;
+                    }
+                    break;
+                }
+                String originalHash = before.field("data_hash");
+                if (!originalHash.startsWith("SHA256:") || originalHash.length() != 71
+                        || !originalHash.equals(after.field("data_hash"))
+                        || !before.field("flags").equals(after.field("flags"))
+                        || !before.sideData().equals(after.sideData())
+                        || !close(time(before.number("pts"), originalTimeBase).subtract(video.sourceOrigin()),
+                                time(after.number("pts"), candidateTimeBase).subtract(video.candidateOrigin()),
+                                tolerance)
+                        || !close(time(positiveDuration(before), originalTimeBase),
+                                time(positiveDuration(after), candidateTimeBase), tolerance)) {
+                    return false;
+                }
+                containsAudio = true;
+            }
+        }
+        MediaCommands.run(directory, List.of("ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-i", candidate.toAbsolutePath().toString(), "-map", "0:a:0",
+                "-f", "null", "-"), MEDIA_TIMEOUT);
+        return true;
+    }
+
+    private static Path decodeFrameReport(Path input, Path directory, String fileName)
+            throws IOException, InterruptedException {
+        Path report = directory.resolve(fileName);
+        MediaCommands.runToFile(directory, probe(input, "-err_detect", "explode", "-select_streams", "v:0",
+                "-show_entries", FRAME_FIELDS), MEDIA_TIMEOUT, report);
+        return report;
+    }
+
+    private static Path audioPacketReport(Path input, Path directory, String fileName)
+            throws IOException, InterruptedException {
+        Path report = directory.resolve(fileName);
+        MediaCommands.runToFile(directory, probe(input, "-select_streams", "a:0", "-show_data_hash", "SHA256",
+                "-show_entries", PACKET_FIELDS), MEDIA_TIMEOUT, report);
+        return report;
+    }
+
+    private static List<String> probe(Path input, String... options) {
+        var command = new ArrayList<>(List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS));
+        Collections.addAll(command, options);
+        Collections.addAll(command, "-of", "xml", "-i", input.toAbsolutePath().toString());
+        return command;
+    }
+
+    private static List<String> geometry(Row row) {
+        String aspect = row.field("sample_aspect_ratio");
+        if (aspect.isEmpty() || "0:1".equals(aspect)) {
+            // An omitted SAR and an explicit square-pixel SAR have the same default display geometry.
+            aspect = "1:1";
+        }
+        return List.of(row.field("width"), row.field("height"), row.field("pix_fmt"), aspect);
+    }
+
+    private static List<String> color(Row row) {
+        return List.of(row.field("color_range"), row.field("color_space"), row.field("color_transfer"),
+                row.field("color_primaries"), row.field("chroma_location"));
+    }
+
+    private static List<String> audioProperties(Row row) {
+        return List.of(row.field("codec_name"), row.field("sample_rate"), row.field("channels"),
+                row.field("channel_layout"), row.field("extradata_hash"));
+    }
+
+    private static boolean progressive(String fieldOrder) {
+        return fieldOrder.isEmpty() || "progressive".equals(fieldOrder);
+    }
+
+    private static boolean progressiveFrame(Row row) {
+        return "0".equals(row.field("interlaced_frame")) && "0".equals(row.field("repeat_pict"));
+    }
+
+    private static boolean videoFrameSideDataSupported(Row row) {
+        // The usual x264/x265 encoder identification SEI is not video format or color signaling.
+        return row.sideData().stream().allMatch(data -> "H.26[45] User Data Unregistered SEI message"
+                .equals(data.get("side_data_type")));
+    }
+
+    private static long positiveDuration(Row row) throws IOException {
+        long duration = row.duration();
+        if (duration <= 0) {
+            throw new IOException("ffprobe did not report a positive media duration");
+        }
+        return duration;
+    }
+
+    private static BigDecimal ratio(String value, String name) throws IOException {
+        String[] parts = value.split("/", -1);
+        try {
+            if (parts.length != 2) {
+                throw new NumberFormatException("Missing rational denominator");
+            }
+            BigDecimal numerator = BigDecimal.valueOf(Long.parseLong(parts[0]));
+            BigDecimal denominator = BigDecimal.valueOf(Long.parseLong(parts[1]));
+            if (numerator.signum() <= 0 || denominator.signum() <= 0) {
+                throw new NumberFormatException("Time scale components must be positive");
+            }
+            return numerator.divide(denominator, MathContext.DECIMAL128);
+        } catch (NumberFormatException failure) {
+            throw new IOException("ffprobe did not report a valid " + name, failure);
+        }
+    }
+
+    private static BigDecimal timeBase(Row stream) throws IOException {
+        return ratio(stream.field("time_base"), "stream time base");
+    }
+
+    private static BigDecimal time(long ticks, BigDecimal timeBase) {
+        return timeBase.multiply(BigDecimal.valueOf(ticks));
+    }
+
+    private static BigDecimal tolerance(BigDecimal original, BigDecimal converted) {
+        // Matroska and the input muxer may use different clocks. Allow at most a millisecond of quantization.
+        return original.max(converted).min(MAX_TICK);
+    }
+
+    private static boolean close(BigDecimal first, BigDecimal second, BigDecimal tolerance) {
+        return first.subtract(second).abs().compareTo(tolerance) <= 0;
+    }
+
+    private record Tracks(Row video, Optional<Row> audio, boolean matroska) { }
+
+    private record Alignment(long frames, BigDecimal sourceOrigin, BigDecimal candidateOrigin) { }
+}

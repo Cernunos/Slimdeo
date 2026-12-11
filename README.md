@@ -8,10 +8,18 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 
 - Inspect a local video with `ffprobe` to see its codec, dimensions, pixel format, duration and file size.
 - Check whether the installed FFmpeg provides the `libsvtav1` encoder and the `libvmaf` quality filter.
-- The tested domain policy requires full-file VMAF evidence, successful media checks and a strictly smaller output. The conversion workflow will apply this policy.
+- Convert a supported local video to AV1 in a Matroska (`.mkv`) file. Slimdeo selects the quality setting automatically and publishes the output only if it is smaller, scores at least 95 VMAF points on the entire video, and passes the media checks.
 - Use the interface in English or French. A translation can be contributed as a single UTF-8 properties file.
 
-Video inspection leaves the source file untouched. Encoding, publishing a converted file, AV2 and installers are upcoming milestones.
+## Convert a video
+
+1. Select **Check AV1 tools** to verify the installed FFmpeg build.
+2. Select **Convert to AV1**, choose the source, then choose a new `.mkv` filename.
+3. Wait for Slimdeo to test settings, encode and verify the full output. The result shows the score and file sizes or explains why publication was refused.
+
+The first profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in an MP4, MOV, Matroska or WebM file, with up to one audio track copied as-is. Inputs with other tracks, chapters, HDR, interlacing or variable frame rate are out of scope. An audio track is accepted only when its encoded packets and timing can be preserved in the output container. This can rule out some MP4 files with AAC priming information that is changed during remuxing.
+
+Slimdeo reads the original and stages its own files in the destination folder. Publication requires a file system that supports hard links, such as NTFS or ext4. An existing filename is never overwritten. AV2 and the installers are upcoming milestones.
 
 ## Run from source
 
@@ -20,10 +28,11 @@ Install JDK 25 and make `ffmpeg` and `ffprobe` available on the `PATH`. The wrap
 ```bash
 ./mvnw verify
 ./mvnw verify -Dmedia.integration=true
+./mvnw verify -Dmedia.integration=true -Dav1.integration=true
 ./mvnw javafx:run
 ```
 
-On Windows, use `.\mvnw.cmd` in place of `./mvnw`. The first command runs unit and architecture tests. The second also runs integration tests using external tools and synthetic video. The third opens the desktop application.
+On Windows, use `.\mvnw.cmd` in place of `./mvnw`. The first command runs unit and architecture tests. The second adds inspection tests. The third also runs full AV1 conversion tests on synthetic media and requires FFmpeg with `libsvtav1` and `libvmaf`. The last command opens the desktop application.
 
 ## Project structure
 
@@ -33,9 +42,9 @@ The Java sources share the `io.github.cernunos.slimdeo` namespace.
 | --- | --- |
 | `bootstrap` | Assembles the application and starts JavaFX |
 | `exposition.javafx` | Video selection, progress, results and translations |
-| `application` | Contracts for inspection and tool diagnostics |
+| `application` | Inspection and tool diagnostics contracts, AV1 conversion use case |
 | `domain` | Policy and evidence for accepting a conversion |
-| `infrastructure` | FFmpeg and ffprobe adapters |
+| `infrastructure` | FFmpeg and ffprobe adapters and safe file publication |
 
 Develop in focused changes that include tests and relevant documentation. The architecture and current roadmap are documented in French. [Architecture](docs/architecture.md) · [Domain model](docs/modele-metier.md) · [Translations](docs/traductions.md) · [Installer qualification](docs/qualification.md)
 
