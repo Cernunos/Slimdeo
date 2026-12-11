@@ -36,6 +36,7 @@ import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -164,18 +165,35 @@ class MessagesTest {
 
     @Test
     void reportsTheDetectedPixelFormatWithTheSupportedFormatInAnalysisAndConversion() {
-        var unsupported = UnsupportedSourceException.forPixelFormat("yuv422p10le");
+        var unsupported = UnsupportedSourceException.forPixelFormat("yuv444p10le");
         var estimate = new Estimate(0, Optional.empty(), Optional.of(unsupported));
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ENGLISH);
 
         String report = french.analysisDetails(estimate, 95);
-        assertTrue(report.startsWith("Format de pixels détecté  yuv422p10le"));
-        assertTrue(report.contains("4:2:0 SDR en 8 ou 10 bits"));
+        assertTrue(report.startsWith("Format de pixels détecté  yuv444p10le"));
+        assertTrue(report.contains("4:2:2 en 10 bits"));
         assertTrue(report.contains("VMAF et taille estimée  indisponibles"));
-        assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuv422p10le"));
+        assertTrue(english.conversionError(unsupported).contains("Detected pixel format  yuv444p10le"));
         assertTrue(english.conversionError(UnsupportedSourceException.forPixelFormat("")).contains(
                 "The detected value is unavailable"));
+    }
+
+    @Test
+    void showsTheVideoLookAndSelectedLutNameInTheSavedBatchSummary() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        var plan = new BatchPlan(List.of());
+        var original = new Snapshot(UUID.randomUUID(), plan, 95, List.of(), false);
+        var lut = new VideoTreatment.Lut(Path.of("looks", "Sony {2026}.cube").toAbsolutePath(), "0".repeat(64));
+        var treated = new Snapshot(UUID.randomUUID(), plan, 95, List.of(), false, AudioMode.AUTO,
+                new VideoTreatment(Optional.of(lut)));
+
+        assertTrue(french.savedBatchSettings(original).endsWith("Rendu d’origine"));
+        assertTrue(english.savedBatchSettings(original).endsWith("Original look"));
+        assertTrue(french.savedBatchSettings(treated).endsWith("LUT Rec.709 · Sony {2026}.cube"));
+        assertTrue(english.savedBatchSettings(treated).endsWith("Rec.709 LUT · Sony {2026}.cube"));
+        assertFalse(french.savedBatchSettings(treated).contains(lut.path().toString()));
     }
 
     @Test

@@ -26,7 +26,7 @@ public final class SlimdeoApplication extends Application {
         }
         var app = DesktopComponents.create(options.stateDirectory());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
-                options.locale(), MediaExecutables.usesBundledTools());
+                options.locale(), MediaExecutables.usesBundledTools(), app.files());
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
         if (report != null) {

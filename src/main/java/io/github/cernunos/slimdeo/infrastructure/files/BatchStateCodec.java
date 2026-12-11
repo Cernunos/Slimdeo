@@ -27,10 +27,14 @@ import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 /** Explicit, versioned encoding of the approved paths and their durable states. */
 final class BatchStateCodec {
     static final int MAX_ROWS = 50_000;
+    private static final String LUT_SNAPSHOT = "3";
+    private static final String LUT_PATH = "batch.lut.path";
+    private static final String LUT_SHA256 = "batch.lut.sha256";
 
     private BatchStateCodec() {
     }
@@ -48,6 +52,12 @@ final class BatchStateCodec {
         put(data, "batch.generation", snapshot.generation());
         put(data, "batch.target", batch.targetVmaf());
         put(data, "batch.audio", batch.audioMode());
+        batch.videoTreatment().lut().ifPresent(lut -> {
+            // A version without LUT support must refuse the plan rather than resume it with different colors.
+            put(data, "schema", LUT_SNAPSHOT);
+            put(data, LUT_PATH, lut.path());
+            put(data, LUT_SHA256, lut.sha256());
+        });
         put(data, "batch.rows", batch.rows().size());
         for (int index = 0; index < batch.rows().size(); index++) {
             writeEntry(data, index + ".entry.", batch.plan().entries().get(index));
@@ -57,13 +67,17 @@ final class BatchStateCodec {
     }
 
     static Snapshot decodeSnapshot(Properties data) throws IOException {
-        requireSchema(data);
+        boolean usesLut = LUT_SNAPSHOT.equals(data.getProperty("schema"));
+        if (!usesLut) {
+            requireSchema(data);
+        }
         try {
             UUID id = UUID.fromString(required(data, "batch.id"));
             UUID generation = UUID.fromString(required(data, "batch.generation"));
             int target = integer(data, "batch.target");
             AudioMode audio = "1".equals(data.getProperty("schema"))
                     ? AudioMode.COPY : AudioMode.valueOf(required(data, "batch.audio"));
+            VideoTreatment treatment = readTreatment(data, usesLut);
             int count = integer(data, "batch.rows");
             if (count < 0 || count > MAX_ROWS) {
                 throw new IllegalArgumentException("Invalid row count");
@@ -74,10 +88,21 @@ final class BatchStateCodec {
                 entries.add(readEntry(data, index + ".entry."));
                 rows.add(readRow(data, index + ".row."));
             }
-            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio));
+            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio, treatment));
         } catch (IllegalArgumentException | DateTimeException malformed) {
             throw new IOException("Invalid batch snapshot", malformed);
         }
+    }
+
+    private static VideoTreatment readTreatment(Properties data, boolean usesLut) {
+        if (usesLut) {
+            var lut = new VideoTreatment.Lut(approvedPath(required(data, LUT_PATH)), required(data, LUT_SHA256));
+            return new VideoTreatment(Optional.of(lut));
+        }
+        if (data.containsKey(LUT_PATH) || data.containsKey(LUT_SHA256)) {
+            throw new IllegalArgumentException("The snapshot format does not declare a LUT");
+        }
+        return VideoTreatment.PRESERVE;
     }
 
     static Properties encodeRow(UUID id, int index, StoredRow row) {

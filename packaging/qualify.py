@@ -16,15 +16,25 @@ import tempfile
 import uuid
 from decimal import Decimal
 from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 PREVIOUS_VERSION = "0.1.0"
 ROOT = Path(__file__).resolve().parent
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
 DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
 FULL_RANGE_VIDEO = {"pix_fmt": "yuv420p10le", "color_range": "pc", "color_space": "bt709",
                     "color_primaries": "bt709", "color_transfer": "bt709"}
+PROFESSIONAL_VIDEO = {"profile": "Professional", "pix_fmt": "yuv422p10le", "color_range": "tv",
+                      "color_space": "bt709", "color_primaries": "bt709", "color_transfer": "bt709",
+                      "avg_frame_rate": "25/1"}
+PROFESSIONAL_FIXTURE_FILTER = ("testsrc2=size=320x180:rate=25,format=yuv422p10le,"
+                               "setparams=range=limited:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+SAMPLE_TIMECODE = "01:02:03:04"
+CAPTURE_TAG = "capture_gamma"
+CAPTURE_GAMMA = "S-Log3"
 
 
 def check(condition, message):
@@ -262,6 +272,37 @@ def prepare_full_range_sample(work, ffmpeg):
     return source
 
 
+def prepare_camera_sample(work, ffmpeg):
+    source = work / "Original 4-2-2 avec timecode.mp4"
+    # MP4 writes the explicit signal range in nclx and a single QuickTime timecode stream.
+    run(ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "lavfi", "-i", PROFESSIONAL_FIXTURE_FILTER,
+        "-f", "lavfi", "-i", "sine=frequency=350:sample_rate=48000", "-t", "4",
+        "-c:v", "ffv1", "-pix_fmt", "+yuv422p10le", "-color_range", "tv", "-c:a", "pcm_s16le",
+        "-strict", "experimental", "-timecode", SAMPLE_TIMECODE, "-movflags", "+use_metadata_tags",
+        "-metadata", f"{CAPTURE_TAG}={CAPTURE_GAMMA}", source)
+    return source
+
+
+def prepare_lut_sample(work, ffmpeg):
+    source = work / "Original 4-2-2 pour LUT.mkv"
+    lut = work / "LUT de recette.cube"
+    run(ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "lavfi", "-i", PROFESSIONAL_FIXTURE_FILTER, "-t", "4",
+        "-c:v", "ffv1", "-pix_fmt", "+yuv422p10le", "-color_range", "tv", "-chroma_sample_location", "left",
+        "-metadata:s:v:0", f"{CAPTURE_TAG}={CAPTURE_GAMMA}", source)
+    # A test transform that reduces RGB levels, independent of any camera LUT.
+    lut.write_text("""LUT_3D_SIZE 2
+0 0 0
+0.6 0 0
+0 0.6 0
+0.6 0.6 0
+0 0 0.6
+0.6 0 0.6
+0 0.6 0.6
+0.6 0.6 0.6
+""", encoding="ascii")
+    return source, lut
+
+
 def prepare_media(work, ffmpeg):
     sample = prepare_sample(work, ffmpeg)
     filmed = work / "Original filmé.mkv"
@@ -277,23 +318,29 @@ def smoke(desktop, launcher, state, report, language):
     return receipt
 
 
-def convert(desktop, launcher, state, source, output, report, previous, *, expected_video=None):
+def convert(desktop, launcher, state, source, output, report, previous, *, expected_video=None, lut=None):
     before = digest(source)
-    desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
-                   f"--qualify-output={output}", f"--qualify-report={report}")
+    arguments = [f"--state-dir={state}", f"--qualify-input={source}",
+                 f"--qualify-output={output}", f"--qualify-report={report}"]
+    if lut is not None:
+        lut_hash = digest(lut)
+        arguments.append(f"--qualify-lut={lut}")
+    desktop.launch(launcher, *arguments)
     receipt = desktop.app_receipt(launcher, report, "published")
     check(receipt["bundledMedia"] == "true", "The application did not select its private media runtime")
     for tool in ("ffmpeg", "ffprobe"):
         check(Path(receipt[f"{tool}Path"]).samefile(desktop.media_executable(launcher, tool)),
               f"The application did not use bundled {tool}")
     check(before == digest(source), "The original media was modified")
+    if lut is not None:
+        check(digest(lut) == lut_hash == receipt.get("lutSha256"), "The approved LUT changed during conversion")
     check(receipt["targetVmaf"] == "95", "The installed app used the wrong VMAF threshold")
     check(Decimal("95") <= Decimal(receipt["vmaf"]) <= Decimal("100"), "Whole-video VMAF did not reach 95")
     check(all(Decimal("0") <= Decimal(receipt[key]) <= Decimal("100") for key in ("vmafP5", "weakestVmaf")),
           "The installed app did not report valid passage scores")
     check(0 < output.stat().st_size == int(receipt["candidateBytes"]) < source.stat().st_size
           == int(receipt["sourceBytes"]), "The published output must be smaller and match its report")
-    fields = "codec_name,pix_fmt,color_range,color_space,color_primaries,color_transfer"
+    fields = "codec_name,profile,pix_fmt,color_range,color_space,color_primaries,color_transfer,avg_frame_rate"
     output_streams = run(desktop.media_executable(launcher, "ffprobe"), "-v", "error", "-select_streams", "v:0",
                          "-show_entries", f"stream={fields}", "-of", "json", output,
                          capture_output=True, text=True).stdout
@@ -306,6 +353,56 @@ def convert(desktop, launcher, state, source, output, report, previous, *, expec
     if previous:
         uuid.UUID(receipt["previousBatch"])
     return receipt
+
+
+def verify_camera_timecode(ffmpeg, ffprobe, source, output):
+    raw = run(ffprobe, "-v", "error", "-show_entries",
+              f"stream=codec_type:stream_tags=TIMECODE,filename,mimetype:format_tags={CAPTURE_TAG}",
+              "-of", "json", output, capture_output=True, text=True).stdout
+    media = json.loads(raw)
+    tracks = media["streams"]
+    video = next(track for track in tracks if track["codec_type"] == "video")
+    tags = {key.lower(): value for key, value in video.get("tags", {}).items()}
+    check(tags.get("timecode") == SAMPLE_TIMECODE, "The published video did not preserve the timecode label")
+    metadata = {key.lower(): value for key, value in media["format"].get("tags", {}).items()}
+    check(metadata.get(CAPTURE_TAG) == CAPTURE_GAMMA, "The preservation mode changed the source's capture tag")
+    attachments = [track.get("tags", {}) for track in tracks if track.get("codec_type") == "attachment"]
+    check(attachments == [{"filename": "slimdeo-camera-data.zip", "mimetype": "application/zip"}],
+          "The published video is missing its camera data attachment")
+    original_data = run(ffprobe, "-v", "error", "-show_optional_fields", "always", "-select_streams", "d",
+                        "-show_streams", "-show_packets", "-show_data", "-of", "xml", source,
+                        capture_output=True).stdout
+    check(read_camera_archive(ffmpeg, output, "data-tracks.xml") == original_data,
+          "The archived report changed the timecode packets or stream metadata")
+
+
+def read_camera_archive(ffmpeg, output, member):
+    with tempfile.TemporaryDirectory(prefix="camera-attachment-", dir=output.parent) as temp:
+        archive = Path(temp) / "archive.zip"
+        run(ffmpeg, "-nostdin", "-v", "error", "-n", "-dump_attachment:t:0", archive, "-i", output,
+            "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "null", "-")
+        with ZipFile(archive) as saved:
+            return saved.read(member)
+
+
+def first_frame_luma(ffmpeg, media):
+    data = run(ffmpeg, "-nostdin", "-v", "error", "-i", media, "-an", "-frames:v", "1", "-vf",
+               "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-",
+               capture_output=True, text=True).stdout.splitlines()
+    value = next((line.split("=", 1)[1] for line in data if line.startswith("lavfi.signalstats.YAVG=")), None)
+    check(value is not None, f"The first frame of {media.name} had no measured luma")
+    return Decimal(value)
+
+
+def verify_lut_rendering(ffmpeg, ffprobe, source, output):
+    check(first_frame_luma(ffmpeg, output) < first_frame_luma(ffmpeg, source) * Decimal("0.8"),
+          "The published output did not visibly apply the selected test LUT")
+    tags = run(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", f"stream_tags={CAPTURE_TAG}",
+               "-of", "json", output, capture_output=True, text=True).stdout
+    check(not json.loads(tags)["streams"][0].get("tags"), "The rendered video still claims the source's capture tag")
+    metadata = ElementTree.fromstring(read_camera_archive(ffmpeg, output, "source-metadata.xml"))
+    check(any(tag.get("key", "").lower() == CAPTURE_TAG and tag.get("value") == CAPTURE_GAMMA
+              for tag in metadata.iter("tag")), "The rendered video did not archive the source's capture tag")
 
 
 def reproduce_legacy_failure(desktop, state, source, output, report):
@@ -359,15 +456,26 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append(f"Upgraded {PREVIOUS_VERSION} after reproducing the missing FFmpeg failure without host tools.")
     lines.append("Installed GUI launched in French and English with the embedded Java runtime.")
 
-    full_range = prepare_full_range_sample(work, desktop.media_executable(launcher, "ffmpeg"))
+    ffmpeg = desktop.media_executable(launcher, "ffmpeg")
+    ffprobe = desktop.media_executable(launcher, "ffprobe")
+    full_range = prepare_full_range_sample(work, ffmpeg)
+    camera = prepare_camera_sample(work, ffmpeg)
+    lut_source, lut = prepare_lut_sample(work, ffmpeg)
     conversions = ((source, audio_output, work / "audio-report.txt"),
                    (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"),
-                   (full_range, work / "10-bits-AV1.mkv", work / "10-bits-report.txt"))
+                   (full_range, work / "10-bits-AV1.mkv", work / "10-bits-report.txt"),
+                   (camera, work / "4-2-2-AV1.mkv", work / "4-2-2-report.txt"),
+                   (lut_source, work / "LUT-AV1.mkv", work / "LUT-report.txt"))
+    qualified_formats = {full_range: FULL_RANGE_VIDEO, camera: PROFESSIONAL_VIDEO, lut_source: PROFESSIONAL_VIDEO}
     for input_file, output, report in conversions:
-        expected = FULL_RANGE_VIDEO if input_file == full_range else None
-        receipt = convert(desktop, launcher, state, input_file, output, report, previous=True, expected_video=expected)
+        receipt = convert(desktop, launcher, state, input_file, output, report, previous=True,
+                          expected_video=qualified_formats.get(input_file), lut=lut if input_file == lut_source else None)
         check((receipt["batchResumed"] == "true") == (input_file == source),
               "Expected the previous batch to resume and each other sample to start a new batch")
+        if input_file == camera:
+            verify_camera_timecode(ffmpeg, ffprobe, camera, output)
+        elif input_file == lut_source:
+            verify_lut_rendering(ffmpeg, ffprobe, lut_source, output)
         lines.append(
             f"{input_file.name}: VMAF {receipt['vmaf']}, {receipt['sourceBytes']} to "
             f"{receipt['candidateBytes']} bytes, p5 {receipt['vmafP5']}, "
@@ -376,7 +484,10 @@ def upgrade_cycle(desktop, installer, previous, image, work):
         )
     lines.append("Conversions used only the media executables installed by Slimdeo with no host Java or FFmpeg on PATH.")
     lines.append("The 10-bit AV1 output retains the original full signal range and BT.709 color specifications.")
+    lines.append("The 4:2:2 conversion retains 10 bits, is encoded as AV1 Professional and archives the timecode track.")
+    lines.append("The installed tool applies the selected test LUT and verifies the transformed result.")
     preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
+    preserved[lut] = digest(lut)
 
     purge = work / "purge.txt"
     desktop.launch(launcher, f"--state-dir={state}", f"--purge-local-data={purge}")
@@ -405,13 +516,16 @@ def arm_cycle(desktop, installer, directory):
         try:
             launcher = desktop.installed_launcher()
             smoke(desktop, launcher, work / "state", work / "window.txt", "fr")
-            source = prepare_full_range_sample(work, desktop.media_executable(launcher, "ffmpeg"))
-            convert(desktop, launcher, work / "state", source, work / "AV1.mkv", work / "conversion.txt",
-                    previous=False, expected_video=FULL_RANGE_VIDEO)
+            source = prepare_camera_sample(work, desktop.media_executable(launcher, "ffmpeg"))
+            output = work / "AV1.mkv"
+            convert(desktop, launcher, work / "state", source, output, work / "conversion.txt",
+                    previous=False, expected_video=PROFESSIONAL_VIDEO)
+            verify_camera_timecode(desktop.media_executable(launcher, "ffmpeg"),
+                                  desktop.media_executable(launcher, "ffprobe"), source, output)
         finally:
             desktop.uninstall(work / "uninstall.log")
     lines = record_environment(desktop, windows_arm=True)
-    lines.append("Verified SHA-256, installed, launched in French, converted 10-bit full range and uninstalled.")
+    lines.append("Verified SHA-256, installed, launched in French, converted 4:2:2 10-bit with timecode and uninstalled.")
     for line in lines:
         print(line)
 

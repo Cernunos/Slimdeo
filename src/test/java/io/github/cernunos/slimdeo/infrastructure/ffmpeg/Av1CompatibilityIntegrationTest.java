@@ -5,6 +5,7 @@ package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -221,7 +222,7 @@ class Av1CompatibilityIntegrationTest {
     }
 
     @Test
-    void convertsUhdH264At50FramesPerSecondWithPcmAndIdentifiesADedicatedTimecodeTrack() throws Exception {
+    void convertsUhdH264At50FramesPerSecondWithPcm() throws Exception {
         var source = directory.resolve("UHD 50p PCM.mp4");
         ffmpeg("-f", "lavfi", "-i", "color=c=black:s=3840x2160:r=50", "-f", "lavfi", "-i", STEREO,
                 "-t", "0.12", "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "2", "-pix_fmt", "yuv420p",
@@ -230,26 +231,35 @@ class Av1CompatibilityIntegrationTest {
         var verifiedOutput = directory.resolve("UHD vérifiée.mkv");
         var result = converter().convert(source, verifiedOutput, TARGET, AudioMode.AUTO, step -> { });
         assertVerified(result, source, sourceBytes, 6);
-
-        var timedSource = directory.resolve("UHD 50p avec timecode.mp4");
-        ffmpeg("-i", source.toString(), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
-                "-timecode", "01:00:00:00", timedSource.toString());
-        var original = Files.readAllBytes(timedSource);
-        var output = directory.resolve("non publié.mkv");
-
-        var rejection = assertThrows(UnsupportedSourceException.class,
-                () -> converter().convert(timedSource, output, TARGET, AudioMode.AUTO, step -> { }));
-
-        assertEquals(Reason.TIMECODE_TRACK, rejection.reason());
-        assertFalse(Files.exists(output));
-        assertArrayEquals(original, Files.readAllBytes(timedSource));
     }
 
     @Test
-    void reportsTheDetected422PixelFormatInAnalysisAndConversionAndLeavesTheOriginalIntact() throws Exception {
+    void convertsTenBit422CameraLikeMovIntoAv1ProfessionalAndPreservesAudio() throws Exception {
+        var source = directory.resolve("caméra 422.mov");
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=352x288:rate=50,format=yuv422p10le", "-f", "lavfi", "-i", STEREO,
+                "-t", "1.24", "-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "high422", "-crf", "8",
+                "-pix_fmt", "yuv422p10le", "-x264-params", BT_709, "-c:a", "pcm_s16le", source.toString());
+        var original = Files.readAllBytes(source);
+        var output = directory.resolve("AV1 Professional.mkv");
+        var result = converter().convert(source, output, TARGET, AudioMode.FLAC, step -> { });
+
+        assertVerified(result, source, original, 62);
+        assertStream(output, "v:0", "codec_name,profile,pix_fmt,r_frame_rate", "av1", "Professional", "yuv422p10le", "50/1");
+        assertColor(source, output);
+        assertStream(output, "a:0", "codec_name,channels,sample_rate", "flac", "2", "48000");
+        assertEquals(audioHash(source, List.of()), audioHash(output, List.of()));
+        byte[] published = Files.readAllBytes(output);
+        assertThrows(FileAlreadyExistsException.class,
+                () -> converter().convert(source, output, TARGET, AudioMode.FLAC, step -> { }));
+        assertArrayEquals(published, Files.readAllBytes(output));
+        assertOnlyMedia(source, output);
+    }
+
+    @Test
+    void reportsTheDetected444PixelFormatInAnalysisAndConversionAndLeavesTheOriginalIntact() throws Exception {
         var source = directory.resolve("source hors profil.mp4");
-        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv422p10le", "-t", "1",
-                "-c:v", "libx264", "-profile:v", "high422", "-g", "1", "-pix_fmt", "yuv422p10le",
+        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv444p10le", "-t", "1",
+                "-c:v", "libx264", "-profile:v", "high444", "-g", "1", "-pix_fmt", "yuv444p10le",
                 "-color_range", "tv", source.toString());
         var original = Files.readAllBytes(source);
         var files = new LocalBatchFiles();
@@ -265,7 +275,7 @@ class Av1CompatibilityIntegrationTest {
                 () -> converter.convert(source, output, TARGET, AudioMode.AUTO, step -> { }));
 
         assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, analysisError.reason());
-        assertEquals(Optional.of("yuv422p10le"), analysisError.detectedPixelFormat());
+        assertEquals(Optional.of("yuv444p10le"), analysisError.detectedPixelFormat());
         assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, rejection.reason());
         assertEquals(analysisError.detectedPixelFormat(), rejection.detectedPixelFormat());
         assertFalse(Files.exists(output));

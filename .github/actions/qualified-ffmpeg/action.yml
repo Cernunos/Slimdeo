@@ -1,5 +1,5 @@
 name: Prepare qualified FFmpeg
-description: Fetch and verify the x64 FFmpeg and ffprobe build with SVT-AV1 and VMAF
+description: Fetch and verify the x64 FFmpeg and ffprobe build with SVT-AV1, libaom and VMAF
 
 runs:
   using: composite
@@ -18,6 +18,8 @@ runs:
         tar --extract --xz --file="$directory/$archive" --directory="$directory" --strip-components=1
         test -x "$directory/bin/ffmpeg"
         test -x "$directory/bin/ffprobe"
+        "$directory/bin/ffmpeg" -hide_banner -h encoder=libaom-av1 | grep -E '^ *Supported pixel formats:.*\byuv422p10le\b'
+        "$directory/bin/ffmpeg" -hide_banner -h filter=lut3d | grep -x 'Filter lut3d'
         printf '%s\n' "$directory/bin" >> "$GITHUB_PATH"
 
     - name: Prepare FFmpeg on Windows
@@ -38,5 +40,12 @@ runs:
         $bin = Join-Path $directory "$([IO.Path]::GetFileNameWithoutExtension($archive))/bin"
         if (-not (Test-Path (Join-Path $bin 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $bin 'ffprobe.exe'))) {
           throw 'The verified FFmpeg archive did not contain both executables'
+        }
+        $ffmpeg = Join-Path $bin 'ffmpeg.exe'
+        if (-not (& $ffmpeg -hide_banner -h encoder=libaom-av1 | Select-String '^\s*Supported pixel formats:.*\byuv422p10le\b')) {
+          throw 'The verified FFmpeg lacks 10-bit 4:2:2 encoding with libaom'
+        }
+        if (-not (& $ffmpeg -hide_banner -h filter=lut3d | Select-String '^Filter lut3d$')) {
+          throw 'The verified FFmpeg lacks the lut3d filter'
         }
         Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin -Encoding utf8

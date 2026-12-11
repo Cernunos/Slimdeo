@@ -30,6 +30,7 @@ import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.application.VideoInfo.Details;
 import io.github.cernunos.slimdeo.application.VideoInfo.Track;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
@@ -249,6 +250,17 @@ final class Messages {
 
     String audioMode(AudioMode mode) {
         return text("batch.audio." + mode.name());
+    }
+
+    String savedBatchSettings(Snapshot snapshot) {
+        String rendering = snapshot.videoTreatment().lut()
+                .map(lut -> format("batch.rendering.savedLut", lut.path().getFileName()))
+                .orElseGet(() -> text("batch.rendering.savedOriginal"));
+        return format("batch.saved", snapshot.targetVmaf(), audioMode(snapshot.audioMode()), rendering);
+    }
+
+    String lutError(Throwable error) {
+        return error instanceof UnsupportedSourceException ? conversionError(error) : text("batch.rendering.error");
     }
 
     String savedBatchSummary(Snapshot snapshot) {

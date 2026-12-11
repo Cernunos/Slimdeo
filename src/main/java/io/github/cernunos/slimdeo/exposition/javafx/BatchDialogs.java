@@ -22,6 +22,14 @@ final class BatchDialogs {
         this.messages = messages;
     }
 
+    Optional<Path> chooseLut() {
+        var chooser = new FileChooser();
+        chooser.setTitle(messages.text("batch.rendering.chooseTitle"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                messages.text("batch.rendering.cubeFiles"), "*.cube", "*.CUBE"));
+        return Optional.ofNullable(chooser.showOpenDialog(owner)).map(File::toPath);
+    }
+
     Optional<Path> chooseJournalExport() {
         var chooser = new FileChooser();
         chooser.setTitle(messages.text("batch.journal.exportTitle"));

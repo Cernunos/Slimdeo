@@ -31,6 +31,11 @@ public final class AnalyzeAv1Batch {
 
     public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Integer> progress)
             throws IOException, InterruptedException {
+        return analyze(plan, vmafTarget, audioMode, VideoTreatment.PRESERVE, progress);
+    }
+
+    public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
+                                  Consumer<Integer> progress) throws IOException, InterruptedException {
         QualityTarget.forPoints(vmafTarget);
         if (plan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze)) {
             return List.of();
@@ -44,18 +49,19 @@ public final class AnalyzeAv1Batch {
                     throw new InterruptedException("Batch analysis interrupted");
                 }
                 progress.accept(index);
-                estimates.add(analyze(index, entry, vmafTarget, audioMode, tools));
+                estimates.add(analyze(index, entry, vmafTarget, audioMode, treatment, tools));
             }
         }
         return List.copyOf(estimates);
     }
 
-    private Estimate analyze(int index, Entry entry, int target, AudioMode audioMode, EncodingToolStatus tools)
+    private Estimate analyze(int index, Entry entry, int target, AudioMode audioMode, VideoTreatment treatment,
+                              EncodingToolStatus tools)
             throws InterruptedException {
         try {
             checkSource(entry);
             var source = entry.sourceIdentity().orElseThrow();
-            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), target, audioMode, tools);
+            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), target, audioMode, treatment, tools);
             checkSource(entry);
             return new Estimate(index, Optional.of(analysis), Optional.empty());
         } catch (IOException failure) {
