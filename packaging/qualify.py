@@ -4,6 +4,7 @@
 """Qualify exact distributable files on a fresh Windows or Ubuntu runner."""
 
 import argparse
+import configparser
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ from pathlib import Path
 VERSION = "0.1.0"
 PREVIOUS_VERSION = "0.0.9"
 ROOT = Path(__file__).resolve().parent
+DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
+DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
 
 
 def check(condition, message):
@@ -80,15 +83,18 @@ class Desktop:
             directory, _ = winreg.QueryValueEx(key, "Desktop")
         return Path(directory) / "Slimdeo.lnk"
 
-    def shortcuts(self):
-        if self.windows:
-            shortcut = self.windows_shortcut()
-            return [shortcut] if shortcut.is_file() else []
-        return [
-            path for location in ("/usr/local/share/applications", "/usr/share/applications")
-            for path in Path(location).glob("*.desktop")
-            if "slimdeo" in path.name.lower() and path.is_file()
-        ]
+    def desktop_files(self):
+        return (self.windows_shortcut(),) if self.windows else (DEB_MENU_ENTRY, DEB_MENU_ICON)
+
+    def verify_deb_menu(self, launcher):
+        ownership = run("dpkg-query", "-S", *self.desktop_files(), capture_output=True, text=True).stdout.splitlines()
+        check(set(ownership) == {f"slimdeo: {path}" for path in self.desktop_files()},
+              "dpkg does not own the Slimdeo menu and icon")
+        desktop_file = configparser.ConfigParser(interpolation=None)
+        desktop_file.read(DEB_MENU_ENTRY, encoding="utf-8")
+        entry = desktop_file["Desktop Entry"]
+        check(entry["Exec"] == str(launcher) and entry["Icon"] == str(DEB_MENU_ICON),
+              "The Slimdeo menu entry points outside the installed launcher and icon")
 
     def windows_installations(self):
         import winreg
@@ -123,6 +129,16 @@ class Desktop:
         )
         return [query.stdout.split("\t", 1)[1]] if query.returncode == 0 and query.stdout.startswith("ii") else []
 
+    def package_registered(self):
+        if self.windows:
+            return bool(self.windows_installations())
+        query = subprocess.run(
+            ("dpkg-query", "-W", "-f=${db:Status-Status}", "slimdeo"),
+            capture_output=True, text=True, timeout=30
+        )
+        check(query.returncode in (0, 1), f"Could not query Slimdeo package status: {query.stderr.strip()}")
+        return query.returncode == 0 and query.stdout.strip() != "not-installed"
+
     def install(self, installer, version, log):
         expected = version if self.windows else run(
             "dpkg-deb", "-f", installer, "Version", capture_output=True, text=True
@@ -136,12 +152,14 @@ class Desktop:
         else:
             run("sudo", "apt-get", "install", "-y", "--no-install-recommends", installer)
         check(self.installed_versions() == [expected], f"Expected a single installed Slimdeo {expected}")
-        check(self.installed_launcher().is_file(), "The installed launcher is missing")
-        check(self.shortcuts(), "The installed desktop shortcut is missing")
+        launcher = self.installed_launcher()
+        check(launcher.is_file(), "The installed launcher is missing")
+        check(all(path.is_file() for path in self.desktop_files()), "The installed desktop integration is missing")
+        if not self.windows:
+            self.verify_deb_menu(launcher)
 
     def uninstall(self, log):
-        launcher = self.installed_launcher()
-        shortcuts = self.shortcuts()
+        installed_files = (self.installed_launcher(), *self.desktop_files())
         if self.windows:
             product_codes = list(self.windows_installations())
             check(len(product_codes) == 1, "Expected one Slimdeo Windows Installer registration")
@@ -155,11 +173,22 @@ class Desktop:
                 raise
         else:
             run("sudo", "apt-get", "remove", "-y", "slimdeo")
-            check(not launcher.exists(), "apt remove left the installed Slimdeo launcher")
+            check(not any(os.path.lexists(path) for path in installed_files),
+                  "apt remove left the installed Slimdeo launcher or desktop integration")
             run("sudo", "apt-get", "purge", "-y", "slimdeo")
-        check(not self.installed_versions(), "Slimdeo is still registered after uninstalling")
-        check(not launcher.exists(), "Uninstalling left the installed Slimdeo launcher")
-        check(not any(os.path.lexists(path) for path in shortcuts), "Uninstalling left a desktop shortcut")
+        check(not self.package_registered(), "Slimdeo is still registered after uninstalling")
+        check(not any(os.path.lexists(path) for path in installed_files),
+              "Uninstalling left the installed Slimdeo launcher or desktop integration")
+
+    def cleanup(self, log):
+        if not self.package_registered():
+            return
+        if self.windows:
+            self.uninstall(log)
+        else:
+            # A failed postinst can leave the package registered before it is fully installed.
+            run("sudo", "apt-get", "purge", "-y", "slimdeo")
+            check(not self.package_registered(), "Cleanup left the temporary Slimdeo package registered")
 
     def launch(self, launcher, *args, graphical=False):
         external = shutil.which("ffmpeg")
@@ -337,7 +366,7 @@ def main():
     parser.add_argument("--windows-arm-smoke", action="store_true")
     args = parser.parse_args()
     desktop = Desktop()
-    check(not desktop.installed_versions(), "Qualification requires a fresh machine without Slimdeo installed")
+    check(not desktop.package_registered(), "Qualification requires a fresh machine without Slimdeo package records")
     artifacts = args.artifacts.resolve()
     if args.windows_arm_smoke:
         check(desktop.windows, "The Windows arm smoke test requires Windows")
@@ -355,9 +384,12 @@ def main():
         work = Path(tmp)
         try:
             evidence = upgrade_cycle(desktop, installer, previous, image, work)
-        finally:
-            if desktop.installed_versions():
-                desktop.uninstall(work / "cleanup.log")
+        except Exception as failure:
+            try:
+                desktop.cleanup(work / "cleanup.log")
+            except (OSError, RuntimeError, subprocess.SubprocessError) as cleanup_failure:
+                failure.add_note(f"The temporary package cleanup also failed: {cleanup_failure}")
+            raise
 
     check(digest(installer) == package_hash, "The installer bytes changed during qualification")
     artifacts.mkdir(parents=True, exist_ok=False)

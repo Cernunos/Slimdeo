@@ -97,21 +97,34 @@ def build_input(host, staging, artifact, project_version):
     return input_directory, jar_name
 
 
-def build_native(jpackage, package_type, version, icon, image, installers):
+def build_native(jpackage, package_type, version, icon, image, installers, staging):
     arguments = [jpackage, "--verbose", "--type", package_type, "--name", NAME, "--app-version", version,
-                 "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image, "--dest", installers,
-                 "--icon", icon, "--license-file", ROOT / "LICENSE"]
+                 "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image,
+                 "--license-file", ROOT / "LICENSE"]
     if package_type == "deb":
-        arguments += ["--install-dir", "/opt", "--linux-package-name", "slimdeo",
-                      "--linux-deb-maintainer", "Cernunos@users.noreply.github.com",
-                      "--linux-app-category", "video", "--linux-menu-group", "AudioVideo",
-                      "--linux-shortcut", "--linux-package-deps",
-                      "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1"]
+        build_deb(arguments, version, installers, staging)
     else:
-        arguments += ["--win-per-user-install", "--install-dir", "Slimdeo-Desktop",
-                      "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
-                      "--win-upgrade-uuid", UPGRADE_UUID]
-    run(arguments)
+        run(arguments + ["--dest", installers, "--icon", icon,
+                         "--win-per-user-install", "--install-dir", "Slimdeo-Desktop",
+                         "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
+                         "--win-upgrade-uuid", UPGRADE_UUID])
+
+
+def build_deb(arguments, version, installers, staging):
+    jpackage_output = staging / "deb"
+    run(arguments + ["--dest", jpackage_output, "--install-dir", "/opt", "--linux-package-name", "slimdeo",
+                     "--linux-deb-maintainer", "Cernunos@users.noreply.github.com", "--linux-app-category", "video",
+                     "--linux-package-deps", "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1"])
+
+    # Let dpkg own the menu entry so a desktop session is unnecessary during install and removal.
+    deb = jpackage_output / f"slimdeo_{version}_amd64.deb"
+    contents = staging / "deb-contents"
+    run(["dpkg-deb", "--raw-extract", deb, contents])
+    applications = contents / "usr/share/applications"
+    applications.mkdir(parents=True, exist_ok=True)
+    desktop_file = ROOT / "packaging/slimdeo-Slimdeo.desktop"
+    shutil.copyfile(desktop_file, applications / desktop_file.name)
+    run(["dpkg-deb", "--root-owner-group", "--build", contents, installers / deb.name])
 
 
 def package(args):
@@ -147,7 +160,7 @@ def package(args):
 
         if args.type != "app-image":
             installers.mkdir(parents=True, exist_ok=True)
-            build_native(jpackage, args.type, version, icon, image, installers)
+            build_native(jpackage, args.type, version, icon, image, installers, staging)
             artifacts = list(installers.glob(f"*.{args.type}"))
             if len(artifacts) != 1 or not artifacts[0].is_file():
                 raise ValueError(f"Expected one .{args.type} installer in {installers}.")
