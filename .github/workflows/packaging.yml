@@ -8,8 +8,46 @@ permissions:
   contents: read
 
 jobs:
+  media:
+    name: Build private media tools (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        env:
+          MEDIA_TARGET: ${{ matrix.target }}
+        run: |
+          tools=(build-essential cmake meson ninja-build nasm pkg-config patchelf xxd)
+          if [[ "$MEDIA_TARGET" == windows ]]; then
+            tools+=(gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${tools[@]}"
+
+      - name: Build the media payload and its corresponding source archive
+        env:
+          MEDIA_TARGET: ${{ matrix.target }}
+        run: bash packaging/media/build.sh "$MEDIA_TARGET" --output target/private-media
+
+      - name: Upload the payload and build sources
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: private-media-${{ matrix.target }}
+          path: target/private-media/
+          if-no-files-found: error
+
   ubuntu:
     name: Ubuntu 24.04 DEB
+    needs: media
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -25,8 +63,21 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Prepare the external media tools
-        uses: ./.github/actions/qualified-ffmpeg
+      - name: Check out the previous desktop release sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 42760167309f6a46489addc68331e4ed89cba510
+          path: _prior
+          persist-credentials: false
+
+      - name: Download the Linux media payload
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: private-media-linux
+          path: target/private-media
+
+      - name: Restore executable permissions from the artifact
+        run: chmod u+x target/private-media/payload/ffmpeg target/private-media/payload/ffprobe
 
       - name: Prepare DEB tooling and a test display
         run: |
@@ -38,11 +89,11 @@ jobs:
           # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
           MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
         run: |
-          python3 packaging/package.py --type deb --version 0.1.0 --output-dir target/beta-build
-          python3 packaging/package.py --type deb --version 0.0.9 --output-dir target/beta-prior
+          python3 packaging/package.py --type deb --media-dir target/private-media/payload --output-dir target/beta-build
+          python3 _prior/packaging/package.py --type deb --output-dir target/beta-prior
 
       - name: Qualify the exact DEB
-        run: python3 packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --artifacts target/slimdeo-beta-ubuntu
+        run: python3 packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-ubuntu
 
       - name: Upload the qualified DEB and app image
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -53,6 +104,7 @@ jobs:
 
   windows:
     name: Windows Server 2025 x64 EXE
+    needs: media
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -68,8 +120,18 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Prepare the external media tools
-        uses: ./.github/actions/qualified-ffmpeg
+      - name: Check out the previous desktop release sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 42760167309f6a46489addc68331e4ed89cba510
+          path: _prior
+          persist-credentials: false
+
+      - name: Download the Windows media payload
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: private-media-windows
+          path: target/private-media
 
       - name: Select the runner's WiX 3.14.1
         run: |
@@ -84,13 +146,23 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $wixBin -Encoding utf8
 
       - name: Build the EXE and the upgrade fixture
+        env:
+          PYTHONPATH: packaging
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python packaging/package.py --type exe --version 0.1.0 --output-dir target/beta-build
-          python packaging/package.py --type exe --version 0.0.9 --output-dir target/beta-prior
+          python -m unittest windows.test_resources
+          python packaging/package.py --type exe --media-dir target/private-media/payload --output-dir target/beta-build
+          python _prior/packaging/package.py --type exe --output-dir target/beta-prior
 
       - name: Qualify the exact EXE on Windows x64
-        run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --artifacts target/slimdeo-beta-windows
+        run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-windows
+
+      - name: Inspect the native Windows welcome dialog when a test desktop is available
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $setup = Get-ChildItem target/beta-build/installers -Filter '*.exe'
+          .\packaging\windows\qualify_ui.ps1 -Installer $setup.FullName -Language fr -Screenshot target/slimdeo-beta-windows/installateur-fr.png
 
       - name: Upload the qualified EXE and app image
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -98,6 +170,12 @@ jobs:
           name: slimdeo-beta-windows-x64
           path: target/slimdeo-beta-windows/
           if-no-files-found: error
+
+      - name: Validate Microsoft Store packaging with a test identity
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest discover -s packaging/store -p 'test_*.py'
+          python packaging/store/build.py --app-image target/beta-build/images/Slimdeo --name Cernunos.Slimdeo.Test --publisher 'CN=Slimdeo Packaging Test' --publisher-display-name 'Slimdeo Packaging Test' --version 1.0.0.0 --output target/store-validation/Slimdeo-test.msix
 
   windows-11:
     name: Windows 11 Arm (x64 emulation)

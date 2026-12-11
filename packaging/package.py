@@ -4,8 +4,9 @@
 """Build a native Slimdeo application image and installer with the host's JDK 25."""
 
 import argparse
+import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
@@ -73,9 +74,53 @@ def run(command):
     subprocess.run([str(argument) for argument in command], cwd=ROOT, check=True)
 
 
-def build_input(host, staging, artifact, project_version):
+def copy_media_bundle(host, media_directory, destination):
+    media_directory = media_directory.resolve(strict=True)
+    manifest = media_directory / "SHA256SUMS"
+    if not manifest.is_file() or manifest.is_symlink():
+        raise ValueError(f"The media bundle must provide its SHA256SUMS manifest: {media_directory}")
+    manifest_content = manifest.read_bytes()
+    files = {}
+    for line in manifest_content.decode("utf-8").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+        if not match:
+            raise ValueError("Invalid media bundle checksum entry")
+        digest, name = match.groups()
+        relative = PurePosixPath(name)
+        if (relative.as_posix() != name or relative.is_absolute() or ".." in relative.parts
+                or "\\" in name or ":" in name or name.casefold() == "sha256sums"):
+            raise ValueError(f"Invalid media bundle path: {name}")
+        key = name.casefold()
+        if key in files:
+            raise ValueError(f"Duplicate media bundle path: {name}")
+        files[key] = (relative, digest)
+
+    extension = ".exe" if host == "Windows" else ""
+    for name in (f"ffmpeg{extension}", f"ffprobe{extension}", "BUILD-INFO.txt"):
+        entry = files.get(name.casefold())
+        if entry is None or entry[0].as_posix() != name:
+            raise ValueError(f"Missing {name} in the media bundle manifest")
+    if not any(path.parts[0] == "LICENSES" and len(path.parts) > 1 for path, _ in files.values() if path.parts):
+        raise ValueError("Missing license notices in the media bundle manifest")
+
+    destination.mkdir()
+    for relative, expected in files.values():
+        source = media_directory.joinpath(*relative.parts)
+        if source.resolve(strict=True) != source or not source.is_file():
+            raise ValueError(f"Expected a regular payload file in the media bundle: {relative}")
+        target = destination.joinpath(*relative.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        with target.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                raise ValueError(f"Media bundle checksum mismatch: {relative}")
+    (destination / manifest.name).write_bytes(manifest_content)
+
+
+def build_input(host, staging, artifact, project_version, media_directory):
     input_directory = staging / "input"
     input_directory.mkdir()
+    copy_media_bundle(host, media_directory, input_directory / "media")
     wrapper = ["cmd.exe", "/d", "/c", "mvnw.cmd"] if host == "Windows" else ["./mvnw"]
     relative_input = input_directory.relative_to(ROOT).as_posix()
     run(wrapper + ["--batch-mode", "--no-transfer-progress", "-Ppackaging", "-DskipTests",
@@ -97,14 +142,17 @@ def build_input(host, staging, artifact, project_version):
     return input_directory, jar_name
 
 
-def build_native(jpackage, package_type, version, icon, image, installers, staging):
+def build_native(jpackage, package_type, version, icon, image, installers, staging, installer_language):
     arguments = [jpackage, "--verbose", "--type", package_type, "--name", NAME, "--app-version", version,
                  "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image,
                  "--license-file", ROOT / "LICENSE"]
     if package_type == "deb":
         build_deb(arguments, version, installers, staging)
     else:
-        run(arguments + ["--dest", installers, "--icon", icon,
+        from windows.resources import prepare_windows_resources
+
+        resources = prepare_windows_resources(staging / "windows-resources", installer_language)
+        run(arguments + ["--dest", installers, "--icon", icon, "--resource-dir", resources,
                          "--win-per-user-install", "--install-dir", "Slimdeo-Desktop",
                          "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
                          "--win-upgrade-uuid", UPGRADE_UUID])
@@ -142,7 +190,7 @@ def package(args):
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="slimdeo-package-", dir=BUILD) as temporary:
         staging = Path(temporary)
-        input_directory, jar_name = build_input(host, staging, artifact, project_version)
+        input_directory, jar_name = build_input(host, staging, artifact, project_version, args.media_dir)
         write_icons(staging)
         icon = staging / ("slimdeo.ico" if host == "Windows" else "slimdeo.png")
 
@@ -152,6 +200,7 @@ def package(args):
              "--input", input_directory, "--dest", images, "--main-jar", jar_name, "--main-class", MAIN_CLASS,
              "--add-modules", RUNTIME_MODULES, "--icon", icon,
              "--java-options", f"-Dslimdeo.version={version}", "--java-options", "--module-path=$APPDIR/javafx",
+             "--java-options", "-Dslimdeo.media.dir=$APPDIR/media",
              "--java-options", "--add-modules=javafx.controls", "--java-options", "--enable-native-access=javafx.graphics"])
         launcher = image / ("Slimdeo.exe" if host == "Windows" else "bin/Slimdeo")
         if not launcher.is_file():
@@ -160,7 +209,7 @@ def package(args):
 
         if args.type != "app-image":
             installers.mkdir(parents=True, exist_ok=True)
-            build_native(jpackage, args.type, version, icon, image, installers, staging)
+            build_native(jpackage, args.type, version, icon, image, installers, staging, args.installer_language)
             artifacts = list(installers.glob(f"*.{args.type}"))
             if len(artifacts) != 1 or not artifacts[0].is_file():
                 raise ValueError(f"Expected one .{args.type} installer in {installers}.")
@@ -170,6 +219,9 @@ def package(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--type", required=True, choices=("app-image", "deb", "exe"))
+    parser.add_argument("--media-dir", type=Path, required=True, help="Prepared media bundle with its SHA256SUMS.")
+    parser.add_argument("--installer-language", choices=("fr", "en"), default="fr",
+                        help="Language of the Windows setup wizard. Defaults to French.")
     parser.add_argument("--version", help="Native package version. Defaults to the numeric Maven version.")
     parser.add_argument("--output-dir", type=Path, default=BUILD / "package")
     args = parser.parse_args()

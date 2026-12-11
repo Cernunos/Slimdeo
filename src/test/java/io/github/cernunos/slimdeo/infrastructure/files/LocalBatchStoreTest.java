@@ -278,6 +278,19 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void leavesNoFileWhenTheJournalIsEmpty() throws IOException {
+        Path export = directory.resolve("rapport.csv");
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var failure = assertThrows(BatchStoreException.class, () -> locked.export(export));
+
+            assertEquals(Reason.NO_ATTEMPTS, failure.reason());
+            try (var entries = Files.list(directory)) {
+                assertEquals(List.of(state()), entries.toList());
+            }
+        }
+    }
+
+    @Test
     void refusesToExportIntoTheReservedStateDirectory() throws IOException {
         try (var locked = new LocalBatchStore(state()).open()) {
             Path reserved = state().resolve("batch.properties");

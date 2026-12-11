@@ -67,6 +67,15 @@ public final class ConvertAv1Batch {
         return converter.supportedTargets();
     }
 
+    boolean hasUsableTools() throws InterruptedException {
+        try {
+            converter.validateTools();
+            return true;
+        } catch (ConversionPreflightException unavailable) {
+            return false;
+        }
+    }
+
     /** Reports progress synchronously. Interrupting the calling thread stops the batch after cleanup. */
     public void run(BatchPlan plan, int vmafTarget, Consumer<Update> updates) {
         try {

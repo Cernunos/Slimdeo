@@ -39,6 +39,7 @@ import io.github.cernunos.slimdeo.application.BatchFiles;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchRequest;
+import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
@@ -91,14 +92,15 @@ public final class SlimdeoView {
     private boolean queueAvailable;
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
-                       DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale) {
+                       DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
+                       boolean bundledTools) {
         this.inspector = inspector;
         this.toolsProbe = toolsProbe;
         this.planner = planner;
         this.batch = batch;
         this.analyzer = analyzer;
         this.passagePreview = passagePreview;
-        messages = new Messages(locale);
+        messages = new Messages(locale, bundledTools);
         rows = new BatchTable(messages);
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), () -> schedulePreview(true), this::clearAnalysis);
@@ -118,10 +120,7 @@ public final class SlimdeoView {
         title.setMinWidth(Region.USE_PREF_SIZE);
         var inspect = new Button(messages.text("action.chooseVideo"));
         inspect.setOnAction(event -> inspectVideo());
-        var tools = new Button(messages.text("action.checkAv1Tools"));
-        tools.setOnAction(event -> runDiagnostic("action.checkAv1Tools", messages.text("status.checkingTools"),
-                () -> messages.toolsStatus(toolsProbe.inspect()), messages::toolsError));
-        var actions = new FlowPane(8, 8, inspect, tools, journalMenu(), help.menu(this::showAbout));
+        var actions = new FlowPane(8, 8, inspect, journalMenu(), help.menu(this::showAbout));
         actions.setAlignment(Pos.CENTER_RIGHT);
         HBox.setHgrow(actions, Priority.ALWAYS);
         var heading = new HBox(8, title, actions);
@@ -548,11 +547,20 @@ public final class SlimdeoView {
     }
 
     private void exportJournal() {
-        dialogs.chooseJournalExport().ifPresent(path -> startOperation(background(() -> {
-            batch.export(path);
-            return path;
-        }), exported -> dialogs.showReport("batch.journal", messages.format("batch.journal.exported", exported)),
-                failure -> dialogs.showReport("batch.journal", messages.queueError(failure))));
+        dialogs.chooseJournalExport().ifPresent(path -> {
+            importProblem.setText("");
+            startOperation(background(() -> {
+                batch.export(path);
+                return path.getFileName();
+            }), exported -> feedback.setText(messages.format("batch.journal.exported", exported)), failure -> {
+                if (failure instanceof BatchStoreException journalFailure
+                        && journalFailure.reason() == BatchStoreException.Reason.NO_ATTEMPTS) {
+                    feedback.setText(messages.queueError(failure));
+                } else {
+                    importProblem.setText(messages.queueError(failure));
+                }
+            });
+        });
     }
 
     private void purgeJournal() {
@@ -567,8 +575,8 @@ public final class SlimdeoView {
                 resetDraft();
             }
             importProblem.setText("");
-            dialogs.showReport("batch.journal", messages.text("batch.journal.purged"));
-        }, failure -> dialogs.showReport("batch.journal", messages.queueError(failure)));
+            feedback.setText(messages.text("batch.journal.purged"));
+        }, failure -> importProblem.setText(messages.queueError(failure)));
     }
 
     private void inspectVideo() {

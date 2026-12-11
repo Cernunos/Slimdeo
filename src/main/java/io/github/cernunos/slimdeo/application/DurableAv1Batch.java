@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
@@ -24,6 +25,9 @@ import static io.github.cernunos.slimdeo.application.StoredRow.UNSUPPORTED;
 
 /** Restores an approved plan and reconciles each output with the durable publication record. */
 public final class DurableAv1Batch {
+    private static final Set<String> TOOL_CHECK_ISSUES = Set.of("FFMPEG_MISSING", "FFPROBE_MISSING", "SVT_AV1_MISSING",
+            "VMAF_MISSING", "TOOL_CHECK_FAILED");
+
     public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
                            AudioMode audioMode) {
         public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
@@ -162,11 +166,16 @@ public final class DurableAv1Batch {
 
     private StoredBatch recover(BatchStore.Locked locked, StoredBatch batch) throws IOException, InterruptedException {
         var rows = new ArrayList<>(batch.rows());
+        boolean retryToolFailures = rows.stream().anyMatch(DurableAv1Batch::failedToolCheck) && converter.hasUsableTools();
         for (int index = 0; index < rows.size(); index++) {
             var stored = rows.get(index);
             var recovered = switch (stored.phase()) {
                 case RUNNING -> interrupted(stored);
                 case PREPARED -> reconcile(batch.plan().entries().get(index), stored);
+                case FAILED -> retryToolFailures && failedToolCheck(stored)
+                        ? new StoredRow(Phase.PENDING, Optional.empty(), stored.sourceSha256(), Optional.empty(),
+                                Optional.empty())
+                        : stored;
                 default -> stored;
             };
             if (!stored.equals(recovered)) {
@@ -175,6 +184,10 @@ public final class DurableAv1Batch {
             }
         }
         return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode());
+    }
+
+    private static boolean failedToolCheck(StoredRow row) {
+        return row.phase() == Phase.FAILED && row.issue().filter(TOOL_CHECK_ISSUES::contains).isPresent();
     }
 
     private StoredRow reconcile(BatchPlan.Entry entry, StoredRow prepared) throws IOException, InterruptedException {

@@ -9,7 +9,7 @@ public final class BatchStoreException extends IOException {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    public enum Reason { IN_USE, CORRUPT, WRITE_FAILED, UNFINISHED, CHANGED }
+    public enum Reason { IN_USE, CORRUPT, WRITE_FAILED, UNFINISHED, CHANGED, NO_ATTEMPTS }
 
     private final Reason reason;
 

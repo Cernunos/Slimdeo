@@ -10,6 +10,7 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.stage.Stage;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
 
 public final class SlimdeoApplication extends Application {
@@ -24,7 +25,7 @@ public final class SlimdeoApplication extends Application {
         }
         var app = DesktopComponents.create(options.stateDirectory());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
-                options.locale());
+                options.locale(), MediaExecutables.usesBundledTools());
         view.show(window);
         if (report != null) {
             checkWindow(window, report, options.locale().getLanguage());

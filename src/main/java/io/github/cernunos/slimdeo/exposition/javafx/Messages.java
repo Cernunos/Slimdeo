@@ -34,10 +34,16 @@ import io.github.cernunos.slimdeo.application.VideoInspectionException;
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
 final class Messages {
     private final Locale locale;
+    private final boolean bundledTools;
     private final ResourceBundle bundle;
 
     Messages(Locale locale) {
+        this(locale, false);
+    }
+
+    Messages(Locale locale, boolean bundledTools) {
         this.locale = locale;
+        this.bundledTools = bundledTools;
         bundle = ResourceBundle.getBundle("i18n.messages", locale,
                 ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES));
     }
@@ -52,6 +58,9 @@ final class Messages {
 
     String inspectionError(Throwable error) {
         if (error instanceof VideoInspectionException failure) {
+            if (bundledTools && failure.reason() == VideoInspectionException.Reason.PROBE_UNAVAILABLE) {
+                return text("tools.bundleRepair");
+            }
             String explanation = text("error." + failure.reason().name());
             return failure.diagnostic().isBlank() ? explanation : explanation + "\n\n" + failure.diagnostic();
         }
@@ -78,13 +87,14 @@ final class Messages {
 
     String toolsStatus(EncodingToolStatus tools) {
         var lines = new ArrayList<String>();
-        lines.add(format("tools.ffmpegVersion", tools.ffmpegVersion().orElseGet(() -> text("tools.notFound"))));
-        lines.add(format("tools.ffprobeVersion", tools.ffprobeVersion().orElseGet(() -> text("tools.notFound"))));
+        String missing = text(bundledTools ? "tools.bundleNotFound" : "tools.notFound");
+        lines.add(format("tools.ffmpegVersion", tools.ffmpegVersion().orElse(missing)));
+        lines.add(format("tools.ffprobeVersion", tools.ffprobeVersion().orElse(missing)));
         lines.add(format("tools.svtAv1", toolCapability(tools.ffmpegAvailable(), tools.svtAv1())));
         lines.add(format("tools.vmaf", toolCapability(tools.ffmpegAvailable(), tools.vmaf())));
         if (!tools.ffmpegAvailable() || tools.ffprobeVersion().isEmpty() || !tools.svtAv1() || !tools.vmaf()) {
             lines.add("");
-            lines.add(text("tools.setupRequired"));
+            lines.add(text(bundledTools ? "tools.bundleRepair" : "tools.setupRequired"));
         }
         return String.join("\n", lines);
     }
@@ -97,14 +107,14 @@ final class Messages {
     }
 
     String toolsError(Throwable error) {
-        return withDiagnostic(text("preflight.TOOL_CHECK_FAILED"), error);
+        return withDiagnostic(text(bundledTools ? "tools.bundleRepair" : "preflight.TOOL_CHECK_FAILED"), error);
     }
 
     String about(String version, String javaVersion, String system, String architecture) {
         return String.join("\n",
                 format("help.aboutVersion", version),
                 format("help.aboutRuntime", javaVersion, system, architecture),
-                "", text("help.aboutVideoTools"));
+                "", text(bundledTools ? "help.aboutBundledVideoTools" : "help.aboutVideoTools"));
     }
 
     String qualityHelp() {
@@ -289,6 +299,12 @@ final class Messages {
             return text("conversion.error.destinationExists");
         }
         if (error instanceof ConversionPreflightException failure) {
+            if (bundledTools && switch (failure.reason()) {
+                case FFMPEG_MISSING, FFPROBE_MISSING, SVT_AV1_MISSING, VMAF_MISSING, TOOL_CHECK_FAILED -> true;
+                default -> false;
+            }) {
+                return text("tools.bundleRepair");
+            }
             if (failure.reason() == ConversionPreflightException.Reason.TOOL_CHECK_FAILED
                     && failure.getCause() != null) {
                 return toolsError(failure.getCause());

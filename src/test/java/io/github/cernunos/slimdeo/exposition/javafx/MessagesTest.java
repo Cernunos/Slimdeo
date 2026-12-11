@@ -174,6 +174,25 @@ class MessagesTest {
     }
 
     @Test
+    void tellsPackagedUsersToReinstallSlimdeoWhenItsVideoToolsAreUnavailable() {
+        var missing = new EncodingToolStatus(Optional.empty(), Optional.empty(), false, false);
+        var invalid = new ConversionPreflightException(ConversionPreflightException.Reason.TOOL_CHECK_FAILED,
+                new IOException("Unrecognised ffmpeg version report"));
+        var noInspection = new VideoInspectionException(VideoInspectionException.Reason.PROBE_UNAVAILABLE);
+        var french = new Messages(Locale.FRENCH, true);
+        var english = new Messages(Locale.ENGLISH, true);
+
+        assertTrue(french.toolsStatus(missing).contains("Réinstalle Slimdeo"));
+        assertTrue(english.toolsStatus(missing).contains("Reinstall Slimdeo"));
+        assertFalse(french.toolsStatus(missing).contains("PATH"));
+        assertTrue(french.about("0.1.0", "25", "Windows 11", "amd64").contains("inclut les outils vidéo"));
+        assertFalse(french.about("0.1.0", "25", "Windows 11", "amd64").contains("PATH"));
+        assertEquals(french.inspectionError(noInspection), french.conversionError(invalid));
+        assertFalse(french.conversionError(invalid).contains("ffmpeg"));
+        assertTrue(french.toolsError(invalid.getCause()).contains("Unrecognised ffmpeg version report"));
+    }
+
+    @Test
     void explainsEveryBatchProblemAndStateInFrenchAndEnglish() {
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ROOT);
