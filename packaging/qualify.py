@@ -18,11 +18,13 @@ from decimal import Decimal
 from pathlib import Path
 
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 PREVIOUS_VERSION = "0.1.0"
 ROOT = Path(__file__).resolve().parent
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
 DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
+FULL_RANGE_VIDEO = {"pix_fmt": "yuv420p10le", "color_range": "pc", "color_space": "bt709",
+                    "color_primaries": "bt709", "color_transfer": "bt709"}
 
 
 def check(condition, message):
@@ -250,6 +252,16 @@ def prepare_sample(work, ffmpeg):
     return source
 
 
+def prepare_full_range_sample(work, ffmpeg):
+    source = work / "Original 10 bits pleine plage.mkv"
+    video = ("testsrc2=size=320x180:rate=25,format=yuv420p10le,"
+             "setparams=range=full:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    run(ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "lavfi", "-i", video,
+        "-f", "lavfi", "-i", "sine=frequency=350:sample_rate=48000", "-t", "4",
+        "-c:v", "ffv1", "-pix_fmt", "+yuv420p10le", "-color_range", "pc", "-c:a", "pcm_s16le", source)
+    return source
+
+
 def prepare_media(work, ffmpeg):
     sample = prepare_sample(work, ffmpeg)
     filmed = work / "Original filmé.mkv"
@@ -265,7 +277,7 @@ def smoke(desktop, launcher, state, report, language):
     return receipt
 
 
-def convert(desktop, launcher, state, source, output, report, previous):
+def convert(desktop, launcher, state, source, output, report, previous, *, expected_video=None):
     before = digest(source)
     desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
                    f"--qualify-output={output}", f"--qualify-report={report}")
@@ -281,10 +293,15 @@ def convert(desktop, launcher, state, source, output, report, previous):
           "The installed app did not report valid passage scores")
     check(0 < output.stat().st_size == int(receipt["candidateBytes"]) < source.stat().st_size
           == int(receipt["sourceBytes"]), "The published output must be smaller and match its report")
-    output_streams = run(desktop.media_executable(launcher, "ffprobe"), "-v", "error", "-show_entries", "stream=codec_name,codec_type",
-                         "-of", "json", output, capture_output=True, text=True).stdout
-    check(any(stream.get("codec_name") == "av1" and stream.get("codec_type") == "video"
-              for stream in json.loads(output_streams)["streams"]), "The published video is not AV1")
+    fields = "codec_name,pix_fmt,color_range,color_space,color_primaries,color_transfer"
+    output_streams = run(desktop.media_executable(launcher, "ffprobe"), "-v", "error", "-select_streams", "v:0",
+                         "-show_entries", f"stream={fields}", "-of", "json", output,
+                         capture_output=True, text=True).stdout
+    video = json.loads(output_streams)["streams"]
+    check(len(video) == 1 and video[0].get("codec_name") == "av1", "The published video is not AV1")
+    if expected_video:
+        check(all(video[0].get(key) == value for key, value in expected_video.items()),
+              f"The published video changed the qualified picture format: {video[0]}")
     check(bool(receipt["previousBatch"]) == previous, "The local batch state was not carried forward as expected")
     if previous:
         uuid.UUID(receipt["previousBatch"])
@@ -342,12 +359,15 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append(f"Upgraded {PREVIOUS_VERSION} after reproducing the missing FFmpeg failure without host tools.")
     lines.append("Installed GUI launched in French and English with the embedded Java runtime.")
 
+    full_range = prepare_full_range_sample(work, desktop.media_executable(launcher, "ffmpeg"))
     conversions = ((source, audio_output, work / "audio-report.txt"),
-                   (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"))
+                   (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"),
+                   (full_range, work / "10-bits-AV1.mkv", work / "10-bits-report.txt"))
     for input_file, output, report in conversions:
-        receipt = convert(desktop, launcher, state, input_file, output, report, previous=True)
+        expected = FULL_RANGE_VIDEO if input_file == full_range else None
+        receipt = convert(desktop, launcher, state, input_file, output, report, previous=True, expected_video=expected)
         check((receipt["batchResumed"] == "true") == (input_file == source),
-              "Expected the previous batch to resume and the filmed sample to start a new batch")
+              "Expected the previous batch to resume and each other sample to start a new batch")
         lines.append(
             f"{input_file.name}: VMAF {receipt['vmaf']}, {receipt['sourceBytes']} to "
             f"{receipt['candidateBytes']} bytes, p5 {receipt['vmafP5']}, "
@@ -355,6 +375,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
             f"FFmpeg {receipt['ffmpegVersion']}; ffprobe {receipt['ffprobeVersion']}."
         )
     lines.append("Conversions used only the media executables installed by Slimdeo with no host Java or FFmpeg on PATH.")
+    lines.append("The 10-bit AV1 output retains the original full signal range and BT.709 color specifications.")
     preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
 
     purge = work / "purge.txt"
@@ -384,12 +405,13 @@ def arm_cycle(desktop, installer, directory):
         try:
             launcher = desktop.installed_launcher()
             smoke(desktop, launcher, work / "state", work / "window.txt", "fr")
-            source = prepare_sample(work, desktop.media_executable(launcher, "ffmpeg"))
-            convert(desktop, launcher, work / "state", source, work / "AV1.mkv", work / "conversion.txt", previous=False)
+            source = prepare_full_range_sample(work, desktop.media_executable(launcher, "ffmpeg"))
+            convert(desktop, launcher, work / "state", source, work / "AV1.mkv", work / "conversion.txt",
+                    previous=False, expected_video=FULL_RANGE_VIDEO)
         finally:
             desktop.uninstall(work / "uninstall.log")
     lines = record_environment(desktop, windows_arm=True)
-    lines.append("Verified SHA-256, installed, launched in French, converted with private media tools and uninstalled.")
+    lines.append("Verified SHA-256, installed, launched in French, converted 10-bit full range and uninstalled.")
     for line in lines:
         print(line)
 

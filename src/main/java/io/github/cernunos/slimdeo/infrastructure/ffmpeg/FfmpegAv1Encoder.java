@@ -50,6 +50,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         long sampleMillis = Math.min(SAMPLE_MILLIS, sourceMillis);
         long lastStart = sourceMillis - sampleMillis;
+        FfmpegPictureFormat format = FfmpegPictureFormat.read(source, workDirectory);
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
                 : List.of(lastStart / 2);
@@ -59,10 +60,10 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis);
+                extractReference(source, reference, start, sampleMillis, format);
                 references.add(reference);
             }
-            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis);
+            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, format.normalized());
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -78,19 +79,21 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         return OptionalInt.of(PRESET);
     }
 
-    private static void extractReference(Path source, Path reference, long start, long length)
+    private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format)
             throws IOException, InterruptedException {
-        MediaCommands.run(reference.getParent(), List.of(
+        var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-ss", seconds(start), "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
-                "-c:v", "ffv1", "-fps_mode", "passthrough", "-f", "matroska", reference.toAbsolutePath().toString()),
-                SAMPLE_TIMEOUT);
+                "-c:v", "ffv1", "-fps_mode", "passthrough"));
+        format.addOutputOptions(command);
+        command.addAll(List.of("-f", "matroska", reference.toAbsolutePath().toString()));
+        MediaCommands.run(reference.getParent(), command, SAMPLE_TIMEOUT);
     }
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
-                                      long sampleMillis) implements PreparedSamples {
+                                      long sampleMillis, FfmpegPictureFormat format) implements PreparedSamples {
         @Override
         public Sample measure(int crf) throws IOException, InterruptedException {
             Path workDirectory = directory.path().getParent();
@@ -100,9 +103,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal weightedScore = BigDecimal.ZERO;
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
-                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT);
-                    var report = VmafScorer.measure(reference, candidate, attempt.path(), Coverage.EXCERPTS,
-                            SAMPLE_TIMEOUT);
+                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, null);
+                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
                             .multiply(BigDecimal.valueOf(report.frameCount())));
@@ -147,22 +149,19 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     @Override
     public void encode(Path source, Path candidate, int crf, AudioMode audioMode)
             throws IOException, InterruptedException {
-        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT);
+        encode(source, candidate, crf, audioMode, null);
     }
 
     @Override
     public void encode(Path source, Path candidate, int crf, AudioMode audioMode, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
-        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, encodedFrames);
-    }
-
-    private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout)
-            throws IOException, InterruptedException {
-        encode(source, candidate, crf, audioMode, timeout, null);
+        var format = FfmpegPictureFormat.read(source, candidate.toAbsolutePath().getParent());
+        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, format, encodedFrames);
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
-                               LongConsumer encodedFrames) throws IOException, InterruptedException {
+                               FfmpegPictureFormat format, LongConsumer encodedFrames)
+            throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
             throw new IllegalArgumentException("Expected an SVT-AV1 CRF between 1 and 63");
         }
@@ -173,8 +172,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
                 "-c:v", "libsvtav1", "-preset", Integer.toString(PRESET), "-crf", Integer.toString(crf),
-                "-svtav1-params", "lp=4",
-                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"));
+                "-svtav1-params", "lp=" + format.encodingParallelism(), "-fps_mode", "passthrough"));
+        format.addOutputOptions(command);
         command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
         command.addAll(List.of("-f", "matroska", output.toString()));
         if (encodedFrames == null) {

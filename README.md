@@ -51,7 +51,7 @@ For a separate or portable state folder, launch the app with `--state-dir=<absol
 
 ## Supported media and quality report
 
-The current profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in MP4, MOV, Matroska or WebM, with at most one audio track. The compatibility tests cover synthetic H.264/AAC MP4, camera-like H.264/PCM MOV and Matroska media. HDR, 10-bit and 4:2:2 video, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
+Slimdeo accepts one progressive SDR 4:2:0 video track at constant frame rate in MP4, MOV, Matroska or WebM, with at most one audio track. It handles 8-bit and 10-bit video in limited or full range, with verification at the source bit depth. Qualified combinations include H.264/AAC and HEVC/AAC in MP4, H.264/PCM in MOV, FFV1 in Matroska and VP9/Opus or VP9/Vorbis in WebM. HDR, 4:2:2 video, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
 
 **Inspect a video** shows declared frame rate, color properties and the individual tracks. For a refused conversion, the row shows the first compatibility check that failed. Timecode and camera metadata tracks need verified preservation in MKV before Slimdeo can accept these files. The declared color fields may omit proprietary camera metadata.
 

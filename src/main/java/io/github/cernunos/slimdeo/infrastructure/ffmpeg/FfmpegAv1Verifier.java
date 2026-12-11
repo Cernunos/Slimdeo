@@ -25,7 +25,6 @@ import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
-import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Proves alignment, signal preservation and quality before a staged AV1 file can be published. */
@@ -68,10 +67,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Tracks tracks = readTracks(source, workDirectory);
         Row video = tracks.video();
         boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
-        String pixelFormat = video.field("pix_fmt");
-        if (!"yuv420p".equals(pixelFormat)) {
-            throw UnsupportedSourceException.forPixelFormat(pixelFormat);
-        }
+        FfmpegPictureFormat.from(video).requireSupported();
         if (!SDR_TRANSFERS.contains(video.field("color_transfer"))) {
             throw new UnsupportedSourceException(Reason.UNSUPPORTED_COLOR_TRANSFER,
                     "The input declares a transfer characteristic outside the qualified SDR profile.");
@@ -189,8 +185,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
                 MathContext.DECIMAL128);
         Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
-        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT, framePeriod,
-                alignment.frames(), progress);
+        var report = VmafScorer.measureFullVideo(source, candidate, workDirectory, MEDIA_TIMEOUT, framePeriod,
+                FfmpegPictureFormat.from(originalVideo), alignment.frames(), progress);
         if (report.frameCount() != alignment.frames()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -378,16 +374,14 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             // An omitted SAR and an explicit square-pixel SAR have the same default display geometry.
             aspect = "1:1";
         }
-        return List.of(row.field("width"), row.field("height"), row.field("pix_fmt"), aspect);
+        return List.of(row.field("width"), row.field("height"), aspect);
     }
 
     private static List<String> color(Row row, boolean implicitLimitedRange) {
-        String range = row.field("color_range");
         // H.264 Annex E infers limited range when video_full_range_flag is absent.
-        if (implicitLimitedRange && (range.isEmpty() || "unknown".equals(range))) {
-            range = "tv";
-        }
-        return List.of(range, row.field("color_space"), row.field("color_transfer"),
+        String range = FfmpegPictureFormat.effectiveRange(row.field("pix_fmt"), row.field("color_range"), implicitLimitedRange);
+        return List.of(FfmpegPictureFormat.normalizedPixels(row.field("pix_fmt")), range,
+                row.field("color_space"), row.field("color_transfer"),
                 row.field("color_primaries"), row.field("chroma_location"));
     }
 
