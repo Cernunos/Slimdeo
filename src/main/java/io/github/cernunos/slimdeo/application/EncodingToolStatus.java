@@ -2,6 +2,12 @@
 
 package io.github.cernunos.slimdeo.application;
 
-/** Whether FFmpeg launches and exposes the AV1 encoder and quality filter used by Slimdeo. */
-public record EncodingToolStatus(boolean available, boolean svtAv1, boolean vmaf) {
+import java.util.Optional;
+
+/** Versions and capabilities of the media tools that Slimdeo will use. */
+public record EncodingToolStatus(Optional<String> ffmpegVersion, Optional<String> ffprobeVersion,
+                                 boolean svtAv1, boolean vmaf) {
+    public boolean ffmpegAvailable() {
+        return ffmpegVersion.isPresent();
+    }
 }

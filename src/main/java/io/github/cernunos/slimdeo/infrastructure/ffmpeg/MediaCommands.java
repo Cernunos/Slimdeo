@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -41,7 +42,7 @@ final class MediaCommands {
             throw new InterruptedException();
         }
         long deadline = System.nanoTime() + timeout.toNanos();
-        Process process = new ProcessBuilder(command)
+        Process process = new ProcessBuilder(absoluteCommand(command))
                 .directory(workingDirectory.toFile())
                 .redirectOutput(outputRedirect)
                 .start();
@@ -69,6 +70,22 @@ final class MediaCommands {
             stdout.cancel(true);
             stderr.cancel(true);
         }
+    }
+
+    private static List<String> absoluteCommand(List<String> command) throws IOException {
+        String tool = command.getFirst();
+        if (Path.of(tool).isAbsolute()) {
+            return command;
+        }
+        MediaExecutables executables = MediaExecutables.installed();
+        var executable = switch (tool) {
+            case "ffmpeg" -> executables.ffmpeg();
+            case "ffprobe" -> executables.ffprobe();
+            default -> throw new IOException("Unrecognised media tool: " + tool);
+        };
+        var resolved = new ArrayList<>(command);
+        resolved.set(0, executable.orElseThrow(() -> new IOException(tool + " not found on PATH")).toString());
+        return resolved;
     }
 
     private static long remaining(long deadline) {

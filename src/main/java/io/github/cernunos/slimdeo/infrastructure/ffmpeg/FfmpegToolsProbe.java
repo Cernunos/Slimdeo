@@ -3,85 +3,64 @@
 package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
 
-/** Queries FFmpeg's own encoder and filter lists. */
+/** Identifies the media tools and checks FFmpeg's encoder and filter lists. */
 public final class FfmpegToolsProbe implements EncodingToolsProbe {
-    private static final long QUERY_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
-    private static final int MAX_REPORT_BYTES = 256 * 1024;
+    private static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
+    private static final Path WORKING_DIRECTORY = Path.of("").toAbsolutePath();
 
-    private final String executable;
+    private final MediaExecutables executables;
 
     public FfmpegToolsProbe() {
-        this("ffmpeg");
+        this(MediaExecutables.installed());
     }
 
-    FfmpegToolsProbe(String executable) {
-        this.executable = executable;
+    FfmpegToolsProbe(MediaExecutables executables) {
+        this.executables = executables;
     }
 
     @Override
     public EncodingToolStatus inspect() throws IOException, InterruptedException {
-        Process encoders;
-        try {
-            encoders = startQuery("-encoders");
-        } catch (IOException cannotStart) {
-            return new EncodingToolStatus(false, false, false);
+        var ffmpegVersion = version(executables.ffmpeg(), "ffmpeg");
+        var ffprobeVersion = version(executables.ffprobe(), "ffprobe");
+        if (ffmpegVersion.isEmpty()) {
+            return new EncodingToolStatus(ffmpegVersion, ffprobeVersion, false, false);
         }
 
-        boolean svtAv1 = listsFeature(readQuery(encoders, "-encoders"), "libsvtav1");
-        boolean vmaf = listsFeature(readQuery(startQuery("-filters"), "-filters"), "libvmaf");
-        return new EncodingToolStatus(true, svtAv1, vmaf);
+        var ffmpeg = executables.ffmpeg().orElseThrow().toString();
+        boolean svtAv1 = listsFeature(query(List.of(ffmpeg, "-hide_banner", "-nostdin", "-encoders")), "libsvtav1");
+        boolean vmaf = listsFeature(query(List.of(ffmpeg, "-hide_banner", "-nostdin", "-filters")), "libvmaf");
+        return new EncodingToolStatus(ffmpegVersion, ffprobeVersion, svtAv1, vmaf);
     }
 
-    private Process startQuery(String option) throws IOException {
-        return new ProcessBuilder(executable, "-hide_banner", "-nostdin", option)
-                .redirectErrorStream(true)
-                .start();
-    }
-
-    private static String readQuery(Process process, String option) throws IOException, InterruptedException {
-        long deadline = System.nanoTime() + QUERY_TIMEOUT_NANOS;
-        var readOutput = new FutureTask<>(() -> readBoundedReport(process.getInputStream()));
-        try {
-            process.getOutputStream().close();
-            Thread.ofVirtual().start(readOutput);
-            if (!process.waitFor(QUERY_TIMEOUT_NANOS, TimeUnit.NANOSECONDS)) {
-                throw new IOException("FFmpeg " + option + " timed out");
-            }
-            byte[] output = readOutput.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            if (process.exitValue() != 0) {
-                throw new IOException("FFmpeg " + option + " exited with code " + process.exitValue());
-            }
-            return new String(output, StandardCharsets.UTF_8);
-        } catch (ExecutionException error) {
-            throw new IOException("Could not read the FFmpeg " + option + " report", error.getCause());
-        } catch (TimeoutException error) {
-            throw new IOException("FFmpeg " + option + " report timed out", error);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-            readOutput.cancel(true);
+    private static Optional<String> version(Optional<Path> executable, String tool)
+            throws IOException, InterruptedException {
+        var installed = executable.filter(Files::isRegularFile).filter(Files::isExecutable);
+        if (installed.isEmpty()) {
+            return Optional.empty();
         }
+        return Optional.of(reportedVersion(tool, query(List.of(installed.orElseThrow().toString(), "-version"))));
     }
 
-    private static byte[] readBoundedReport(InputStream output) throws IOException {
-        try (output) {
-            byte[] report = output.readNBytes(MAX_REPORT_BYTES + 1);
-            if (report.length > MAX_REPORT_BYTES) {
-                throw new IOException("The FFmpeg report exceeds the diagnostic size limit");
-            }
-            return report;
+    private static String query(List<String> command) throws IOException, InterruptedException {
+        return MediaCommands.run(WORKING_DIRECTORY, command, QUERY_TIMEOUT);
+    }
+
+    static String reportedVersion(String tool, String report) throws IOException {
+        var firstLine = report.lines().findFirst().orElse("").strip();
+        var fields = firstLine.split("\\s+", 4);
+        if (fields.length < 3 || !fields[0].equals(tool) || !fields[1].equals("version")) {
+            throw new IOException("Unrecognised " + tool + " version report");
         }
+        return fields[2];
     }
 
     static boolean listsFeature(String report, String name) {

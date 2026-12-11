@@ -2,16 +2,21 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MessagesTest {
@@ -43,6 +48,79 @@ class MessagesTest {
 
         assertEquals("Size  12,345 bytes", messages.format("report.fileSize", 12345));
         assertEquals("Inspecting Amy’s {2026}.mkv…", messages.format("status.inspecting", "Amy’s {2026}.mkv"));
+    }
+
+    @Test
+    void showsTheVersionsAndCapabilitiesOfInstalledTools() {
+        var french = new Messages(Locale.FRENCH);
+        var tools = new EncodingToolStatus(Optional.of("8.0.1"), Optional.of("8.0.2"), true, true);
+
+        assertEquals("""
+                FFmpeg  8.0.1
+                ffprobe  8.0.2
+                Encodeur SVT-AV1 (libsvtav1)  Disponible
+                Filtre VMAF (libvmaf)  Disponible""", french.toolsStatus(tools));
+    }
+
+    @Test
+    void identifiesMissingToolsAndExplainsHowToInstallThem() {
+        var english = new Messages(Locale.ROOT);
+        var tools = new EncodingToolStatus(Optional.of("8.0.1"), Optional.empty(), true, false);
+
+        var report = english.toolsStatus(tools);
+
+        assertTrue(report.contains("FFmpeg  8.0.1"));
+        assertTrue(report.contains("ffprobe  Not found on the PATH"));
+        assertTrue(report.contains("VMAF filter (libvmaf)  Missing from this FFmpeg build"));
+        assertTrue(report.contains("Install FFmpeg and ffprobe from a build with libsvtav1 and libvmaf."));
+    }
+
+    @Test
+    void distinguishesUncheckedCapabilitiesWhenFfmpegIsMissing() {
+        var french = new Messages(Locale.FRENCH);
+        var tools = new EncodingToolStatus(Optional.empty(), Optional.of("8.0.2"), false, false);
+
+        var report = french.toolsStatus(tools);
+
+        assertTrue(report.contains("FFmpeg  Introuvable dans le PATH"));
+        assertTrue(report.contains("ffprobe  8.0.2"));
+        assertTrue(report.contains("Encodeur SVT-AV1 (libsvtav1)  Non vérifié"));
+        assertTrue(report.contains("Filtre VMAF (libvmaf)  Non vérifié"));
+    }
+
+    @Test
+    void explainsEveryPreflightRejectionInBothLanguages() {
+        var english = new Messages(Locale.ROOT);
+        var french = new Messages(Locale.FRENCH);
+
+        for (var reason : ConversionPreflightException.Reason.values()) {
+            var failure = new ConversionPreflightException(reason);
+            String englishExplanation = english.conversionError(failure);
+            String frenchExplanation = french.conversionError(failure);
+            assertFalse(englishExplanation.isBlank(), reason.name());
+            assertFalse(frenchExplanation.isBlank(), reason.name());
+            assertNotEquals(englishExplanation, frenchExplanation, reason.name());
+        }
+
+        var failure = new ConversionPreflightException(ConversionPreflightException.Reason.INSUFFICIENT_SPACE);
+        assertTrue(french.conversionError(failure).contains("Libère de la place ou choisis un autre dossier."));
+        assertEquals("Cette destination existe déjà. Choisis un nouveau nom de fichier.",
+                french.conversionError(new FileAlreadyExistsException("video.mkv")));
+    }
+
+    @Test
+    void putsTheActionBeforeBoundedTechnicalDetailsWhenTheToolCheckFails() {
+        var english = new Messages(Locale.ROOT);
+        var french = new Messages(Locale.FRENCH);
+        String details = "Unrecognised output from FFmpeg ".repeat(20);
+        var cause = new IOException(details);
+        var failure = new ConversionPreflightException(ConversionPreflightException.Reason.TOOL_CHECK_FAILED, cause);
+
+        var report = french.conversionError(failure);
+
+        assertTrue(report.startsWith("Slimdeo n’a pas pu vérifier les outils vidéo."));
+        assertTrue(report.endsWith("\n\n" + details.substring(0, 400) + "…"));
+        assertTrue(english.toolsError(cause).startsWith("Slimdeo could not verify the video tools."));
     }
 
     @Test

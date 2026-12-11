@@ -24,7 +24,6 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
-import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspector;
@@ -72,7 +71,7 @@ public final class SlimdeoView {
             }
         });
         checkTools.setOnAction(event -> runCheck(messages.text("status.checkingTools"),
-                () -> describeTools(toolsProbe.inspect()), error -> messages.text("tools.error")));
+                () -> messages.toolsStatus(toolsProbe.inspect()), messages::toolsError));
         convert.setOnAction(event -> chooseConversionFiles(window, target.getValue()));
         cancel.setOnAction(event -> {
             cancel.setDisable(true);
@@ -107,10 +106,6 @@ public final class SlimdeoView {
         outputChooser.getExtensionFilters().setAll(new FileChooser.ExtensionFilter("Matroska (*.mkv)", "*.mkv"));
         File destination = outputChooser.showSaveDialog(window);
         if (destination == null) {
-            return;
-        }
-        if (!destination.getName().toLowerCase(Locale.ROOT).endsWith(".mkv")) {
-            details.setText(messages.text("conversion.error.extension"));
             return;
         }
         runConversion(source.toPath(), destination.toPath(), targetVmaf);
@@ -176,19 +171,6 @@ public final class SlimdeoView {
         actions.setDisable(false);
         cancel.setVisible(false);
         details.setText(text);
-    }
-
-    private String describeTools(EncodingToolStatus tools) {
-        if (!tools.available()) {
-            return messages.text("tools.unavailable");
-        }
-        return String.join("\n",
-                messages.format("tools.svtAv1", availability(tools.svtAv1())),
-                messages.format("tools.vmaf", availability(tools.vmaf())));
-    }
-
-    private String availability(boolean available) {
-        return messages.text(available ? "tools.present" : "tools.missing");
     }
 
     private String describe(VideoInfo video) {

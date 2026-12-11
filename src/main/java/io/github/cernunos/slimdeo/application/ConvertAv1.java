@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
@@ -28,11 +29,13 @@ public final class ConvertAv1 {
     private final Av1Encoder encoder;
     private final Av1Verifier verifier;
     private final ConversionWorkspace workspace;
+    private final EncodingToolsProbe tools;
 
-    public ConvertAv1(Av1Encoder encoder, Av1Verifier verifier, ConversionWorkspace workspace) {
+    public ConvertAv1(Av1Encoder encoder, Av1Verifier verifier, ConversionWorkspace workspace, EncodingToolsProbe tools) {
         this.encoder = encoder;
         this.verifier = verifier;
         this.workspace = workspace;
+        this.tools = tools;
     }
 
     public List<Integer> supportedTargets() {
@@ -50,10 +53,12 @@ public final class ConvertAv1 {
         Path input = source.toAbsolutePath();
         Path output = destination.toAbsolutePath();
         if (output.getFileName() == null || !output.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".mkv")) {
-            throw new IOException("The destination must be a Matroska (.mkv) file.");
+            throw new ConversionPreflightException(Reason.INVALID_DESTINATION);
         }
 
         report(progress, Step.VALIDATING);
+        validateTools();
+        checkCancelled();
         Av1ConversionResult result = null;
         try (Staging staging = workspace.open(input, output)) {
             Duration duration = verifier.validateSource(input, staging.directory());
@@ -73,6 +78,27 @@ public final class ConvertAv1 {
             throw failure;
         }
         return result;
+    }
+
+    private void validateTools() throws ConversionPreflightException, InterruptedException {
+        EncodingToolStatus status;
+        try {
+            status = tools.inspect();
+        } catch (IOException failure) {
+            throw new ConversionPreflightException(Reason.TOOL_CHECK_FAILED, failure);
+        }
+        if (!status.ffmpegAvailable()) {
+            throw new ConversionPreflightException(Reason.FFMPEG_MISSING);
+        }
+        if (status.ffprobeVersion().isEmpty()) {
+            throw new ConversionPreflightException(Reason.FFPROBE_MISSING);
+        }
+        if (!status.svtAv1()) {
+            throw new ConversionPreflightException(Reason.SVT_AV1_MISSING);
+        }
+        if (!status.vmaf()) {
+            throw new ConversionPreflightException(Reason.VMAF_MISSING);
+        }
     }
 
     private int chooseSetting(Path source, Duration duration, Path directory, QualityTarget target)

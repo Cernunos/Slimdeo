@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.Locale;
 import java.util.ResourceBundle;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
@@ -38,6 +40,30 @@ final class Messages {
             return failure.diagnostic().isBlank() ? explanation : explanation + "\n\n" + failure.diagnostic();
         }
         return text("error.unexpected");
+    }
+
+    String toolsStatus(EncodingToolStatus tools) {
+        var lines = new ArrayList<String>();
+        lines.add(format("tools.ffmpegVersion", tools.ffmpegVersion().orElseGet(() -> text("tools.notFound"))));
+        lines.add(format("tools.ffprobeVersion", tools.ffprobeVersion().orElseGet(() -> text("tools.notFound"))));
+        lines.add(format("tools.svtAv1", toolCapability(tools.ffmpegAvailable(), tools.svtAv1())));
+        lines.add(format("tools.vmaf", toolCapability(tools.ffmpegAvailable(), tools.vmaf())));
+        if (!tools.ffmpegAvailable() || tools.ffprobeVersion().isEmpty() || !tools.svtAv1() || !tools.vmaf()) {
+            lines.add("");
+            lines.add(text("tools.setupRequired"));
+        }
+        return String.join("\n", lines);
+    }
+
+    private String toolCapability(boolean checked, boolean available) {
+        if (!checked) {
+            return text("tools.notChecked");
+        }
+        return text(available ? "tools.present" : "tools.missing");
+    }
+
+    String toolsError(Throwable error) {
+        return withDiagnostic(text("preflight.TOOL_CHECK_FAILED"), error);
     }
 
     String conversionResult(Av1ConversionResult result) {
@@ -71,6 +97,13 @@ final class Messages {
     String conversionError(Throwable error) {
         if (error instanceof FileAlreadyExistsException) {
             return text("conversion.error.destinationExists");
+        }
+        if (error instanceof ConversionPreflightException failure) {
+            if (failure.reason() == ConversionPreflightException.Reason.TOOL_CHECK_FAILED
+                    && failure.getCause() != null) {
+                return toolsError(failure.getCause());
+            }
+            return text("preflight." + failure.reason().name());
         }
         if (error instanceof UnsupportedSourceException) {
             return withDiagnostic(text("conversion.error.unsupportedSource"), error);

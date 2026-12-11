@@ -2,18 +2,23 @@
 
 package io.github.cernunos.slimdeo.infrastructure.files;
 
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileStore;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -24,31 +29,48 @@ import java.util.HexFormat;
 public final class LocalConversionWorkspace implements ConversionWorkspace {
     @Override
     public Staging open(Path source, Path destination) throws IOException, InterruptedException {
-        Path requestedDestination = destination.toAbsolutePath();
-        if (requestedDestination.getParent() == null) {
-            throw new IOException("The destination must be a file");
-        }
-        Path parent = requestedDestination.getParent().toRealPath();
-        Path finalPath = parent.resolve(requestedDestination.getFileName());
-        requireAbsent(finalPath);
-
-        Path requestedSource = source.toAbsolutePath();
-        Path sourceFile = requestedSource.toRealPath();
-        SourceFingerprint fingerprint = fingerprint(sourceFile);
         checkInterrupted();
-
-        Path directory = createStagingDirectory(parent);
+        Path finalPath = resolveDestination(destination);
+        requireAbsent(finalPath);
+        Path parent = finalPath.getParent();
+        FileStore volume = checkDestinationSpace(parent);
+        Path directory = createStagingDirectory(parent, volume);
+        DirectoryIdentity identity = readStagingIdentity(directory);
         try {
-            return new LocalStaging(requestedSource, sourceFile, fingerprint, finalPath, directory,
-                    DirectoryIdentity.read(directory));
-        } catch (IOException failure) {
+            probePublication(directory, identity, volume);
+            Path requestedSource = source.toAbsolutePath();
+            Path sourceFile = requestedSource.toRealPath();
+            SourceFingerprint fingerprint = fingerprint(sourceFile);
+            requireAbsent(finalPath);
+            checkInterrupted();
+            return new LocalStaging(requestedSource, sourceFile, fingerprint, finalPath, directory, identity);
+        } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
-                Files.delete(directory);
-            } catch (IOException cleanupFailure) {
+                deleteOwnedDirectory(directory, identity);
+            } catch (IOException | SecurityException cleanupFailure) {
                 failure.addSuppressed(cleanupFailure);
             }
             throw failure;
         }
+    }
+
+    private static Path resolveDestination(Path destination) throws IOException {
+        Path requestedDestination = destination.toAbsolutePath();
+        if (requestedDestination.getParent() == null) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
+        }
+        Path parent;
+        try {
+            parent = requestedDestination.getParent().toRealPath();
+            if (!attributes(parent).isDirectory()) {
+                throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
+            }
+        } catch (ConversionPreflightException failure) {
+            throw failure;
+        } catch (IOException | SecurityException inaccessible) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
+        }
+        return parent.resolve(requestedDestination.getFileName());
     }
 
     private static void requireAbsent(Path destination) throws IOException {
@@ -56,16 +78,92 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             attributes(destination);
         } catch (NoSuchFileException absent) {
             return;
+        } catch (IOException | SecurityException inaccessible) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
         }
         throw new FileAlreadyExistsException(destination.toString());
     }
 
-    private static Path createStagingDirectory(Path parent) throws IOException {
-        if (Files.getFileStore(parent).supportsFileAttributeView("posix")) {
-            return Files.createTempDirectory(parent, ".slimdeo-",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+    private static FileStore checkDestinationSpace(Path parent) throws IOException {
+        try {
+            FileStore volume = Files.getFileStore(parent);
+            requireUsableSpace(volume.getUsableSpace());
+            return volume;
+        } catch (ConversionPreflightException failure) {
+            throw failure;
+        } catch (IOException | SecurityException inaccessible) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
         }
-        return Files.createTempDirectory(parent, ".slimdeo-");
+    }
+
+    static void requireUsableSpace(long usableBytes) throws ConversionPreflightException {
+        // A positive snapshot gives no guarantee about the space a conversion will consume.
+        if (usableBytes == 0) {
+            throw new ConversionPreflightException(Reason.INSUFFICIENT_SPACE);
+        }
+    }
+
+    private static Path createStagingDirectory(Path parent, FileStore volume) throws IOException {
+        try {
+            if (volume.supportsFileAttributeView("posix")) {
+                return Files.createTempDirectory(parent, ".slimdeo-",
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            }
+            return Files.createTempDirectory(parent, ".slimdeo-");
+        } catch (IOException | SecurityException failure) {
+            throw destinationFailure(volume, Reason.DESTINATION_UNAVAILABLE, failure);
+        }
+    }
+
+    private static DirectoryIdentity readStagingIdentity(Path directory) throws IOException {
+        try {
+            return DirectoryIdentity.read(directory);
+        } catch (IOException | SecurityException failure) {
+            // Ownership cannot be established if the new directory has already disappeared or been replaced.
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, failure);
+        }
+    }
+
+    private static void probePublication(Path directory, DirectoryIdentity identity, FileStore volume)
+            throws IOException, InterruptedException {
+        Path file = directory.resolve("publication-probe");
+        Path link = directory.resolve("publication-probe-link");
+        checkInterrupted();
+        try {
+            identity.requireMatch(directory);
+            Files.write(file, new byte[]{0}, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        } catch (ClosedByInterruptException interruptedWrite) {
+            Thread.interrupted();
+            throw new InterruptedException("Destination inspection interrupted");
+        } catch (IOException | SecurityException failure) {
+            throw destinationFailure(volume, Reason.DESTINATION_UNAVAILABLE, failure);
+        }
+
+        try {
+            Files.createLink(link, file);
+        } catch (AccessDeniedException | SecurityException denied) {
+            throw destinationFailure(volume, Reason.DESTINATION_UNAVAILABLE, denied);
+        } catch (IOException | UnsupportedOperationException failure) {
+            throw destinationFailure(volume, Reason.PUBLICATION_UNSUPPORTED, failure);
+        }
+        try {
+            identity.requireMatch(directory);
+            Files.delete(link);
+            Files.delete(file);
+        } catch (IOException | SecurityException failure) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, failure);
+        }
+    }
+
+    private static ConversionPreflightException destinationFailure(FileStore volume, Reason reason, Throwable failure) {
+        try {
+            if (volume.getUsableSpace() == 0) {
+                return new ConversionPreflightException(Reason.INSUFFICIENT_SPACE, failure);
+            }
+        } catch (IOException | SecurityException unavailable) {
+            failure.addSuppressed(unavailable);
+        }
+        return new ConversionPreflightException(reason, failure);
     }
 
     private static BasicFileAttributes attributes(Path path) throws IOException {
@@ -129,6 +227,36 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             Object fileKey = attributes.fileKey();
             return new DirectoryIdentity(fileKey, fileKey == null ? attributes.creationTime() : null);
         }
+
+        void requireMatch(Path directory) throws IOException {
+            if (!equals(read(directory))) {
+                throw new IOException("The conversion staging directory was replaced");
+            }
+        }
+    }
+
+    private static void deleteOwnedDirectory(Path directory, DirectoryIdentity identity) throws IOException {
+        try {
+            identity.requireMatch(directory);
+        } catch (NoSuchFileException alreadyRemoved) {
+            return;
+        }
+        Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes ignored) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path subdirectory, IOException failure) throws IOException {
+                if (failure != null) {
+                    throw failure;
+                }
+                Files.delete(subdirectory);
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private record SourceFingerprint(FileIdentity identity, String sha256) {
@@ -165,37 +293,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
         @Override
         public void close() throws IOException {
-            try {
-                requireOwnedDirectory();
-            } catch (NoSuchFileException alreadyRemoved) {
-                return;
-            }
-            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes ignored) throws IOException {
-                    Files.delete(file);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult postVisitDirectory(Path subdirectory, IOException failure) throws IOException {
-                    if (failure != null) {
-                        throw failure;
-                    }
-                    Files.delete(subdirectory);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        }
-
-        private void requireOwnedDirectory() throws IOException {
-            if (!directoryIdentity.equals(DirectoryIdentity.read(directory))) {
-                throw new IOException("The conversion staging directory was replaced");
-            }
+            deleteOwnedDirectory(directory, directoryIdentity);
         }
 
         private Path requireOwnedCandidate(Path candidate) throws IOException {
-            requireOwnedDirectory();
+            directoryIdentity.requireMatch(directory);
             Path file = candidate.toAbsolutePath();
             if (!directory.equals(file.getParent()) || !attributes(file).isRegularFile()
                     || Files.isSameFile(file, sourceFile)) {
