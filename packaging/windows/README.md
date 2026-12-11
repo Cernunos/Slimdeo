@@ -6,7 +6,7 @@ Le script `package.py` fournit à `jpackage` le fragment `ui.wxf`, les libellés
 
 Depuis la racine du dépôt, lancer `PYTHONPATH=packaging python3 -m unittest windows.test_resources` pour vérifier la génération des deux langues et les ressources du fragment. La compilation et le contrôle de cohérence MSI s’exécutent sous Windows avec WiX.
 
-Sur un bureau Windows interactif sans Slimdeo installé, le script suivant ouvre l’EXE exact, vérifie les libellés de l’accueil et choisit **Annuler**. Il vérifie ensuite la fermeture du paquet, l’empreinte de l’EXE et l’absence d’installation. L’option `-Screenshot` vérifie les couleurs de l’illustration et écrit la capture dans un nouveau PNG. La capture exige que la fenêtre soit visible à l’écran.
+Sur un bureau Windows interactif sans Slimdeo installé, le script suivant ouvre l’EXE exact, vérifie les libellés de l’accueil et choisit **Annuler**. Il vérifie ensuite la fermeture du paquet, l’empreinte de l’EXE et l’absence d’installation. L’option `-Screenshot` vérifie les couleurs de l’illustration et écrit la capture dans un nouveau PNG. Elle demande directement le rendu de la fenêtre à Windows. Si le rendu ne contient pas l’illustration attendue, elle essaie de capturer la fenêtre depuis l’écran.
 
 ```powershell
 powershell.exe -NoProfile -File packaging/windows/qualify_ui.ps1 -Installer C:\recette\Slimdeo-0.1.1.exe -Language fr -Screenshot C:\recette\accueil-slimdeo.png

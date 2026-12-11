@@ -76,9 +76,6 @@ jobs:
           name: private-media-linux
           path: target/private-media
 
-      - name: Restore executable permissions from the artifact
-        run: chmod u+x target/private-media/payload/ffmpeg target/private-media/payload/ffprobe
-
       - name: Prepare DEB tooling and a test display
         run: |
           sudo apt-get update
@@ -89,6 +86,7 @@ jobs:
           # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
           MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
         run: |
+          python3 -m unittest discover -s packaging -p 'test_package.py'
           python3 packaging/package.py --type deb --media-dir target/private-media/payload --output-dir target/beta-build
           python3 _prior/packaging/package.py --type deb --output-dir target/beta-prior
 

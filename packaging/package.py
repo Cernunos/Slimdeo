@@ -96,7 +96,8 @@ def copy_media_bundle(host, media_directory, destination):
         files[key] = (relative, digest)
 
     extension = ".exe" if host == "Windows" else ""
-    for name in (f"ffmpeg{extension}", f"ffprobe{extension}", "BUILD-INFO.txt"):
+    executables = (f"ffmpeg{extension}", f"ffprobe{extension}")
+    for name in (*executables, "BUILD-INFO.txt"):
         entry = files.get(name.casefold())
         if entry is None or entry[0].as_posix() != name:
             raise ValueError(f"Missing {name} in the media bundle manifest")
@@ -114,6 +115,8 @@ def copy_media_bundle(host, media_directory, destination):
         with target.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Media bundle checksum mismatch: {relative}")
+        if host == "Linux" and relative.as_posix() in executables:
+            target.chmod(0o755)
     (destination / manifest.name).write_bytes(manifest_content)
 
 

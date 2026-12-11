@@ -80,28 +80,46 @@ function Invoke-WizardButton($Button) {
     $invoke.Invoke()
 }
 
+function Test-WizardArtwork([Drawing.Bitmap] $Bitmap) {
+    # Sample the navy panel and the mint play mark, independent of OS text rendering.
+    $navy = 0
+    $mint = 0
+    for ($x = [int]($Bitmap.Width * 0.06); $x -lt $Bitmap.Width * 0.29; $x += 4) {
+        for ($y = [int]($Bitmap.Height * 0.20); $y -lt $Bitmap.Height * 0.76; $y += 4) {
+            $color = $Bitmap.GetPixel($x, $y)
+            if ($color.R -lt 65 -and $color.G -lt 95 -and $color.B -gt $color.R + 15) { $navy++ }
+            if ($color.G -gt 175 -and $color.B -gt 150 -and $color.G -gt $color.R + 45) { $mint++ }
+        }
+    }
+    return $navy -ge 24 -and $mint -ge 6
+}
+
 function Save-VerifiedScreenshot($Window, [string] $Output) {
-    $Window.SetFocus()
-    Start-Sleep -Milliseconds 250
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class SlimdeoWizardCapture
+{
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PrintWindow(IntPtr window, IntPtr targetContext, uint flags);
+}
+'@
     $bounds = $Window.Current.BoundingRectangle
+    $handle = [IntPtr] $Window.Current.NativeWindowHandle
     $bitmap = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
     try {
         $graphics = [Drawing.Graphics]::FromImage($bitmap)
         try {
-            $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $bitmap.Size)
-        } finally { $graphics.Dispose() }
-
-        # Sample the navy panel and the mint play mark, independent of OS text rendering.
-        $navy = 0
-        $mint = 0
-        for ($x = [int]($bitmap.Width * 0.06); $x -lt $bitmap.Width * 0.29; $x += 4) {
-            for ($y = [int]($bitmap.Height * 0.20); $y -lt $bitmap.Height * 0.76; $y += 4) {
-                $color = $bitmap.GetPixel($x, $y)
-                if ($color.R -lt 65 -and $color.G -lt 95 -and $color.B -gt $color.R + 15) { $navy++ }
-                if ($color.G -gt 175 -and $color.B -gt 150 -and $color.G -gt $color.R + 45) { $mint++ }
+            $context = $graphics.GetHdc()
+            try { $rendered = [SlimdeoWizardCapture]::PrintWindow($handle, $context, 0) }
+            finally { $graphics.ReleaseHdc($context) }
+            if (-not $rendered -or -not (Test-WizardArtwork $bitmap)) {
+                $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $bitmap.Size)
             }
-        }
-        if ($navy -lt 24 -or $mint -lt 6) { throw 'The captured wizard does not show the Slimdeo artwork.' }
+        } finally { $graphics.Dispose() }
+        if (-not (Test-WizardArtwork $bitmap)) { throw 'The captured wizard does not show the Slimdeo artwork.' }
         $image = [IO.File]::Open([IO.Path]::GetFullPath($Output), [IO.FileMode]::CreateNew)
         try { $bitmap.Save($image, [Drawing.Imaging.ImageFormat]::Png) }
         finally { $image.Dispose() }
