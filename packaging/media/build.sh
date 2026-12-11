@@ -100,6 +100,10 @@ cmake -S "$zlib_source" -B "$stage/zlib-build" -G Ninja "${cmake_target[@]}" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_STATIC=ON -DZLIB_BUILD_TESTING=OFF
 cmake --build "$stage/zlib-build" --parallel "$jobs"
 cmake --install "$stage/zlib-build"
+if [[ $target == windows ]]; then
+    # zlib's static-only MinGW build installs libzs.a while its pkg-config file names libz.
+    sed -i 's/-lz$/-lzs/' "$libraries/lib/pkgconfig/zlib.pc"
+fi
 
 build_library() {
     local name=$1 source=$2
@@ -146,7 +150,7 @@ else
     # depends on a shared compiler runtime would prevent launch on a stock Windows host.
     for binary in "$payload"/*.exe "$payload"/*.dll; do
         imports=$(x86_64-w64-mingw32-objdump -p "$binary")
-        if grep -Eiq 'DLL Name: (libgcc|libstdc\+\+|libwinpthread)' <<< "$imports"; then
+        if grep -Eiq 'DLL Name: (libgcc|libstdc\+\+|libwinpthread|libgomp|zlib1)' <<< "$imports"; then
             die "Unexpected external compiler runtime dependency: $binary"
         fi
     done
