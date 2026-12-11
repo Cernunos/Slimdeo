@@ -178,13 +178,21 @@ public final class SlimdeoView {
     }
 
     private MenuButton journalMenu() {
+        var observed = new MenuItem(messages.text("history.open"));
+        observed.setId("batch-observed-settings");
+        observed.setOnAction(event -> showObservedSettings());
         var export = new MenuItem(messages.text("batch.journal.export"));
         export.setOnAction(event -> exportJournal());
         var purge = new MenuItem(messages.text("batch.journal.purge"));
         purge.setOnAction(event -> purgeJournal());
-        var menu = new MenuButton(messages.text("batch.journal"), null, export, purge);
+        var menu = new MenuButton(messages.text("batch.journal"), null, observed, export, purge);
         menu.setId("batch-journal");
         return menu;
+    }
+
+    private void showObservedSettings() {
+        int target = savedBatch == null ? settings.target() : savedBatch.targetVmaf();
+        new ObservedSettingsDialog(window, messages).show(batch.supportedTargets(), target, batch::observedSettings);
     }
 
     private void setUpSavedControls() {

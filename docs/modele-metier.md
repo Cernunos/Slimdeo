@@ -28,6 +28,14 @@ Le lot enregistré porte une cible commune, les sources et chemins approuvés et
 
 Chaque essai porte la cible, la phase sur extraits ou fichier entier, les versions des outils, le réglage, la durée et les mesures obtenues. Enregistrer aussi les essais refusés, échoués ou interrompus. Lorsque le moteur les connaît, la preuve inclut le modèle VMAF, le nombre d’images, le score, les tailles et les contrôles média. Un essai admissible décrit la qualité et le gain mesurés. L’état de la ligne indique si la publication a abouti.
 
+### Réglages observés
+
+Chaque nouvel essai peut porter l’identité versionnée du réglage FFmpeg. Elle distingue l’encodeur, les variantes UHD et le parallélisme lorsqu’il fait partie de la configuration. Le journal garde le CRF et le preset, le profil déclaré de la source et le choix d’appliquer une LUT. Une évolution du réglage d’encodeur doit faire évoluer cette identité.
+
+Le rapport retient les mesures intégrales exploitables en rendu d’origine. Slimdeo reconfirme l’empreinte de la source avant d’enregistrer ces mesures. Le rapport groupe les essais par caractéristiques déclarées de la vidéo, recette, politique audio, versions FFmpeg et ffprobe et modèle VMAF. Il conserve la première observation intégrale vérifiée d’une même empreinte source pour chaque groupe. Les entrées techniques ignorées et les répétitions sont décomptées. Les anciens essais restent disponibles dans le CSV.
+
+À 95, 97 ou 99 points, la règle de publication évalue la preuve intégrale du réglage. Le rapport affiche le nombre de sources mesurées, le nombre de résultats admissibles et le gain de taille médian de ces résultats. L’admissibilité est mesurée sur le candidat. Une collision tardive peut empêcher sa publication. Le moteur s’arrête au premier résultat admissible dans la recherche actuelle. Les réglages affichés peuvent donc avoir été essayés sur des sources différentes. La qualification des futures stratégies utilise un corpus réservé et des essais comparables.
+
 ## Périmètre des sources et des sorties
 
 - Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo progressive à cadence constante. Le moteur utilise SVT-AV1 pour le 4:2:0 SDR en 8 ou 10 bits et libaom pour le 4:2:2 10 bits. Les formats autorisés couvrent les plages pleine et limitée.
