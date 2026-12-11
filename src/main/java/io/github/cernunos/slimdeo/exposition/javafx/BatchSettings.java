@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.exposition.javafx;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ChoiceBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import io.github.cernunos.slimdeo.application.BatchRequest;
+
+/** Commandes de destination et de qualité, lues ensemble au moment de préparer le plan. */
+final class BatchSettings {
+    private final Messages messages;
+    private final ChoiceBox<Integer> target = new ChoiceBox<>();
+    private final CheckBox preserveStructure = new CheckBox();
+    private final Label outputPath = new Label();
+    private final Button besideSource = new Button();
+    private final TextField suffix = new TextField(BatchRequest.DEFAULT_SUFFIX);
+    private final VBox controls;
+    private Optional<Path> outputDirectory = Optional.empty();
+
+    BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable changed) {
+        this.messages = messages;
+        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets));
+        updateOutputPath();
+        preserveStructure.selectedProperty().addListener((property, previous, next) -> changed.run());
+        suffix.textProperty().addListener((property, previous, next) -> changed.run());
+    }
+
+    VBox control() {
+        return controls;
+    }
+
+    Optional<Path> outputDirectory() {
+        return outputDirectory;
+    }
+
+    boolean preserveStructure() {
+        return outputDirectory.isPresent() && preserveStructure.isSelected();
+    }
+
+    String suffix() {
+        return suffix.getText();
+    }
+
+    int target() {
+        return target.getValue();
+    }
+
+    private HBox outputControls(Supplier<Optional<Path>> chooseOutput, Runnable changed) {
+        var label = new Label(messages.text("batch.outputFolder"));
+        outputPath.setMinWidth(0);
+        outputPath.setMaxWidth(Double.MAX_VALUE);
+        outputPath.getStyleClass().add("output-path");
+        HBox.setHgrow(outputPath, Priority.ALWAYS);
+        var tooltip = new Tooltip();
+        tooltip.textProperty().bind(outputPath.textProperty());
+        outputPath.setTooltip(tooltip);
+
+        var choose = new Button(messages.text("batch.chooseOutput"));
+        choose.setOnAction(event -> chooseOutput.get().ifPresent(path -> {
+            outputDirectory = Optional.of(path);
+            updateOutputPath();
+            changed.run();
+        }));
+        besideSource.setText(messages.text("batch.useSourceFolders"));
+        besideSource.setOnAction(event -> {
+            outputDirectory = Optional.empty();
+            updateOutputPath();
+            changed.run();
+        });
+        var options = new HBox(8, label, outputPath, choose, besideSource);
+        options.setAlignment(Pos.CENTER_LEFT);
+        return options;
+    }
+
+    private FlowPane recipeControls(List<Integer> targets) {
+        target.getItems().setAll(targets);
+        target.getSelectionModel().selectFirst();
+        var targetLabel = new Label(messages.text("conversion.target"));
+        targetLabel.setLabelFor(target);
+        var targetControl = new HBox(8, targetLabel, target);
+        targetControl.setAlignment(Pos.CENTER_LEFT);
+
+        suffix.setId("batch-suffix");
+        suffix.setPrefColumnCount(12);
+        var suffixLabel = new Label(messages.text("batch.suffix"));
+        suffixLabel.setLabelFor(suffix);
+        var nameControl = new HBox(6, suffixLabel, suffix, new Label(".mkv"));
+        nameControl.setAlignment(Pos.CENTER_LEFT);
+
+        preserveStructure.setText(messages.text("batch.preserveStructure"));
+        var options = new FlowPane(18, 8, targetControl, nameControl, preserveStructure);
+        options.setAlignment(Pos.CENTER_LEFT);
+        return options;
+    }
+
+    private void updateOutputPath() {
+        outputPath.setText(outputDirectory.map(Path::toString).orElseGet(() -> messages.text("batch.besideSource")));
+        preserveStructure.setDisable(outputDirectory.isEmpty());
+        besideSource.setDisable(outputDirectory.isEmpty());
+    }
+}

@@ -4,15 +4,21 @@ package io.github.cernunos.slimdeo.exposition.javafx;
 
 import java.math.RoundingMode;
 import java.nio.file.FileAlreadyExistsException;
+import java.text.DecimalFormatSymbols;
 import java.text.MessageFormat;
 import java.text.NumberFormat;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.ResourceBundle;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchImportException;
+import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
@@ -42,6 +48,24 @@ final class Messages {
         return text("error.unexpected");
     }
 
+    String videoInformation(VideoInfo video) {
+        String duration = video.duration().map(this::formatDuration)
+                .orElseGet(() -> text("report.unknownDuration"));
+        String pixels = video.pixelFormat().isBlank() ? text("report.unknownPixelFormat") : video.pixelFormat();
+        return String.join("\n",
+                format("report.codec", video.codec()),
+                format("report.dimensions", Integer.toString(video.width()), Integer.toString(video.height())),
+                format("report.pixelFormat", pixels),
+                format("report.duration", duration),
+                format("report.fileSize", video.fileSizeBytes()));
+    }
+
+    private String formatDuration(Duration duration) {
+        char separator = DecimalFormatSymbols.getInstance(locale).getDecimalSeparator();
+        return String.format(locale, "%d:%02d:%02d%c%03d", duration.toHours(), duration.toMinutesPart(),
+                duration.toSecondsPart(), separator, duration.toMillisPart());
+    }
+
     String toolsStatus(EncodingToolStatus tools) {
         var lines = new ArrayList<String>();
         lines.add(format("tools.ffmpegVersion", tools.ffmpegVersion().orElseGet(() -> text("tools.notFound"))));
@@ -64,6 +88,30 @@ final class Messages {
 
     String toolsError(Throwable error) {
         return withDiagnostic(text("preflight.TOOL_CHECK_FAILED"), error);
+    }
+
+    String batchPreview(BatchPlan plan) {
+        long ready = plan.readyCount();
+        return plan.entries().isEmpty() ? text("batch.noVideos")
+                : format("batch.preview", ready, plan.entries().size() - ready);
+    }
+
+    String batchProblem(BatchPlan.Problem problem) {
+        return text("batch.problem." + problem.name());
+    }
+
+    String batchUpdate(Update update) {
+        return update.step().map(step -> text("conversion.progress." + step.name()))
+                .or(() -> update.result().map(this::conversionResult))
+                .or(() -> update.error().map(this::conversionError))
+                .orElseGet(() -> text("batch.state." + update.state().name()));
+    }
+
+    String preparationError(Throwable error) {
+        if (error instanceof BatchImportException failedImport) {
+            return format("batch.importError", failedImport.directory().toString());
+        }
+        return text("batch.previewError");
     }
 
     String conversionResult(Av1ConversionResult result) {

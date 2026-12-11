@@ -21,13 +21,15 @@ Slimdeo est une application de bureau pour produire des vidéos plus petites et 
 
 | Partie | Responsabilité |
 | --- | --- |
-| `exposition` | Choisir le fichier, afficher l’état et le résultat. Appeler l’application hors du thread JavaFX. Les styles seront dans les ressources CSS de cette partie. |
+| `exposition` | Gérer les imports et les réglages, afficher l’aperçu puis le résultat de chaque ligne. Appeler l’application hors du thread JavaFX. |
 | `application` | Exposer les cas d’usage, porter les contrats de lecture et orchestrer les étapes de conversion. |
 | `domain` | Évaluer les preuves de qualité, de conservation des caractéristiques et de gain de taille. Le système de fichiers applique ensuite les règles de publication. |
 | `infrastructure` | Piloter les outils avec des arguments distincts, traiter les sorties et délais, gérer les temporaires et la publication finale. |
 | `bootstrap` | Assembler les composants et démarrer JavaFX. |
 
 Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose les versions des deux outils et les fonctions d’encodage et de mesure requises. `ConvertAv1` orchestre le contrôle préalable, la sélection des réglages, l’encodage, la vérification et la publication.
+
+`PlanAv1Batch` calcule un aperçu immuable à partir de la demande et des observations du port `BatchFiles`. Le port sépare le scan et les vérifications en lecture seule de la création éventuelle de sous-dossiers au démarrage d’une ligne. `ConvertAv1Batch` diagnostique les outils une fois puis exécute les lignes prêtes dans l’ordre avec le moteur `ConvertAv1`. Une erreur sur une source ou une destination affecte la ligne concernée. L’interruption du traitement courant arrête le lot après nettoyage. Aucun état de lot n’est persisté à ce stade.
 
 **Décision sur Spring Boot.** On assemble les composants par constructeurs dans `bootstrap`. Le démarrage reste lisible et le moteur se teste sans lancer JavaFX. Les performances de conversion se mesurent sur les étapes qui pilotent FFmpeg et AVM, avec l’interface réactive pendant leur exécution. Réexaminer la décision si un service indépendant ou une exigence de configuration justifie un conteneur.
 
@@ -42,6 +44,7 @@ Le [modèle métier](modele-metier.md) décrit les données et les règles qui c
 | Analyse locale | Sélectionner un fichier et afficher les caractéristiques lues dans le rapport XML de `ffprobe`, accessible sur le `PATH`. Signaler un outil absent ou une analyse en échec. Couvrir les cas de lecture et d’erreur par des tests. [Documentation ffprobe](https://ffmpeg.org/ffprobe.html) |
 | Diagnostic AV1 | Interroger le build FFmpeg accessible sur le `PATH` et signaler séparément l’encodeur `libsvtav1` et le filtre `libvmaf`. |
 | Conversion AV1 sûre à 95, 97 ou 99 | Convertir un premier profil d’entrée SDR 4:2:0 à cadence constante. Chercher un réglage sur des extraits, puis mesurer l’ensemble du fichier produit et confirmer la présence des pistes attendues. Publier uniquement si la sortie respecte la cible choisie et réduit la taille totale. Tester chaque cible avec de vrais outils sur Windows et Ubuntu. [FFmpeg et SVT-AV1](https://ffmpeg.org/general.html) · [Calcul de VMAF avec FFmpeg](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md) |
+| Aperçu et traitement d’un lot AV1 | Afficher chaque source, destination et motif de blocage. Revalider les chemins approuvés et traiter les lignes prêtes en séquence. Vérifier la répartition des résultats après un refus, une collision et une annulation. |
 | Choix AV1 ou AV2 | Valider séparément par système l’encodage AV2 par `avmenc`, le décodage, l’assemblage avec les autres pistes et la lecture du fichier obtenu. Exposer AV2 à titre expérimental tant que sa couverture diffère de celle d’AV1. [Spécification AV2 et code de référence](https://av2.aomedia.org/) |
 | Mode « Sans perte vérifié » | Comparer chaque image décodée dans son format de pixels natif, tous plans compris. Contrôler le nombre, l’ordre et la chronologie des images, puis vérifier séparément les pistes et métadonnées annoncées. Afficher le gain de taille obtenu, s’il existe. [FFmpeg framehash](https://ffmpeg.org/ffmpeg-formats.html#framehash) |
 

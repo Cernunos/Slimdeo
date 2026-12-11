@@ -10,7 +10,12 @@ import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchImportException;
+import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
@@ -24,14 +29,14 @@ class MessagesTest {
     void frenchUsesTheFrenchCatalog() {
         var messages = new Messages(Locale.FRENCH);
 
-        assertEquals("Choisir une vidéo…", messages.text("action.chooseVideo"));
+        assertEquals("Analyser une vidéo…", messages.text("action.chooseVideo"));
     }
 
     @Test
     void unsupportedLanguageUsesEnglish() {
         var messages = new Messages(Locale.forLanguageTag("qab"));
 
-        assertEquals("Choose a video…", messages.text("action.chooseVideo"));
+        assertEquals("Inspect a video…", messages.text("action.chooseVideo"));
     }
 
     @Test
@@ -73,6 +78,37 @@ class MessagesTest {
         assertTrue(report.contains("ffprobe  Not found on the PATH"));
         assertTrue(report.contains("VMAF filter (libvmaf)  Missing from this FFmpeg build"));
         assertTrue(report.contains("Install FFmpeg and ffprobe from a build with libsvtav1 and libvmaf."));
+    }
+
+    @Test
+    void explainsEveryBatchProblemAndStateInFrenchAndEnglish() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+
+        for (var problem : Problem.values()) {
+            assertFalse(english.batchProblem(problem).isBlank(), problem.name());
+            assertNotEquals(english.batchProblem(problem), french.batchProblem(problem), problem.name());
+        }
+        for (var state : State.values()) {
+            var key = "batch.state." + state.name();
+            assertFalse(english.text(key).isBlank(), state.name());
+            assertNotEquals(english.text(key), french.text(key), state.name());
+        }
+        var failedImport = new BatchImportException(Path.of("Vacances {2026}"), new IOException("Access denied"));
+        assertTrue(french.preparationError(failedImport).contains("Vacances {2026}"));
+    }
+
+    @Test
+    void batchUpdatesShowThePhaseAndTheReasonForAFailedRow() {
+        var french = new Messages(Locale.FRENCH);
+        var running = new Update(0, State.RUNNING, Optional.of(Step.VERIFYING), Optional.empty(), Optional.empty());
+        var conflict = new Update(1, State.CONFLICT, Optional.empty(), Optional.empty(),
+                Optional.of(new FileAlreadyExistsException("sortie.mkv")));
+        var pending = new Update(2, State.NOT_RUN, Optional.empty(), Optional.empty(), Optional.empty());
+
+        assertEquals("Vérification de la vidéo entière…", french.batchUpdate(running));
+        assertEquals("Cette destination existe déjà. Choisis un nouveau nom de fichier.", french.batchUpdate(conflict));
+        assertEquals("Non lancée", french.batchUpdate(pending));
     }
 
     @Test

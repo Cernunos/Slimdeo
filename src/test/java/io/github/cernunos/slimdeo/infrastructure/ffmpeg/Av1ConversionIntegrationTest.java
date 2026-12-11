@@ -11,11 +11,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
+import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -35,6 +43,83 @@ class Av1ConversionIntegrationTest {
     private static final int FULL_VIDEO_SECONDS = 4;
     @TempDir
     Path directory;
+
+    @Test
+    void previewsAndRunsAFolderBatchWithIndependentResultsAndSafePublication() throws Exception {
+        Path imported = Files.createDirectory(directory.resolve("Vacances"));
+        Path day1 = Files.createDirectory(imported.resolve("Jour 1"));
+        Path day2 = Files.createDirectory(imported.resolve("Jour 2"));
+        Path output = Files.createDirectory(imported.resolve("Exports"));
+        Path previous = Files.writeString(output.resolve("export précédent.mkv"), "Previous export");
+        Path first = Files.move(fixture("fixture.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS),
+                day1.resolve("1 été.mkv"));
+        Path collisionSource = Files.copy(first, day1.resolve("2 collision.mkv"));
+        Path refused = day1.resolve("3 audio seul.mkv");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=48000", "-t", "1", "-c:a", "pcm_s16le", refused.toString()),
+                Duration.ofSeconds(30));
+        Path last = Files.copy(first, day2.resolve(first.getFileName()));
+        byte[] sourceBytes = Files.readAllBytes(first);
+        byte[] refusedBytes = Files.readAllBytes(refused);
+        byte[] existingBytes = {41, 12, 31};
+        Path firstOutput = output.resolve("Jour 1").resolve("1 été-léger.mkv");
+        Path conflictingOutput = output.resolve("Jour 1").resolve("2 collision-léger.mkv");
+        Path refusedOutput = output.resolve("Jour 1").resolve("3 audio seul-léger.mkv");
+        Path lastOutput = output.resolve("Jour 2").resolve("1 été-léger.mkv");
+        var files = new LocalBatchFiles();
+        var request = new BatchRequest(List.of(), List.of(new BatchRequest.Folder(imported, true)),
+                Optional.of(output), true, "-léger");
+
+        var plan = new PlanAv1Batch(files).plan(request);
+
+        assertEquals(4, plan.readyCount());
+        assertEquals(List.of(firstOutput, conflictingOutput, refusedOutput, lastOutput),
+                plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+        assertFalse(Files.exists(firstOutput.getParent()), "Preview must be read-only");
+        assertFalse(Files.exists(lastOutput.getParent()), "Preview must be read-only");
+        var completed = new LinkedHashMap<Path, Update>();
+        new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files).run(plan, 97, update -> {
+            Path source = plan.entries().get(update.index()).source();
+            if (source.equals(collisionSource)
+                    && update.step().filter(step -> step == ConvertAv1.Step.PUBLISHING).isPresent()) {
+                try {
+                    Files.write(conflictingOutput, existingBytes, StandardOpenOption.CREATE_NEW);
+                } catch (IOException error) {
+                    throw new UncheckedIOException(error);
+                }
+            }
+            if (update.state() != State.RUNNING) {
+                completed.put(source, update);
+            }
+        });
+
+        assertEquals(List.of(first, collisionSource, refused, last), List.copyOf(completed.keySet()));
+        assertEquals(List.of(State.PUBLISHED, State.CONFLICT, State.REJECTED, State.PUBLISHED),
+                completed.values().stream().map(Update::state).toList());
+        for (Path source : List.of(first, last)) {
+            var result = completed.get(source).result().orElseThrow();
+            assertEquals(97, result.targetVmaf());
+            assertTrue(Files.size(result.destination()) < sourceBytes.length);
+            var fullVideo = VmafScorer.measure(source, result.destination(), directory, Coverage.FULL_FILE,
+                    Duration.ofMinutes(1));
+            assertEquals(25L * FULL_VIDEO_SECONDS, fullVideo.frameCount());
+            var measured = fullVideo.measurement().score();
+            assertTrue(measured.compareTo(BigDecimal.valueOf(97)) >= 0);
+            assertEquals(0, measured.compareTo(result.vmafScore().orElseThrow()));
+        }
+        for (Path source : List.of(first, collisionSource, last)) {
+            assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        }
+        assertArrayEquals(refusedBytes, Files.readAllBytes(refused));
+        assertArrayEquals(existingBytes, Files.readAllBytes(conflictingOutput));
+        assertEquals("Previous export", Files.readString(previous));
+        assertFalse(Files.exists(refusedOutput));
+        try (var contents = Files.walk(output)) {
+            assertEquals(List.of(output, previous, firstOutput.getParent(), firstOutput, conflictingOutput,
+                            lastOutput.getParent(), lastOutput).stream().sorted().toList(),
+                    contents.sorted().toList());
+        }
+    }
 
     @ParameterizedTest(name = "{0} points VMAF")
     @ValueSource(ints = {95, 97, 99})

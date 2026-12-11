@@ -14,6 +14,13 @@ Exécuter d’abord les tests ciblés, puis `verify`. Consigner les résultats p
 
 La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubuntu 24.04 et Windows Server 2025 avec les archives FFmpeg x86-64 d’une même publication datée. Les empreintes SHA-256 sont vérifiées avant extraction. Les tests AV1 utilisent SVT-AV1 et VMAF sur de vrais médias synthétiques. La CI valide le moteur et la publication sur les systèmes de fichiers des runners. Les tests graphiques et la recette des installateurs ciblent les environnements de bureau.
 
+## Recette du traitement par lot
+
+1. Importer plusieurs fichiers par le sélecteur puis un dossier avec et sans sous-dossiers. Tester également le dépôt de fichiers et de dossiers. Utiliser des noms accentués et un fichier présent dans deux imports.
+2. Comparer les destinations proposées avec et sans dossier de sortie commun, puis avec la conservation des sous-dossiers. Placer un fichier existant et deux propositions de même nom. Vérifier les motifs affichés et l’absence de création de dossier pendant l’aperçu.
+3. Lancer les lignes prêtes. Intercaler une source non prise en charge entre deux sources valides et provoquer la création d’un fichier à une destination pendant son encodage. Vérifier les résultats par ligne, le score sur vidéo entière, le gain de taille et les octets des originaux et de la destination concurrente.
+4. Interrompre un lot ayant déjà publié une sortie et vérifier le résultat de la ligne interrompue, des suivantes et de la sortie publiée. Répéter la recette d’interface en français et en anglais.
+
 ## Construction et désinstallation
 
 - **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.

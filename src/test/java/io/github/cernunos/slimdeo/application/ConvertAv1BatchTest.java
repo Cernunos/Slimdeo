@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ConvertAv1BatchTest {
+    @Test
+    void checksToolsOnceAndProcessesOnlyReadyRowsInPlanOrder() {
+        var fixture = new Fixture();
+        Entry first = fixture.entry("first");
+        Entry blocked = new Entry(first.source(), first.sourceIdentity(), first.outputRoot(), first.destination(),
+                Optional.of(BatchPlan.Problem.DUPLICATE_SOURCE));
+        Entry last = fixture.entry("last");
+
+        fixture.runner().run(new BatchPlan(List.of(first, blocked, last)), 97, fixture.updates::add);
+
+        assertEquals(1, fixture.toolChecks);
+        assertEquals(List.of(first.source(), last.source()), fixture.published);
+        assertEquals(List.of(0, 2), fixture.terminalUpdates().stream().map(Update::index).toList());
+        assertTrue(fixture.terminalUpdates().stream().allMatch(update ->
+                update.state() == State.PUBLISHED && update.result().orElseThrow().targetVmaf() == 97));
+    }
+
+    @Test
+    void aReplacedSourceFailsBeforePreparingItsDestinationAndTheBatchContinues() {
+        var fixture = new Fixture();
+        Entry changed = fixture.entry("changed");
+        Entry last = fixture.entry("last");
+        fixture.identities.put(changed.source(), fixture.identity(changed.source(), 2_000));
+
+        fixture.runner().run(new BatchPlan(List.of(changed, last)), 95, fixture.updates::add);
+
+        assertEquals(List.of(last.destination().orElseThrow()), fixture.prepared);
+        assertEquals(List.of(State.FAILED, State.PUBLISHED), fixture.terminalStates());
+        var failure = assertInstanceOf(ConversionPreflightException.class,
+                fixture.terminalUpdates().getFirst().error().orElseThrow());
+        assertEquals(Reason.SOURCE_CHANGED, failure.reason());
+    }
+
+    @Test
+    void aMissingToolFailsAllReadyRowsWithoutPreparingAnOutput() {
+        var fixture = new Fixture();
+        var plan = new BatchPlan(List.of(fixture.entry("first"), fixture.entry("last")));
+        fixture.toolsAvailable = false;
+
+        fixture.runner().run(plan, 95, fixture.updates::add);
+
+        assertEquals(1, fixture.toolChecks);
+        assertTrue(fixture.prepared.isEmpty());
+        assertTrue(fixture.published.isEmpty());
+        assertEquals(List.of(State.FAILED, State.FAILED), fixture.terminalStates());
+        for (Update update : fixture.terminalUpdates()) {
+            var failure = assertInstanceOf(ConversionPreflightException.class, update.error().orElseThrow());
+            assertEquals(Reason.FFMPEG_MISSING, failure.reason());
+        }
+    }
+
+    @Test
+    void stoppingDuringAConversionLeavesLaterRowsUnstarted() {
+        var fixture = new Fixture();
+        Entry first = fixture.entry("first");
+        Entry last = fixture.entry("last");
+        try {
+            fixture.runner().run(new BatchPlan(List.of(first, last)), 95, update -> {
+                fixture.updates.add(update);
+                if (update.step().filter(step -> step == ConvertAv1.Step.VERIFYING).isPresent()) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertEquals(List.of(State.INTERRUPTED, State.NOT_RUN), fixture.terminalStates());
+        assertEquals(List.of(first.destination().orElseThrow()), fixture.prepared);
+        assertTrue(fixture.published.isEmpty());
+        assertEquals(List.of(first.source()), fixture.closed);
+    }
+
+    @Test
+    void stoppingAfterPublicationKeepsItsResultAndLeavesLaterRowsUnstarted() {
+        var fixture = new Fixture();
+        Entry first = fixture.entry("first");
+        Entry last = fixture.entry("last");
+        fixture.interruptAfterPublication = true;
+        try {
+            fixture.runner().run(new BatchPlan(List.of(first, last)), 95, fixture.updates::add);
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertEquals(List.of(State.PUBLISHED, State.NOT_RUN), fixture.terminalStates());
+        assertEquals(List.of(first.source()), fixture.published);
+        assertEquals(List.of(first.destination().orElseThrow()), fixture.prepared);
+    }
+
+    @Test
+    void refusesAnUnknownTargetBeforeTheBatchCanChangeAnyFile() {
+        var fixture = new Fixture();
+        var plan = new BatchPlan(List.of(fixture.entry("only")));
+
+        assertThrows(IllegalArgumentException.class, () -> fixture.runner().run(plan, 96, fixture.updates::add));
+
+        assertEquals(0, fixture.toolChecks);
+        assertTrue(fixture.prepared.isEmpty());
+        assertTrue(fixture.updates.isEmpty());
+    }
+
+    private static final class Fixture implements BatchFiles, Av1Encoder, Av1Verifier, ConversionWorkspace, Staging {
+        private final Path outputRoot = Path.of("batch-output").toAbsolutePath();
+        private final HashMap<Path, FileIdentity> identities = new HashMap<>();
+        private final List<Update> updates = new ArrayList<>();
+        private final List<Path> prepared = new ArrayList<>();
+        private final List<Path> published = new ArrayList<>();
+        private final List<Path> closed = new ArrayList<>();
+        private int toolChecks;
+        private boolean toolsAvailable = true;
+        private boolean interruptAfterPublication;
+        private Path currentSource;
+
+        Entry entry(String name) {
+            Path source = Path.of(name + ".mkv").toAbsolutePath();
+            FileIdentity identity = identity(source, 1_000);
+            identities.put(source, identity);
+            return new Entry(source, Optional.of(identity), Optional.of(outputRoot),
+                    Optional.of(outputRoot.resolve(name + "-av1.mkv")), Optional.empty());
+        }
+
+        FileIdentity identity(Path source, long size) {
+            return new FileIdentity(source, Optional.empty(), size, Instant.EPOCH, Instant.EPOCH);
+        }
+
+        ConvertAv1Batch runner() {
+            return new ConvertAv1Batch(new ConvertAv1(this, this, this, () -> {
+                toolChecks++;
+                var version = toolsAvailable ? Optional.of("8.1.4") : Optional.<String>empty();
+                return new EncodingToolStatus(version, version, toolsAvailable, toolsAvailable);
+            }), this);
+        }
+
+        List<Update> terminalUpdates() {
+            return updates.stream().filter(update -> update.state() != State.RUNNING).toList();
+        }
+
+        List<State> terminalStates() {
+            return terminalUpdates().stream().map(Update::state).toList();
+        }
+
+        @Override
+        public List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot) {
+            throw new AssertionError("Running a frozen plan must not scan for more files");
+        }
+
+        @Override
+        public boolean isImportDirectory(Path input) {
+            throw new AssertionError("Running a frozen plan must not inspect new imports");
+        }
+
+        @Override
+        public Optional<FileIdentity> sourceIdentity(Path source) {
+            return Optional.ofNullable(identities.get(source));
+        }
+
+        @Override
+        public OutputStatus inspectOutput(Path root, Path destination) {
+            throw new AssertionError("Preparing the destination rechecks availability");
+        }
+
+        @Override
+        public void prepareOutput(Path root, Path destination) {
+            assertEquals(outputRoot, root);
+            prepared.add(destination);
+        }
+
+        @Override
+        public Staging open(Path source, Path destination) {
+            currentSource = source;
+            return this;
+        }
+
+        @Override
+        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+            return BigDecimal.valueOf(99);
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf) {
+        }
+
+        @Override
+        public Duration validateSource(Path source, Path workDirectory) {
+            return Duration.ofSeconds(2);
+        }
+
+        @Override
+        public PublicationEvidence verify(Path source, Path candidate, Path directory) {
+            var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
+            for (MediaCheck check : MediaCheck.values()) {
+                checks.put(check, CheckResult.PASSED);
+            }
+            var measurement = new VmafMeasurement("vmaf", "0.6.1", BigDecimal.valueOf(99), Coverage.FULL_FILE);
+            return new PublicationEvidence(1_000, 800, Optional.of(measurement), checks);
+        }
+
+        @Override
+        public Path directory() {
+            return outputRoot.resolve("work");
+        }
+
+        @Override
+        public void checkSource() {
+        }
+
+        @Override
+        public void publish(Path candidate) {
+            published.add(currentSource);
+            if (interruptAfterPublication) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        @Override
+        public void discard(Path candidate) {
+            throw new AssertionError("The first candidate qualifies");
+        }
+
+        @Override
+        public void close() {
+            closed.add(currentSource);
+        }
+    }
+}

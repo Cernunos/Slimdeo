@@ -38,8 +38,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         DirectoryIdentity identity = readStagingIdentity(directory);
         try {
             probePublication(directory, identity, volume);
-            Path requestedSource = source.toAbsolutePath();
+            Path requestedSource = source.toAbsolutePath().normalize();
             Path sourceFile = requestedSource.toRealPath();
+            if (!requestedSource.equals(sourceFile)) {
+                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+            }
             SourceFingerprint fingerprint = fingerprint(sourceFile);
             requireAbsent(finalPath);
             checkInterrupted();
@@ -55,13 +58,13 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
     }
 
     private static Path resolveDestination(Path destination) throws IOException {
-        Path requestedDestination = destination.toAbsolutePath();
+        Path requestedDestination = destination.toAbsolutePath().normalize();
         if (requestedDestination.getParent() == null) {
             throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
         }
         Path parent;
         try {
-            parent = requestedDestination.getParent().toRealPath();
+            parent = requireUnredirectedParent(requestedDestination);
             if (!attributes(parent).isDirectory()) {
                 throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
             }
@@ -71,6 +74,14 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
         }
         return parent.resolve(requestedDestination.getFileName());
+    }
+
+    private static Path requireUnredirectedParent(Path destination) throws IOException {
+        Path parent = destination.getParent();
+        if (!parent.equals(parent.toRealPath())) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
+        }
+        return parent;
     }
 
     private static void requireAbsent(Path destination) throws IOException {
@@ -275,6 +286,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         @Override
         public void publish(Path candidate) throws IOException {
             Path file = requireOwnedCandidate(candidate);
+            requireUnredirectedParent(destination);
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Conversion interrupted before publication");
             }

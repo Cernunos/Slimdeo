@@ -11,15 +11,17 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 - Convert a supported local video to AV1 in a Matroska (`.mkv`) file. Choose a target of **95**, **97** or **99** VMAF points. Slimdeo selects an encoder setting and publishes the output only if it is smaller, meets the selected target on the entire video and passes the media checks.
 - Use the interface in English or French. A translation can be contributed as a single UTF-8 properties file.
 
-## Convert a video
+## Convert one or more videos
 
-1. Select a **VMAF target**. The default is **95**. A higher target can require more encoding work and leave less room for file size savings.
-2. Select **Convert to AV1**, choose the source, then choose a new `.mkv` filename. Slimdeo checks the tools and output location before encoding. You can also run **Check AV1 tools** at any time to see the version and features detected.
-3. Wait for Slimdeo to test settings, encode and verify the full output. The result shows the chosen target, the measured score when available, the file sizes and the outcome.
+1. Add one or more files, add a folder, or drop files and folders onto the list. Folder import finds MP4, MOV, Matroska and WebM files. Turn on subfolder scanning before adding a folder to include its descendants.
+2. Select a **VMAF target**. The default is **95**. Files are saved beside their sources by default. You can choose a shared output folder and keep the subfolders of each imported folder. Slimdeo appends `-av1` to each base name by default and lets you change the suffix. The output extension is `.mkv`.
+3. Review the proposed paths and resolve any names that collide. The preview creates no folders or files. Starting the batch processes the ready rows one at a time. Each row shows its own progress and result, with the score and file sizes when available. You can stop the batch and keep the results already published.
+
+The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from a snapshot when you start the batch. Files you add to the folder later can be picked up by updating the import. The list and the results are held in memory for the session.
 
 The first profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in an MP4, MOV, Matroska or WebM file, with up to one audio track copied as-is. Inputs with other tracks, chapters, HDR, interlacing or variable frame rate are out of scope. An audio track is accepted only when its encoded packets and timing can be preserved in the output container. This can rule out some MP4 files with AAC priming information that is changed during remuxing.
 
-Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding. AV2 and the installers are upcoming milestones.
+Slimdeo checks the FFmpeg tools at the start of the batch and validates each ready row before encoding. **Check AV1 tools** shows the versions and features detected. Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding. AV2 and the installers are upcoming milestones.
 
 ## Run from source
 
