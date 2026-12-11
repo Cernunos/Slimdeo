@@ -6,11 +6,13 @@ import java.io.IOException;
 import java.io.Serial;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 public final class UnsupportedSourceException extends IOException {
     @Serial
     private static final long serialVersionUID = 1L;
     private static final String ISSUE = "UNSUPPORTED_SOURCE";
+    private static final Pattern PIXEL_FORMAT_NAME = Pattern.compile("[a-z0-9_]{1,48}");
 
     public enum Reason {
         UNKNOWN,
@@ -35,18 +37,38 @@ public final class UnsupportedSourceException extends IOException {
     }
 
     private final Reason reason;
+    private final String detectedPixelFormat;
 
     public UnsupportedSourceException(String message) {
         this(Reason.UNKNOWN, message);
     }
 
     public UnsupportedSourceException(Reason reason, String message) {
+        this(reason, message, null);
+    }
+
+    private UnsupportedSourceException(Reason reason, String message, String detectedPixelFormat) {
         super(message);
         this.reason = Objects.requireNonNull(reason);
+        this.detectedPixelFormat = detectedPixelFormat;
+    }
+
+    public static UnsupportedSourceException forPixelFormat(String reportedFormat) {
+        return new UnsupportedSourceException(Reason.UNSUPPORTED_PIXEL_FORMAT,
+                "The input pixel format is outside the qualified profile.",
+                Optional.ofNullable(reportedFormat).filter(UnsupportedSourceException::isPixelFormatName).orElse(null));
+    }
+
+    static boolean isPixelFormatName(String value) {
+        return PIXEL_FORMAT_NAME.matcher(value).matches();
     }
 
     public Reason reason() {
         return reason;
+    }
+
+    public Optional<String> detectedPixelFormat() {
+        return Optional.ofNullable(detectedPixelFormat);
     }
 
     String issueCode() {

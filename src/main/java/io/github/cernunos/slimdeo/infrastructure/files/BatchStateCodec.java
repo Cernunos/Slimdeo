@@ -136,6 +136,7 @@ final class BatchStateCodec {
         putOptional(data, prefix + "sourceSha256", row.sourceSha256());
         putOptional(data, prefix + "outputSha256", row.outputSha256());
         putOptional(data, prefix + "issue", row.issue());
+        putOptional(data, prefix + "detectedPixelFormat", row.detectedPixelFormat());
         row.result().ifPresent(result -> {
             put(data, prefix + "result.path", result.destination());
             put(data, prefix + "result.target", result.targetVmaf());
@@ -168,7 +169,8 @@ final class BatchStateCodec {
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
-                optional(data, prefix + "issue", Function.identity()));
+                optional(data, prefix + "issue", Function.identity()),
+                optional(data, prefix + "detectedPixelFormat", Function.identity()));
     }
 
     private static List<StageCost> readCosts(Properties data, String prefix) {

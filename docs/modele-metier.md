@@ -34,6 +34,8 @@ Chaque essai porte la cible, la phase sur extraits ou fichier entier, les versio
 - Sortie AV1 dans Matroska, mêmes dimensions, représentation couleur et chronologie. Recherche de réglage sur des extraits suivie d’une vérification du fichier entier après assemblage.
 - Refuser les entrées hors périmètre avec une raison explicite. Les vidéos HDR, entrelacées, à cadence variable, dans un autre format de pixels, les pistes multiples et les sous-titres seront traités dans des incréments qualifiés. Déclarer les métadonnées contrôlées avant d’étendre le périmètre.
 
+Si FFprobe relève un format de pixels hors du périmètre qualifié, Slimdeo affiche son nom dans le refus d’analyse ou de conversion. Le lot enregistré conserve ce nom lorsqu’il est disponible.
+
 Le lot conserve la politique audio approuvée. La copie conserve le codec, les paquets et leur chronologie. Le mode automatique traite l’AAC pris en charge en FLAC et utilise la copie pour les autres codecs lorsque la vérification aboutit. En mode PCM, la sortie est du PCM signé 24 bits mono ou stéréo. En mode FLAC, la comparaison porte aussi sur le PCM signé 24 bits et la disposition de canaux jusqu’au 7.1 pour les configurations connues. Passer d’un PCM entier d’au plus 24 bits à cette référence conserve les échantillons. Pour l’AAC, la référence utilise le signal décodé et la longueur effectivement présentée. Une conversion qui saturerait le signal AAC est refusée.
 
 ## Choix automatique du réglage
