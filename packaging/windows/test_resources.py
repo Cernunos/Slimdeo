@@ -50,7 +50,7 @@ class InstallerResourcesTest(unittest.TestCase):
 
             artwork = Path(wizard.find(".//w:Binary[@Id='SlimdeoArtwork']", wix).attrib["SourceFile"])
             language_detector = wizard.find(".//w:Binary[@Id='SlimdeoLanguageDetector']", wix)
-            self.assertEqual(str(detector).replace("$", "$$"), language_detector.attrib["SourceFile"])
+            self.assertEqual(str(detector.resolve()).replace("$", "$$"), language_detector.attrib["SourceFile"])
             self.assertEqual(resources / "slimdeo-install.bmp", artwork)
             self.assert_bitmap(artwork, 260, 472)
             self.assert_bitmap(resources / "slimdeo-files-in-use.bmp", 493, 58)
