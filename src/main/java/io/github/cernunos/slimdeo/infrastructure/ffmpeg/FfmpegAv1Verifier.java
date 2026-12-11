@@ -215,7 +215,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 original.audio().orElseThrow(), converted.audio().orElseThrow(), requestedAudio)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
-        if (!cameraArchiveMatches(source, workDirectory, original.camera(), converted.attachment(), lutApplied)) {
+        if (!cameraArchiveMatches(source, workDirectory, original.camera(), converted.attachments(), lutApplied)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
 
@@ -242,16 +242,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     }
 
     private static boolean cameraArchiveMatches(Path source, Path directory, FfmpegCameraTracks.Metadata camera,
-                                                Optional<Row> attachment, boolean lutApplied)
+                                                List<Row> attachments, boolean lutApplied)
             throws IOException, InterruptedException {
         if (!camera.needsArchive(lutApplied)) {
-            return attachment.isEmpty();
+            return attachments.isEmpty();
         }
-        if (attachment.isEmpty() || attachment.orElseThrow().field("extradata_hash").isBlank()) {
+        if (attachments.isEmpty()) {
             return false;
         }
-        return FfmpegCameraTracks.expectedArchiveHash(source, directory)
-                .equals(attachment.orElseThrow().field("extradata_hash"));
+        var actual = attachments.stream().map(row -> new CameraArchiveParts.Signature(
+                FfmpegCameraTracks.tag(row, "filename").orElse(""),
+                FfmpegCameraTracks.tag(row, "mimetype").orElse(""), row.field("extradata_hash"))).toList();
+        return FfmpegCameraTracks.expectedArchiveParts(source, directory).equals(actual);
     }
 
     private static Tracks readTracks(Path input, Path directory, boolean output) throws IOException, InterruptedException {
@@ -260,7 +262,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Row video = null;
         Row audio = null;
         Row container = null;
-        Row attachment = null;
+        var attachments = new ArrayList<Row>();
         var cameraTracks = new ArrayList<Row>();
         try (var rows = new ProbeRows(metadata, "stream", "chapter", "format")) {
             for (Row row; (row = rows.next()) != null; ) {
@@ -284,8 +286,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     audio = row;
                 } else if (!output && FfmpegCameraTracks.supportedTrack(row)) {
                     cameraTracks.add(row);
-                } else if (output && attachment == null && FfmpegCameraTracks.knownAttachment(row)) {
-                    attachment = row;
+                } else if (output && FfmpegCameraTracks.knownAttachment(row)) {
+                    attachments.add(row);
                 } else {
                     throw unsupportedTrack(row);
                 }
@@ -295,8 +297,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
         }
         boolean matroska = container != null && container.field("format_name").startsWith("matroska");
-        var camera = FfmpegCameraTracks.metadata(video, container, cameraTracks);
-        return new Tracks(video, Optional.ofNullable(audio), matroska, camera, Optional.ofNullable(attachment));
+        var camera = output ? FfmpegCameraTracks.metadata(video, container, cameraTracks)
+                : FfmpegCameraTracks.sourceMetadata(input, video, container, cameraTracks);
+        return new Tracks(video, Optional.ofNullable(audio), matroska, camera, List.copyOf(attachments));
     }
 
     private static UnsupportedSourceException unsupportedTrack(Row row) {
@@ -517,7 +520,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }
 
     private record Tracks(Row video, Optional<Row> audio, boolean matroska, FfmpegCameraTracks.Metadata camera,
-                          Optional<Row> attachment) { }
+                          List<Row> attachments) { }
 
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount) { }
 

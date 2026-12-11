@@ -214,15 +214,18 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         addEncodingOptions(command, format, crf);
         addPictureOptions(command, format, lut);
         command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
-        if (includeCameraTracks) {
-            FfmpegCameraTracks.addOutputOptions(command, source, output.getParent(), lut.isPresent());
-        }
+        List<Path> cameraFiles = includeCameraTracks
+                ? FfmpegCameraTracks.addOutputOptions(command, source, output.getParent(), lut.isPresent())
+                : List.of();
         command.addAll(List.of("-f", "matroska", output.toString()));
         Path directory = lut.map(FfmpegLut::directory).orElseGet(output::getParent);
         if (encodedFrames == null) {
             MediaCommands.run(directory, command, timeout);
         } else {
             MediaCommands.runReportingFrames(directory, command, timeout, encodedFrames);
+        }
+        for (Path cameraFile : cameraFiles) {
+            Files.deleteIfExists(cameraFile);
         }
     }
 

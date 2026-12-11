@@ -8,14 +8,10 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,9 +27,6 @@ import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Preserves camera data that has no native Matroska track as a checked archival attachment. */
 final class FfmpegCameraTracks {
-    static final String ATTACHMENT_NAME = "slimdeo-camera-data.zip";
-    static final String ATTACHMENT_TYPE = "application/zip";
-    private static final long MAX_ATTACHMENT_BYTES = 64L * 1024 * 1024;
     private static final Duration METADATA_TIMEOUT = Duration.ofMinutes(2);
     private static final Duration DATA_TIMEOUT = Duration.ofHours(2);
     private static final Pattern SMPTE_START = Pattern.compile("[0-9]{2}:[0-5][0-9]:[0-5][0-9][:;][0-9]{2}");
@@ -75,8 +68,7 @@ final class FfmpegCameraTracks {
 
     static boolean knownAttachment(Row row) {
         return "attachment".equals(row.field("codec_type"))
-                && tag(row, "filename").equals(Optional.of(ATTACHMENT_NAME))
-                && tag(row, "mimetype").equals(Optional.of(ATTACHMENT_TYPE));
+                && CameraArchiveParts.known(tag(row, "filename").orElse(""), tag(row, "mimetype").orElse(""));
     }
 
     static Metadata metadata(Row video, Row container, List<Row> tracks) throws UnsupportedSourceException {
@@ -104,7 +96,25 @@ final class FfmpegCameraTracks {
         return new Metadata(List.copyOf(tracks), timecode, captureTags(video), captureTags(container));
     }
 
-    static void addOutputOptions(List<String> command, Path source, Path directory, boolean lutApplied)
+    static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks) throws IOException {
+        return withSonyCaptureTags(metadata(video, container, tracks), sonyMetadata(source, tracks));
+    }
+
+    private static Optional<SonyNonRealtimeMetadata> sonyMetadata(Path source, List<Row> tracks) throws IOException {
+        return tracks.stream().anyMatch(row -> "rtmd".equals(row.field("codec_tag_string")))
+                ? SonyNonRealtimeMetadata.read(source) : Optional.empty();
+    }
+
+    private static Metadata withSonyCaptureTags(Metadata metadata, Optional<SonyNonRealtimeMetadata> sony) {
+        if (sony.isEmpty()) {
+            return metadata;
+        }
+        var tags = new HashMap<>(metadata.containerTags());
+        sony.orElseThrow().captureTags().forEach(tags::putIfAbsent);
+        return new Metadata(metadata.tracks(), metadata.timecode(), metadata.videoTags(), Map.copyOf(tags));
+    }
+
+    static List<Path> addOutputOptions(List<String> command, Path source, Path directory, boolean lutApplied)
             throws IOException, InterruptedException {
         var report = readMetadata(source, directory);
         var metadata = report.metadata();
@@ -112,13 +122,23 @@ final class FfmpegCameraTracks {
         if (lutApplied) {
             clearRenderingTags(command, "-metadata:s:v:0", metadata.videoTags().keySet());
             clearRenderingTags(command, "-metadata:g", metadata.containerTags().keySet());
+        } else if (report.sony().isPresent()) {
+            // These capture tags are declared by Sony's metadata box and may be absent from ffprobe's tags.
+            for (String name : report.sony().orElseThrow().captureTags().keySet()) {
+                command.addAll(List.of("-metadata:g", name + "=" + metadata.containerTags().get(name)));
+            }
         }
-        if (metadata.needsArchive(lutApplied)) {
-            Path archive = archive(source, directory, report);
-            command.addAll(List.of("-attach", archive.toAbsolutePath().toString(),
-                    "-metadata:s:t:0", "filename=" + ATTACHMENT_NAME,
-                    "-metadata:s:t:0", "mimetype=" + ATTACHMENT_TYPE));
+        if (!metadata.needsArchive(lutApplied)) {
+            return List.of();
         }
+        var parts = CameraArchiveParts.materialize(archive(source, directory, report));
+        for (int index = 0; index < parts.size(); index++) {
+            var part = parts.get(index);
+            String stream = "-metadata:s:t:" + index;
+            command.addAll(List.of("-attach", part.path().toAbsolutePath().toString(),
+                    stream, "filename=" + part.name(), stream, "mimetype=" + part.mimeType()));
+        }
+        return parts.stream().map(CameraArchiveParts.Part::path).toList();
     }
 
     private static void clearRenderingTags(List<String> command, String option, Set<String> names)
@@ -132,16 +152,11 @@ final class FfmpegCameraTracks {
         }
     }
 
-    static String expectedArchiveHash(Path source, Path directory) throws IOException, InterruptedException {
+    static List<CameraArchiveParts.Signature> expectedArchiveParts(Path source, Path directory)
+            throws IOException, InterruptedException {
         Path attachment = archive(source, directory, readMetadata(source, directory));
-        try (var input = new DigestInputStream(Files.newInputStream(attachment), sha256())) {
-            byte[] buffer = new byte[64 * 1024];
-            while (input.read(buffer) != -1) {
-                if (Thread.interrupted()) {
-                    throw new InterruptedException("Camera metadata verification cancelled");
-                }
-            }
-            return "SHA256:" + HexFormat.of().formatHex(input.getMessageDigest().digest());
+        try {
+            return CameraArchiveParts.signatures(attachment);
         } finally {
             Files.deleteIfExists(attachment);
         }
@@ -165,7 +180,8 @@ final class FfmpegCameraTracks {
                 }
             }
         }
-        return new SourceReport(report, metadata(video, container, tracks));
+        var sony = sonyMetadata(source, tracks);
+        return new SourceReport(report, withSonyCaptureTags(metadata(video, container, tracks), sony), sony);
     }
 
     private static Path archive(Path source, Path directory, SourceReport report) throws IOException, InterruptedException {
@@ -183,6 +199,9 @@ final class FfmpegCameraTracks {
                 addEntry(zip, "source-metadata.xml");
                 zip.write(report.xml().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
+                if (report.sony().isPresent()) {
+                    report.sony().orElseThrow().addTo(zip);
+                }
                 if (!tracks.isEmpty()) {
                     addEntry(zip, "data-tracks.xml");
                     try (var input = Files.newInputStream(data)) {
@@ -196,10 +215,6 @@ final class FfmpegCameraTracks {
                     }
                     zip.closeEntry();
                 }
-            }
-            if (Files.size(attachment) > MAX_ATTACHMENT_BYTES) {
-                throw new UnsupportedSourceException(Reason.CAMERA_METADATA_TRACK,
-                        "The compressed camera metadata exceeds the Matroska attachment limit.");
             }
             complete = true;
             return attachment;
@@ -224,7 +239,7 @@ final class FfmpegCameraTracks {
         }
         var reported = new HashMap<Long, String>();
         var packetTracks = new HashSet<Long>();
-        try (var rows = new ProbeRows(data, "stream", "packet")) {
+        try (var rows = ProbeRows.cameraPacketReport(data)) {
             for (Row row; (row = rows.next()) != null; ) {
                 if (row.name().equals("stream")) {
                     reported.put(row.number("index"), row.field("codec_tag_string"));
@@ -295,13 +310,5 @@ final class FfmpegCameraTracks {
                 .map(Map.Entry::getValue).filter(value -> !value.isBlank()).findFirst();
     }
 
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException("SHA-256 is required by Java", unavailable);
-        }
-    }
-
-    private record SourceReport(String xml, Metadata metadata) { }
+    private record SourceReport(String xml, Metadata metadata, Optional<SonyNonRealtimeMetadata> sony) { }
 }

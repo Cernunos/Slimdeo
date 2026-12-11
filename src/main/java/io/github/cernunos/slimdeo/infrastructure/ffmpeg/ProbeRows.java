@@ -18,6 +18,7 @@ import javax.xml.stream.XMLStreamReader;
 
 /** Reads ffprobe XML one frame or packet at a time, independently of video length. */
 final class ProbeRows implements AutoCloseable {
+    private static final int CAMERA_PACKET_XML_LIMIT = 1024 * 1024;
     record Row(String name, Map<String, String> fields, Map<String, String> disposition, Map<String, String> tags,
                List<Map<String, String>> sideData) {
         String field(String key) {
@@ -45,20 +46,30 @@ final class ProbeRows implements AutoCloseable {
     private final Set<String> names;
 
     ProbeRows(Path file, String... names) throws IOException {
-        this(Files.newBufferedReader(file), Set.of(names));
+        this(Files.newBufferedReader(file), Set.of(names), 0);
     }
 
     ProbeRows(String report, String... names) throws IOException {
-        this(new StringReader(report), Set.of(names));
+        this(new StringReader(report), Set.of(names), 0);
     }
 
-    private ProbeRows(Reader input, Set<String> names) throws IOException {
+    static ProbeRows cameraPacketReport(Path file) throws IOException {
+        int reportBytes = Math.toIntExact(Math.min(Files.size(file), Integer.MAX_VALUE));
+        return new ProbeRows(Files.newBufferedReader(file), Set.of("stream", "packet"), reportBytes);
+    }
+
+    private ProbeRows(Reader input, Set<String> names, int trustedCameraReportBytes) throws IOException {
         this.input = input;
         this.names = names;
         try {
             var factory = XMLInputFactory.newDefaultFactory();
             factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
             factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            if (trustedCameraReportBytes > 0) {
+                // FFprobe puts the hex and escaped ASCII dump of each camera packet into one attribute.
+                factory.setProperty("jdk.xml.maxGeneralEntitySizeLimit", Integer.toString(CAMERA_PACKET_XML_LIMIT));
+                factory.setProperty("jdk.xml.totalEntitySizeLimit", Integer.toString(trustedCameraReportBytes));
+            }
             xml = factory.createXMLStreamReader(input);
         } catch (XMLStreamException invalidReport) {
             var failure = new IOException("Invalid ffprobe report", invalidReport);

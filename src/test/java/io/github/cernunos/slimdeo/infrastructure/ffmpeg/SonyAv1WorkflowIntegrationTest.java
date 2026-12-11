@@ -84,7 +84,7 @@ class SonyAv1WorkflowIntegrationTest {
                     "-of", "default=noprint_wrappers=1", output.toString()), TIMEOUT).toLowerCase(Locale.ROOT);
             assertTrue(metadata.contains("profile=professional") && metadata.contains("pix_fmt=yuv422p10le"), metadata);
             assertTrue(metadata.contains("tag:timecode=" + TIMECODE), metadata);
-            assertTrue(metadata.contains(FfmpegCameraTracks.ATTACHMENT_NAME), metadata);
+            assertTrue(metadata.contains(CameraArchiveParts.ZIP_NAME), metadata);
             assertTrue(metadata.contains("tag:title=plan s-log3 de recette"), metadata);
             if (treatment.lut().isPresent()) {
                 assertTrue(metadata.contains("tag:slimdeo_lut_sha256=" + rendered.lut().orElseThrow().sha256()), metadata);
