@@ -1,0 +1,31 @@
+# Qualification du logiciel et des paquets
+
+## Preuves par niveau
+
+| Niveau | Contrôles |
+| --- | --- |
+| Domaine | JUnit vérifie les transitions et la décision d’accepter une conversion selon les preuves obtenues. |
+| Application | JUnit vérifie l’enchaînement des cas d’usage, l’annulation et les résultats d’échec avec des doubles des outils externes. |
+| Architecture | ArchUnit vérifie les frontières, le sens des dépendances et l’absence de cycles. Ces tests s’exécutent dans `verify`. |
+| Intégration | Des médias synthétiques passent par les vrais outils. Vérifier les pistes, la qualité, le gain, l’absence d’écrasement et l’intégrité de l’original. |
+| Distribution | Installer, utiliser, mettre à jour et désinstaller le paquet exact sur chaque système cible. |
+
+Exécuter d’abord les tests ciblés, puis `verify`. Consigner les résultats par révision et distinguer les essais planifiés des essais réalisés.
+
+## Construction et désinstallation
+
+- **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.
+- **Ubuntu 24.04.** Produire un `.deb` sous Linux. Sur Ubuntu Desktop, vérifier l’installation avec APT et le lancement depuis le menu, puis tester `apt remove` et `apt purge`. La purge couvre les fichiers gérés par le paquet. Si l’application conserve des données dans le dossier utilisateur, prévoir un parcours de désinstallation complète qui les nettoie dans le contexte du compte utilisateur puis déclenche le retrait du paquet.
+- **Pour les deux systèmes.** Embarquer le runtime Java. Vérifier la détection et la version de chaque outil vidéo. Documenter ceux que le paquet embarque et ceux qu’il utilise sur la machine.
+
+La désinstallation complète devra retirer les composants, les raccourcis et les données de l’application pour le compte concerné. Le nettoyage cible les réglages, journaux, caches et temporaires que l’application gère. Les vidéos, les exports et les outils partagés restent accessibles. Les traces gérées par le système d’exploitation sont hors du contrôle de l’application.
+
+## Recette avant distribution
+
+1. Partir d’un système propre sans Java préinstallé. Installer le paquet avec un compte du périmètre pris en charge et ouvrir l’application depuis son raccourci.
+2. Analyser et convertir un média synthétique. Vérifier l’original, la sortie, le rapport de conversion et le comportement si l’outil requis est indisponible.
+3. Tester la mise à jour dès qu’une version précédente existe. Vérifier les paramètres et le parcours de conversion après mise à jour.
+4. Désinstaller. Vérifier la suppression des fichiers et raccourcis gérés par le paquet, le résultat de l’action de nettoyage et la conservation des vidéos et outils partagés. Réinstaller sur le même système.
+5. Publier le paquet effectivement testé et son SHA-256. Conserver le commit, les versions du JDK, de JavaFX, de WiX sous Windows et des outils vidéo, le système testé, la date et les résultats. Toute reconstruction produit un nouvel artefact à qualifier.
+
+[Prérequis de `jpackage`](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) · [Raccourcis et icônes](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html) · [Suppression et purge Debian](https://www.debian.org/doc/manuals/debian-faq/pkg-basics.en.html)

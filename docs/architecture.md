@@ -1,0 +1,57 @@
+# Architecture de Slimdeo
+
+Slimdeo est une application de bureau pour produire des vidéos plus petites et vérifier leur qualité. Le premier incrément livre l’analyse d’un fichier et le diagnostic des outils AV1. Le domaine définit la décision d’accepter une conversion sur la base de preuves. Le prochain lot branchera cette décision sur l’encodage AV1, puis les conversions seront validées sur Windows 11 et Ubuntu avant d’étendre les formats pris en charge.
+
+## Socle technique
+
+- **Java 25** pour le typage, les API standard de fichiers et de processus et la lisibilité du moteur. L’encodage s’exécute dans les outils vidéo, le rôle de Java est de les piloter et de contrôler le résultat.
+- **JavaFX** pour un sélecteur de fichiers, des états de progression et des messages d’erreur dans une application de bureau écrite dans le même langage que le moteur. [Documentation OpenJFX](https://openjfx.io/openjfx-docs/)
+- **Maven 3.10.3** via le Wrapper. Le Wrapper vérifie l’empreinte de sa distribution. Enforcer contrôle les versions de Java et Maven. [Maven](https://maven.apache.org/download.cgi) · [Maven Wrapper](https://maven.apache.org/tools/wrapper/)
+- **JUnit et ArchUnit** pour vérifier les comportements et faire échouer le build si une dépendance franchit une frontière interdite. [Guide ArchUnit](https://www.archunit.org/userguide/html/000_Index.html)
+- **`jpackage`** pour distribuer le runtime embarqué dans un `.exe` Windows et un `.deb` Ubuntu. La [qualification](qualification.md) porte sur les paquets exacts qui seront distribués.
+
+| Solution considérée | Compromis pour ce projet |
+| --- | --- |
+| Java 25 et JavaFX | Une chaîne de développement Java et un outil de paquetage natif fourni par le JDK. La qualification des installateurs et de leurs dépendances reste à faire sur les deux systèmes. |
+| C# et Avalonia | Une option crédible pour le bureau. Elle implique une seconde chaîne de développement pour le mainteneur et un installateur à assembler autour de la publication autonome. [Plateformes prises en charge](https://docs.avaloniaui.net/docs/supported-platforms) |
+| Python et PySide6 | Syntaxe accessible et interface riche. La distribution embarque Python et des bibliothèques Qt dont les licences dépendent des modules utilisés. [Qt for Python](https://doc.qt.io/qtforpython-6/) |
+| Rust et Tauri | Distribution multiplateforme et interface web. Le moteur et l’interface utilisent deux écosystèmes. Tauri s’appuie sur les composants web natifs du système. [Prérequis de Tauri](https://v2.tauri.app/start/prerequisites/) |
+
+## Frontières du monolithe
+
+| Partie | Responsabilité |
+| --- | --- |
+| `exposition` | Choisir le fichier, afficher l’état et le résultat. Appeler l’application hors du thread JavaFX. Les styles seront dans les ressources CSS de cette partie. |
+| `application` | Exposer les cas d’usage, porter les contrats de lecture et orchestrer les étapes de conversion. |
+| `domain` | Évaluer les preuves de qualité, de conservation des caractéristiques et de gain de taille. Le système de fichiers applique ensuite les règles de publication. |
+| `infrastructure` | Piloter les outils avec des arguments distincts, traiter les sorties et délais, gérer les temporaires et la publication finale. |
+| `bootstrap` | Assembler les composants et démarrer JavaFX. |
+
+Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose le diagnostic via `ffmpeg`. Le premier cas d’usage qui coordonne plusieurs opérations sera la conversion.
+
+**Décision sur Spring Boot.** On assemble les composants par constructeurs dans `bootstrap`. Le démarrage reste lisible et le moteur se teste sans lancer JavaFX. Les performances de conversion se mesurent sur les étapes qui pilotent FFmpeg et AVM, avec l’interface réactive pendant leur exécution. Réexaminer la décision si un service indépendant ou une exigence de configuration justifie un conteneur.
+
+**Localisation.** L’exposition résout le texte et les formats locaux avec `ResourceBundle` et `MessageFormat`, fournis par le JDK. Les cas d’usage et les outils externes remontent des motifs d’erreur indépendants de la langue. Les [traductions](traductions.md) suivent une convention de noms qui permet d’ajouter une langue avec un seul fichier.
+
+Le [modèle métier](modele-metier.md) décrit les données et les règles qui conditionnent une première conversion.
+
+## Progression et critères de validation
+
+| Incrément | Critère de validation |
+| --- | --- |
+| Analyse locale | Sélectionner un fichier et afficher les caractéristiques lues dans le rapport XML de `ffprobe`, accessible sur le `PATH`. Signaler un outil absent ou une analyse en échec. Couvrir les cas de lecture et d’erreur par des tests. [Documentation ffprobe](https://ffmpeg.org/ffprobe.html) |
+| Diagnostic AV1 | Interroger le build FFmpeg accessible sur le `PATH` et signaler séparément l’encodeur `libsvtav1` et le filtre `libvmaf`. |
+| Conversion AV1 sûre à 95 | Convertir un premier profil d’entrée SDR 4:2:0 à cadence constante. Chercher un réglage sur des extraits, puis mesurer l’ensemble du fichier produit et confirmer la présence des pistes attendues. Publier uniquement si la sortie respecte la cible et réduit la taille totale. Vérifier le parcours complet avec de vrais outils sur Windows et Ubuntu. [FFmpeg et SVT-AV1](https://ffmpeg.org/general.html) · [Calcul de VMAF avec FFmpeg](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md) |
+| Cibles 98 et 99 | Vérifier les seuils séparément et mesurer le coût de calcul et les gains sur un corpus représentatif. Afficher le gain réel et signaler les séquences où le score chute. Élargir les formats d’entrée au rythme des tests sur les pistes, la couleur et la cadence. [Modèles VMAF](https://github.com/Netflix/vmaf/blob/master/resource/doc/models_v1.md) |
+| Choix AV1 ou AV2 | Valider séparément par système l’encodage AV2 par `avmenc`, le décodage, l’assemblage avec les autres pistes et la lecture du fichier obtenu. Exposer AV2 à titre expérimental tant que sa couverture diffère de celle d’AV1. [Spécification AV2 et code de référence](https://av2.aomedia.org/) |
+| Mode « Sans perte vérifié » | Comparer chaque image décodée dans son format de pixels natif, tous plans compris. Contrôler le nombre, l’ordre et la chronologie des images, puis vérifier séparément les pistes et métadonnées annoncées. Afficher le gain de taille obtenu, s’il existe. [FFmpeg framehash](https://ffmpeg.org/ffmpeg-formats.html#framehash) |
+
+Les cibles 95, 98 et 99 sont exprimées en points VMAF pour un modèle défini. L’analyse aligne les deux vidéos sur la même chronologie avant de comparer leurs images. Le résultat indique le modèle, le score, la taille et la cause d’un éventuel rejet. Un échantillon sert à choisir les réglages. La décision repose sur le fichier intégral.
+
+## Conservation des fichiers
+
+L’original est ouvert en lecture seule. La conversion se déroule dans un fichier temporaire au voisinage de la destination. La publication intervient après vérification et sans écraser un fichier existant, sur les systèmes de fichiers validés. Tester qu’une annulation, un manque d’espace, une erreur d’encodeur ou une collision laissent intacts l’original et les fichiers préexistants.
+
+Si la suppression de l’original est proposée ultérieurement, elle dépend d’une préférence explicite, désactivée par défaut. La désinstallation doit retirer les fichiers et réglages gérés par l’application tout en préservant les originaux et les vidéos produites.
+
+La distribution devra qualifier l’installateur Windows 11 avec son raccourci, le paquet Ubuntu et les licences des binaires éventuellement embarqués. Vérifier l’installation et la désinstallation sur des environnements propres. [Licences et redistribution de FFmpeg](https://ffmpeg.org/legal.html)
