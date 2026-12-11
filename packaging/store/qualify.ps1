@@ -134,6 +134,26 @@ function Invoke-SlimdeoPackage([string] $AppId, [string[]] $Arguments, [string] 
     return $values
 }
 
+function Expand-ReferenceMediaTools([string] $UnsignedPackage, [string] $Destination) {
+    # WindowsApps executables run in Slimdeo's package context. Use copies from the
+    # same MSIX for fixture generation and independent output checks in this script.
+    [void][IO.Directory]::CreateDirectory($Destination)
+    $packageArchive = [IO.Compression.ZipFile]::OpenRead($UnsignedPackage)
+    try {
+        foreach ($entry in $packageArchive.Entries) {
+            if ($entry.FullName -cmatch '^app/media/(ffmpeg\.exe|ffprobe\.exe|[A-Za-z0-9._-]+\.dll)$') {
+                $target = Join-Path $Destination $Matches[1]
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
+            }
+        }
+    } finally { $packageArchive.Dispose() }
+    foreach ($tool in @('ffmpeg.exe', 'ffprobe.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Destination $tool) -PathType Leaf)) {
+            throw "The unsigned MSIX does not contain the reference tool $tool."
+        }
+    }
+}
+
 $unsignedHash = (Get-FileHash -LiteralPath $product.FullName -Algorithm SHA256).Hash
 $signTool = Find-SignTool
 # Use the runner's shared scratch directory so the packaged process and this script read the same receipts.
@@ -172,10 +192,14 @@ try {
         throw 'The registered application did not open its French window with the embedded runtime.'
     }
 
+    $referenceTools = Join-Path $work 'reference-media'
+    Expand-ReferenceMediaTools $product.FullName $referenceTools
+    $referenceFfmpeg = Join-Path $referenceTools 'ffmpeg.exe'
+    $referenceFfprobe = Join-Path $referenceTools 'ffprobe.exe'
     $source = Join-Path $work 'Original avec audio.mkv'
-    & $ffmpeg -nostdin -v error -n -f lavfi -i 'testsrc2=size=320x180:rate=25' `
+    & $referenceFfmpeg -nostdin -v error -n -f lavfi -i 'testsrc2=size=320x180:rate=25' `
         -f lavfi -i 'sine=frequency=350:sample_rate=48000' -t 4 -c:v ffv1 -pix_fmt yuv420p -c:a pcm_s16le $source
-    if ($LASTEXITCODE -ne 0) { throw 'The installed FFmpeg could not create the qualification source.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The reference FFmpeg could not create the qualification source.' }
     $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
     $output = Join-Path $work 'AV1 qualifie.mkv'
     $conversionReport = Join-Path $work 'conversion.txt'
@@ -193,7 +217,7 @@ try {
             $outputSize -ne [long]$conversion.candidateBytes -or $sourceSize -ne [long]$conversion.sourceBytes) {
         throw 'The published candidate did not meet the full-video score and size checks.'
     }
-    $codec = & $ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of 'default=nw=1:nk=1' $output
+    $codec = & $referenceFfprobe -v error -select_streams v:0 -show_entries stream=codec_name -of 'default=nw=1:nk=1' $output
     if ($LASTEXITCODE -ne 0 -or ($codec -join [Environment]::NewLine) -ne 'av1') {
         throw 'The output did not contain AV1 video.'
     }
