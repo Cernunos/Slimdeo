@@ -1,0 +1,116 @@
+name: Installable beta
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    name: Ubuntu 24.04 DEB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Prepare the external media tools
+        uses: ./.github/actions/qualified-ffmpeg
+
+      - name: Prepare DEB tooling and a test display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fakeroot xauth xvfb
+
+      - name: Build the DEB and the upgrade fixture
+        run: |
+          python3 packaging/package.py --type deb --version 0.1.0 --output-dir target/beta-build
+          python3 packaging/package.py --type deb --version 0.0.9 --output-dir target/beta-prior
+
+      - name: Qualify the exact DEB
+        run: python3 packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --artifacts target/slimdeo-beta-ubuntu
+
+      - name: Upload the qualified DEB and app image
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: slimdeo-beta-ubuntu-24.04-amd64
+          path: target/slimdeo-beta-ubuntu/
+          if-no-files-found: error
+
+  windows:
+    name: Windows Server 2025 x64 EXE
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Prepare the external media tools
+        uses: ./.github/actions/qualified-ffmpeg
+
+      - name: Select the runner's WiX 3.14.1
+        run: |
+          $wixBin = Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14/bin'
+          foreach ($tool in @('candle.exe', 'light.exe')) {
+            $version = (Get-Item -LiteralPath (Join-Path $wixBin $tool)).VersionInfo
+            if ($version.FileVersion -notlike '3.14.1.*') {
+              throw "Unexpected WiX tool version for $tool"
+            }
+            Write-Output "$tool $($version.FileVersion)"
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $wixBin -Encoding utf8
+
+      - name: Build the EXE and the upgrade fixture
+        run: |
+          python packaging/package.py --type exe --version 0.1.0 --output-dir target/beta-build
+          python packaging/package.py --type exe --version 0.0.9 --output-dir target/beta-prior
+
+      - name: Qualify the exact EXE on Windows x64
+        run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --artifacts target/slimdeo-beta-windows
+
+      - name: Upload the qualified EXE and app image
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: slimdeo-beta-windows-x64
+          path: target/slimdeo-beta-windows/
+          if-no-files-found: error
+
+  windows-11:
+    name: Windows 11 Arm (x64 emulation)
+    needs: windows
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - name: Check out the qualification script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the exact package already tested on Windows x64
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: slimdeo-beta-windows-x64
+          path: target/slimdeo-beta-windows
+
+      - name: Install, open and uninstall the EXE on Windows 11
+        run: python packaging/qualify.py --windows-arm-smoke --artifacts target/slimdeo-beta-windows

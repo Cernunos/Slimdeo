@@ -1,0 +1,42 @@
+name: Prepare qualified FFmpeg
+description: Fetch and verify the x64 FFmpeg and ffprobe build with SVT-AV1 and VMAF
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare FFmpeg on Ubuntu
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        FFMPEG_RELEASE: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-10-15-30
+      run: |
+        archive=ffmpeg-n8.1.4-18-g22b33bc196-linux64-gpl-8.1.tar.xz
+        directory="$RUNNER_TEMP/slimdeo-ffmpeg"
+        mkdir -p "$directory"
+        curl --fail --silent --show-error --location --retry 3 "$FFMPEG_RELEASE/$archive" --output "$directory/$archive"
+        printf '%s  %s\n' 29e752328512a07c005c119a08569aec1698e4250479730aad0e06da7a5cc3d9 "$directory/$archive" | sha256sum --check
+        tar --extract --xz --file="$directory/$archive" --directory="$directory" --strip-components=1
+        test -x "$directory/bin/ffmpeg"
+        test -x "$directory/bin/ffprobe"
+        printf '%s\n' "$directory/bin" >> "$GITHUB_PATH"
+
+    - name: Prepare FFmpeg on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        FFMPEG_RELEASE: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-10-15-30
+      run: |
+        $archive = 'ffmpeg-n8.1.4-18-g22b33bc196-win64-gpl-8.1.zip'
+        $download = Join-Path $env:RUNNER_TEMP $archive
+        Invoke-WebRequest -Uri "$env:FFMPEG_RELEASE/$archive" -OutFile $download -MaximumRetryCount 3
+        $expected = '61a9217fc6a6f3988959354d247b569c1be9c5bfc3fe913b6901d54c9b564138'
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
+          throw 'FFmpeg archive checksum mismatch'
+        }
+        $directory = Join-Path $env:RUNNER_TEMP 'slimdeo-ffmpeg'
+        Expand-Archive -LiteralPath $download -DestinationPath $directory
+        $bin = Join-Path $directory "$([IO.Path]::GetFileNameWithoutExtension($archive))/bin"
+        if (-not (Test-Path (Join-Path $bin 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $bin 'ffprobe.exe'))) {
+          throw 'The verified FFmpeg archive did not contain both executables'
+        }
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin -Encoding utf8

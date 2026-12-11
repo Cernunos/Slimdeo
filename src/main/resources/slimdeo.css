@@ -2,6 +2,8 @@
 
 .slimdeo {
     -fx-background-color: #f5f7fb;
+    -fx-focus-color: #1d5eaa;
+    -fx-faint-focus-color: rgba(29, 94, 170, 0.18);
 }
 
 .batch-title {

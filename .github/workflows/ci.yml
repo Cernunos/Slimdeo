@@ -14,8 +14,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    env:
-      FFMPEG_RELEASE: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-10-15-30
     strategy:
       fail-fast: false
       matrix:
@@ -38,37 +36,8 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Prepare FFmpeg with SVT-AV1 and VMAF on Ubuntu
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          archive=ffmpeg-n8.1.4-18-g22b33bc196-linux64-gpl-8.1.tar.xz
-          directory="$RUNNER_TEMP/slimdeo-ffmpeg"
-          mkdir -p "$directory"
-          curl --fail --silent --show-error --location --retry 3 "$FFMPEG_RELEASE/$archive" --output "$directory/$archive"
-          printf '%s  %s\n' 29e752328512a07c005c119a08569aec1698e4250479730aad0e06da7a5cc3d9 "$directory/$archive" | sha256sum --check
-          tar --extract --xz --file="$directory/$archive" --directory="$directory" --strip-components=1
-          test -x "$directory/bin/ffmpeg"
-          test -x "$directory/bin/ffprobe"
-          printf '%s\n' "$directory/bin" >> "$GITHUB_PATH"
-
-      - name: Prepare FFmpeg with SVT-AV1 and VMAF on Windows
-        if: runner.os == 'Windows'
-        run: |
-          $archive = 'ffmpeg-n8.1.4-18-g22b33bc196-win64-gpl-8.1.zip'
-          $download = Join-Path $env:RUNNER_TEMP $archive
-          Invoke-WebRequest -Uri "$env:FFMPEG_RELEASE/$archive" -OutFile $download -MaximumRetryCount 3
-          $expected = '61a9217fc6a6f3988959354d247b569c1be9c5bfc3fe913b6901d54c9b564138'
-          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
-            throw 'FFmpeg archive checksum mismatch'
-          }
-          $directory = Join-Path $env:RUNNER_TEMP 'slimdeo-ffmpeg'
-          Expand-Archive -LiteralPath $download -DestinationPath $directory
-          $bin = Join-Path $directory "$([IO.Path]::GetFileNameWithoutExtension($archive))/bin"
-          if (-not (Test-Path (Join-Path $bin 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $bin 'ffprobe.exe'))) {
-            throw 'The verified FFmpeg archive did not contain both executables'
-          }
-          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin -Encoding utf8
+      - name: Prepare FFmpeg with SVT-AV1 and VMAF
+        uses: ./.github/actions/qualified-ffmpeg
 
       - name: Verify the build and AV1 integration on Ubuntu
         if: runner.os == 'Linux'

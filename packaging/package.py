@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Build a native Slimdeo application image and installer with the host's JDK 25."""
+
+import argparse
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+sys.dont_write_bytecode = True
+from icon import write_icons
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "target"
+NAME = "Slimdeo"
+MAIN_CLASS = "io.github.cernunos.slimdeo.bootstrap.SlimdeoLauncher"
+UPGRADE_UUID = "e8c0f451-93f6-4e98-99d7-413c64bb4171"
+APP_DESCRIPTION = "Desktop video compression with quality verification"
+RUNTIME_MODULES = "java.desktop,java.logging,java.xml,jdk.localedata,jdk.unsupported"
+MAVEN_NAMESPACE = {"pom": "http://maven.apache.org/POM/4.0.0"}
+
+
+def project_coordinates():
+    project = ET.parse(ROOT / "pom.xml").getroot()
+    artifact = project.findtext("pom:artifactId", namespaces=MAVEN_NAMESPACE)
+    version = project.findtext("pom:version", namespaces=MAVEN_NAMESPACE)
+    if not artifact or not version:
+        raise ValueError("The Maven project must declare an artifact ID and version.")
+    return artifact, version
+
+
+def package_version(value):
+    if not re.fullmatch(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})", value):
+        raise ValueError("Use a three-part numeric version, for example 0.1.0.")
+    major, minor, patch = (int(part) for part in value.split("."))
+    if major > 255 or minor > 255 or patch > 65535:
+        raise ValueError("The version is outside the Windows Installer range.")
+    return value
+
+
+def host_platform(package_type):
+    host = platform.system()
+    if host not in ("Linux", "Windows") or platform.machine().lower() not in ("amd64", "x86_64"):
+        raise ValueError("Build on an x64 Linux or Windows host.")
+    if package_type == "deb" and host != "Linux":
+        raise ValueError("Build the .deb on Linux.")
+    if package_type == "exe" and host != "Windows":
+        raise ValueError("Build the .exe on Windows.")
+    return host
+
+
+def find_jpackage(host):
+    executable = "jpackage.exe" if host == "Windows" else "jpackage"
+    java_home = os.environ.get("JAVA_HOME")
+    candidate = Path(java_home, "bin", executable) if java_home else shutil.which(executable)
+    if not candidate or not Path(candidate).is_file():
+        raise ValueError("Set JAVA_HOME to a JDK 25 installation or put jpackage on PATH.")
+    version = subprocess.run([str(candidate), "--version"], check=True, capture_output=True, text=True).stdout.strip()
+    if version != "25" and not version.startswith(("25.", "25-")):
+        raise ValueError(f"Use JDK 25 for packaging. Found jpackage {version}.")
+    return Path(candidate)
+
+
+def run(command):
+    subprocess.run([str(argument) for argument in command], cwd=ROOT, check=True)
+
+
+def build_input(host, staging, artifact, project_version):
+    input_directory = staging / "input"
+    input_directory.mkdir()
+    wrapper = ["cmd.exe", "/d", "/c", "mvnw.cmd"] if host == "Windows" else ["./mvnw"]
+    relative_input = input_directory.relative_to(ROOT).as_posix()
+    run(wrapper + ["--batch-mode", "--no-transfer-progress", "-Ppackaging", "-DskipTests",
+                   f"-Dslimdeo.packaging.dependencies={relative_input}", "package"])
+
+    classifier = "win" if host == "Windows" else "linux"
+    if not list(input_directory.glob(f"javafx-graphics-*-{classifier}.jar")):
+        raise ValueError(f"Maven did not collect the JavaFX native libraries for {host}.")
+    modules = input_directory / "javafx"
+    modules.mkdir()
+    for module in input_directory.glob(f"javafx-*-{classifier}.jar"):
+        module.rename(modules / module.name)
+
+    jar_name = f"{artifact}-{project_version}.jar"
+    shutil.copy2(BUILD / jar_name, input_directory / jar_name)
+    for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(ROOT / notice, input_directory / notice)
+    shutil.copytree(ROOT / "LICENSES", input_directory / "LICENSES")
+    return input_directory, jar_name
+
+
+def build_native(jpackage, package_type, version, icon, image, installers):
+    arguments = [jpackage, "--type", package_type, "--name", NAME, "--app-version", version,
+                 "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image, "--dest", installers,
+                 "--icon", icon, "--license-file", ROOT / "LICENSE"]
+    if package_type == "deb":
+        arguments += ["--install-dir", "/opt", "--linux-package-name", "slimdeo",
+                      "--linux-deb-maintainer", "Cernunos@users.noreply.github.com",
+                      "--linux-app-category", "video", "--linux-menu-group", "AudioVideo",
+                      "--linux-shortcut", "--linux-package-deps",
+                      "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1"]
+    else:
+        arguments += ["--win-per-user-install", "--install-dir", r"Programs\Slimdeo",
+                      "--win-shortcut", "--win-menu", "--win-menu-group", "Slimdeo",
+                      "--win-upgrade-uuid", UPGRADE_UUID]
+    run(arguments)
+
+
+def package(args):
+    host = host_platform(args.type)
+    artifact, project_version = project_coordinates()
+    version = package_version(args.version or project_version.removesuffix("-SNAPSHOT"))
+    jpackage = find_jpackage(host)
+    output = args.output_dir.resolve()
+    images = output / "images"
+    image = images / NAME
+    installers = output / "installers"
+    if image.exists() or image.is_symlink() or (args.type != "app-image" and any(installers.glob(f"*.{args.type}"))):
+        raise ValueError(f"Choose an output directory that does not contain a Slimdeo build: {output}")
+
+    BUILD.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="slimdeo-package-", dir=BUILD) as temporary:
+        staging = Path(temporary)
+        input_directory, jar_name = build_input(host, staging, artifact, project_version)
+        write_icons(staging)
+        icon = staging / ("slimdeo.ico" if host == "Windows" else "slimdeo.png")
+
+        images.mkdir(parents=True, exist_ok=True)
+        run([jpackage, "--type", "app-image", "--name", NAME, "--app-version", version,
+             "--vendor", "Cernunos", "--description", APP_DESCRIPTION,
+             "--input", input_directory, "--dest", images, "--main-jar", jar_name, "--main-class", MAIN_CLASS,
+             "--add-modules", RUNTIME_MODULES, "--icon", icon,
+             "--java-options", f"-Dslimdeo.version={version}", "--java-options", "--module-path=$APPDIR/javafx",
+             "--java-options", "--add-modules=javafx.controls", "--java-options", "--enable-native-access=javafx.graphics"])
+        launcher = image / ("Slimdeo.exe" if host == "Windows" else "bin/Slimdeo")
+        if not launcher.is_file():
+            raise ValueError(f"jpackage did not produce the application launcher: {launcher}")
+        print(f"Application image: {image}", flush=True)
+
+        if args.type != "app-image":
+            installers.mkdir(parents=True, exist_ok=True)
+            build_native(jpackage, args.type, version, icon, image, installers)
+            artifacts = list(installers.glob(f"*.{args.type}"))
+            if len(artifacts) != 1 or not artifacts[0].is_file():
+                raise ValueError(f"Expected one .{args.type} installer in {installers}.")
+            print(f"Installer: {artifacts[0]}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--type", required=True, choices=("app-image", "deb", "exe"))
+    parser.add_argument("--version", help="Native package version. Defaults to the numeric Maven version.")
+    parser.add_argument("--output-dir", type=Path, default=BUILD / "package")
+    args = parser.parse_args()
+    try:
+        package(args)
+    except (OSError, ValueError, subprocess.CalledProcessError) as failure:
+        print(f"Packaging failed: {failure}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

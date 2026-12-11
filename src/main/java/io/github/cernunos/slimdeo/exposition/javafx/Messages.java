@@ -96,6 +96,20 @@ final class Messages {
         return withDiagnostic(text("preflight.TOOL_CHECK_FAILED"), error);
     }
 
+    String about(String version, String javaVersion, String system, String architecture) {
+        return String.join("\n",
+                format("help.aboutVersion", version),
+                format("help.aboutRuntime", javaVersion, system, architecture),
+                "", text("help.aboutVideoTools"));
+    }
+
+    String qualityHelp() {
+        return String.join("\n\n",
+                text("help.qualityScore"),
+                text("help.qualityPassages"),
+                text("help.qualityPublication"));
+    }
+
     String batchPreview(BatchPlan plan) {
         long ready = plan.readyCount();
         return plan.entries().isEmpty() ? text("batch.noVideos")
@@ -159,8 +173,10 @@ final class Messages {
         result.vmafScore().ifPresent(score -> lines.add(format("conversion.result.vmaf", formatScore(score, 6))));
         result.passage().ifPresent(passage -> {
             lines.add(format("conversion.result.percentile5", formatScore(passage.percentile5(), 2)));
-            lines.add(format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
-                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration()))));
+            String range = format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
+                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration())));
+            boolean belowTarget = passage.worstScore().compareTo(BigDecimal.valueOf(result.targetVmaf())) < 0;
+            lines.add(belowTarget ? format("conversion.result.passageReview", range) : range);
         });
         if (result.published() && result.passage().isEmpty()) {
             lines.add(text("conversion.result.passageUnavailable"));
