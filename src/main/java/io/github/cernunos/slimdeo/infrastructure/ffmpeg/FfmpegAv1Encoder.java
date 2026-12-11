@@ -95,8 +95,19 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public OptionalInt preset(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return recipe(source, workDirectory).preset();
+    }
+
+    @Override
+    public Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
         var format = FfmpegPictureFormat.read(source, workDirectory);
-        return OptionalInt.of(format.isTenBit422() ? aomSpeed(format) : SVT_PRESET);
+        // Change the recipe version when its encoding options or picture preparation change.
+        if (format.isTenBit422()) {
+            String id = format.isUhd422() ? "libaom-av1-422-uhd-v1" : "libaom-av1-422-v1";
+            return new Recipe(OptionalInt.of(aomSpeed(format)), Optional.of(id));
+        }
+        String id = "svt-av1-420-lp" + format.encodingParallelism() + "-v1";
+        return new Recipe(preset(), Optional.of(id));
     }
 
     static void requireAvailable(FfmpegPictureFormat format, Path directory) throws IOException, InterruptedException {

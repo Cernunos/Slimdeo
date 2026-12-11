@@ -6,12 +6,14 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -97,7 +99,7 @@ final class LocalStateFiles implements AutoCloseable {
         byte[] bytes;
         try {
             if (!attributes(file).isRegularFile()) {
-                throw new IOException("Invalid state file: " + name);
+                throw new MalformedStateFile("Invalid state file: " + name, null);
             }
             try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
                 bytes = input.readNBytes(maximumBytes + 1);
@@ -106,14 +108,23 @@ final class LocalStateFiles implements AutoCloseable {
             return Optional.empty();
         }
         if (bytes.length > maximumBytes) {
-            throw new IOException("State file exceeds the supported size: " + name);
+            throw new MalformedStateFile("State file exceeds the supported size: " + name, null);
         }
         var properties = new Properties();
         try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8.newDecoder())) {
             properties.load(reader);
             return Optional.of(properties);
-        } catch (IllegalArgumentException malformed) {
-            throw new IOException("Malformed state file: " + name, malformed);
+        } catch (IllegalArgumentException | CharacterCodingException malformed) {
+            throw new MalformedStateFile("Malformed state file: " + name, malformed);
+        }
+    }
+
+    static final class MalformedStateFile extends IOException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private MalformedStateFile(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 

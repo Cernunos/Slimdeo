@@ -42,7 +42,7 @@ public final class ConvertAv1 {
     }
 
     public interface Observer {
-        default void sourceIdentified(Optional<String> sourceSha256) throws IOException {
+        default void sourceIdentified(Optional<String> sourceSha256) throws IOException, InterruptedException {
         }
 
         default void attempted(EncodingAttempt attempt) throws IOException {
@@ -148,7 +148,7 @@ public final class ConvertAv1 {
                 observer.sourceIdentified(staging.sourceSha256());
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
-                var recipe = new MediaRecipe(audioMode, treatment, encoder.preset(input, staging.directory()));
+                var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
                 reportStage(progress, costs, Progress.stage(Step.SAMPLING));
                 Selection selection = chooseSetting(input, inspected.duration(), staging, target, observer, reuse, recipe);
                 result = convertAndVerify(input, output, staging, selection.index(), target, recipe, progress,
@@ -184,7 +184,7 @@ public final class ConvertAv1 {
             try (SourceStaging staging = workspace.openAnalysis(source)) {
                 costs.attach(staging);
                 Duration duration = verifier.validateSource(source, staging.directory(), audioMode, treatment);
-                var recipe = new MediaRecipe(audioMode, treatment, encoder.preset(source, staging.directory()));
+                var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(source, staging.directory()));
                 costs.begin(Step.SAMPLING);
                 Selection selection = chooseSetting(source, duration, staging, target, NO_OBSERVER,
                         canReuse(staging, status), recipe);
@@ -245,14 +245,15 @@ public final class ConvertAv1 {
                     staging.checkSourceIdentity();
                     sample = prepared.measure(crf);
                 } catch (IOException | InterruptedException failure) {
-                    observeFailure(observer, Coverage.EXCERPTS, crf, recipe.preset(), start, "SAMPLING_ERROR", failure);
+                    observeFailure(observer, Coverage.EXCERPTS, crf, recipe.encoding(), start, "SAMPLING_ERROR", failure);
                     throw failure;
                 }
                 boolean passes = sample.score().compareTo(target.minimumScore()) >= 0;
-                observer.attempted(new EncodingAttempt(Coverage.EXCERPTS, crf, recipe.preset(), elapsedSince(start),
+                observer.attempted(new EncodingAttempt(Coverage.EXCERPTS, crf, recipe.encoding().preset(), elapsedSince(start),
                         passes ? Outcome.PASSED : Outcome.REJECTED,
                         passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
-                        Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(), Map.of()));
+                        Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
+                        Map.of(), recipe.encoding().id()));
                 if (passes || index == CRF_SETTINGS.size() - 1) {
                     return new Selection(index, sample);
                 }
@@ -271,12 +272,13 @@ public final class ConvertAv1 {
             staging.checkSourceIdentity();
             return encoder.prepareSamples(source, duration, staging.directory(), recipe.treatment());
         } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.EXCERPTS, CRF_SETTINGS.getFirst(), recipe.preset(), started, "SAMPLING_ERROR", failure);
+            observeFailure(observer, Coverage.EXCERPTS, CRF_SETTINGS.getFirst(), recipe.encoding(), started,
+                    "SAMPLING_ERROR", failure);
             throw failure;
         }
     }
 
-    private record MediaRecipe(AudioMode audio, VideoTreatment treatment, OptionalInt preset) {
+    private record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) {
     }
 
     private record Selection(int index, Av1Encoder.Sample sample) {
@@ -297,27 +299,34 @@ public final class ConvertAv1 {
             PublicationEvidence evidence = encodeAndVerify(source, candidate, staging, crf, recipe, encoding,
                     progress, observer, start, inspected, costs);
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
+            boolean eligible = decision == PublicationDecision.ELIGIBLE;
             var score = evidence.measurement().map(VmafMeasurement::score);
-            var rejection = decision == PublicationDecision.ELIGIBLE
+            var rejection = eligible
                     ? Optional.<String>empty() : Optional.of(decision.name());
-            observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.preset(), elapsedSince(start),
+            var result = new Av1ConversionResult(destination, target.points(), crf, score,
+                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false,
+                    evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
+                    evidence.outputAudioCodec());
+            if (eligible) {
+                reportStage(progress, costs, Progress.stage(Step.PUBLISHING));
+                observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
+            }
+            if (eligible || (recipe.encoding().id().isPresent() && evidence.measurement().isPresent())) {
+                // Only associate an integral measurement with the source fingerprint after rechecking it.
+                staging.checkSource();
+            }
+            observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
                     rejection.isEmpty() ? Outcome.PASSED : Outcome.REJECTED, rejection, score, evidence.measurement(),
                     OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
-                    evidence.mediaChecks()));
+                    evidence.mediaChecks(), recipe.encoding().id()));
 
             if (decision == PublicationDecision.BELOW_QUALITY_TARGET && index + 1 < CRF_SETTINGS.size()) {
                 staging.discard(candidate);
                 index++;
                 continue;
             }
-            var result = new Av1ConversionResult(destination, target.points(), crf, score,
-                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false,
-                    evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
-                    evidence.outputAudioCodec());
-            if (decision == PublicationDecision.ELIGIBLE) {
-                reportStage(progress, costs, Progress.stage(Step.PUBLISHING));
-                observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
-                staging.checkSource();
+            if (eligible) {
+                staging.checkSourceIdentity();
                 checkCancelled();
                 staging.publish(candidate);
             }
@@ -336,31 +345,33 @@ public final class ConvertAv1 {
             encoder.encode(source, candidate, crf, recipe.audio(), recipe.treatment(),
                     frames > 0 ? perFrame(encoding, frames, progress) : null);
         } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.preset(), start, "ENCODING_ERROR", failure);
+            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "ENCODING_ERROR", failure);
             throw failure;
         }
         try {
             var verifying = Progress.attempt(Step.VERIFYING, encoding.attempt().orElseThrow());
             reportStage(progress, costs, verifying);
             staging.checkSourceIdentity();
-            return frames > 0 ? inspected.verify(candidate, perFrame(verifying, frames, progress))
+            var evidence = frames > 0 ? inspected.verify(candidate, perFrame(verifying, frames, progress))
                     : inspected.verify(candidate);
+            staging.checkSourceIdentity();
+            return evidence;
         } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.preset(), start, "VERIFICATION_ERROR", failure);
+            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "VERIFICATION_ERROR", failure);
             throw failure;
         }
     }
 
-    private static void observeFailure(Observer observer, Coverage scope, int crf, OptionalInt preset, long start, String failureCode,
-                                Exception failure) throws IOException {
+    private static void observeFailure(Observer observer, Coverage scope, int crf, Av1Encoder.Recipe recipe, long start,
+                                       String failureCode, Exception failure) throws IOException {
         // A pending interrupt can close file channels during journal writes.
         boolean interruptFlag = Thread.interrupted();
         try {
             boolean cancelled = interruptFlag || failure instanceof InterruptedException;
             var outcome = cancelled ? Outcome.INTERRUPTED : Outcome.FAILED;
-            observer.attempted(new EncodingAttempt(scope, crf, preset, elapsedSince(start), outcome,
+            observer.attempted(new EncodingAttempt(scope, crf, recipe.preset(), elapsedSince(start), outcome,
                     Optional.of(cancelled ? "INTERRUPTED" : failureCode), Optional.empty(), Optional.empty(),
-                    OptionalLong.empty(), OptionalLong.empty(), Map.of()));
+                    OptionalLong.empty(), OptionalLong.empty(), Map.of(), recipe.id()));
         } catch (IOException journalFailure) {
             journalFailure.addSuppressed(failure);
             throw journalFailure;

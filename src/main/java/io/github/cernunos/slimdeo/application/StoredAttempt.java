@@ -6,12 +6,18 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-/** A measured attempt, independent of the final outcome of its row. */
+/** A measured attempt with its approved audio and rendering choices. */
 public record StoredAttempt(UUID batchId, int rowIndex, int targetVmaf, Instant recordedAt, EncodingToolStatus tools,
                             Optional<String> sourceSha256, Optional<VideoInfo> sourceInfo, EncodingAttempt attempt,
-                            AudioMode audioMode) {
+                            AudioMode audioMode, boolean lutApplied) {
+    public StoredAttempt(UUID batchId, int rowIndex, int targetVmaf, Instant recordedAt, EncodingToolStatus tools,
+                         Optional<String> sourceSha256, Optional<VideoInfo> sourceInfo, EncodingAttempt attempt,
+                         AudioMode audioMode) {
+        this(batchId, rowIndex, targetVmaf, recordedAt, tools, sourceSha256, sourceInfo, attempt, audioMode, false);
+    }
+
     public StoredAttempt(UUID batchId, int rowIndex, int targetVmaf, Instant recordedAt, EncodingToolStatus tools,
                          Optional<String> sourceSha256, Optional<VideoInfo> sourceInfo, EncodingAttempt attempt) {
-        this(batchId, rowIndex, targetVmaf, recordedAt, tools, sourceSha256, sourceInfo, attempt, AudioMode.COPY);
+        this(batchId, rowIndex, targetVmaf, recordedAt, tools, sourceSha256, sourceInfo, attempt, AudioMode.COPY, false);
     }
 }

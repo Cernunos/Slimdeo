@@ -16,10 +16,19 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 public record EncodingAttempt(VmafMeasurement.Coverage scope, int crf, OptionalInt preset, Duration elapsed,
                               Outcome outcome, Optional<String> outcomeCode, Optional<BigDecimal> vmafScore,
                               Optional<VmafMeasurement> measurement, OptionalLong sourceBytes,
-                              OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks) {
+                              OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks,
+                              Optional<String> recipeId) {
     public enum Outcome { PASSED, REJECTED, FAILED, INTERRUPTED }
 
     public EncodingAttempt {
         mediaChecks = Map.copyOf(mediaChecks);
+    }
+
+    public EncodingAttempt(VmafMeasurement.Coverage scope, int crf, OptionalInt preset, Duration elapsed,
+                           Outcome outcome, Optional<String> outcomeCode, Optional<BigDecimal> vmafScore,
+                           Optional<VmafMeasurement> measurement, OptionalLong sourceBytes,
+                           OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks) {
+        this(scope, crf, preset, elapsed, outcome, outcomeCode, vmafScore, measurement, sourceBytes, candidateBytes,
+                mediaChecks, Optional.empty());
     }
 }

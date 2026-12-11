@@ -41,13 +41,17 @@ class SonyAv1WorkflowIntegrationTest {
     @Test
     void analyzesAndPublishesBothRenderingsWithTimecodeAndPreservesTheInputs() throws Exception {
         var files = new LocalBatchFiles();
-        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(),
+        var encoder = new FfmpegAv1Encoder();
+        var converter = new ConvertAv1(encoder, new FfmpegAv1Verifier(),
                 new LocalConversionWorkspace(), new FfmpegToolsProbe());
         var planner = new PlanAv1Batch(files);
         var analyzer = new AnalyzeAv1Batch(converter, files);
         var batch = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, new Ffprobe(),
                 new LocalBatchStore(directory.resolve("state")));
         Path source = cameraLikeRecording("352x288", 25, "2");
+        var recipe = encoder.recipe(source, directory);
+        assertEquals(Optional.of("libaom-av1-422-v1"), recipe.id());
+        assertEquals(6, recipe.preset().orElseThrow());
         String original = files.sha256(source);
         Path cube = directory.resolve("LUT de recette.cube");
         Files.writeString(cube, """
@@ -102,6 +106,16 @@ class SonyAv1WorkflowIntegrationTest {
             assertEquals(outputHash, files.sha256(output));
             assertEquals(original, files.sha256(source));
         }
+
+        var observed = batch.observedSettings().forTarget(95);
+        var summary = observed.summaries().getFirst();
+        assertEquals(1, observed.summaries().size());
+        assertTrue(observed.ignoredAttempts() > 0);
+        assertEquals(1, summary.testedSources());
+        assertEquals(1, summary.eligibleSources());
+        assertEquals("libaom-av1-422-v1", summary.group().recipeId());
+        assertEquals(AudioMode.FLAC, summary.group().audioMode());
+        assertEquals(original, files.sha256(source));
     }
 
     @Test
@@ -114,7 +128,9 @@ class SonyAv1WorkflowIntegrationTest {
         var converter = new ConvertAv1(encoder, new FfmpegAv1Verifier(),
                 new LocalConversionWorkspace(), new FfmpegToolsProbe());
 
-        assertEquals(8, encoder.preset(source, directory).orElseThrow());
+        var recipe = encoder.recipe(source, directory);
+        assertEquals(Optional.of("libaom-av1-422-uhd-v1"), recipe.id());
+        assertEquals(8, recipe.preset().orElseThrow());
         var result = converter.convert(source, destination, 95, AudioMode.FLAC, step -> { });
 
         assertTrue(result.candidateBytes() < result.sourceBytes());

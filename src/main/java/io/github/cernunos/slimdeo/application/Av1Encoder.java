@@ -42,6 +42,11 @@ public interface Av1Encoder {
         return preset();
     }
 
+    /** Identifies the selected native encoder configuration independently of the CRF. */
+    default Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return new Recipe(preset(source, workDirectory), Optional.empty());
+    }
+
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;
 
     default void encode(Path source, Path candidate, int crf, AudioMode audioMode)
@@ -75,6 +80,9 @@ public interface Av1Encoder {
         @Override
         default void close() throws IOException {
         }
+    }
+
+    record Recipe(OptionalInt preset, Optional<String> id) {
     }
 
     /** The optional size extrapolates video-only excerpts. It is not a measurement of the final file. */
