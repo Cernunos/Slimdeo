@@ -60,10 +60,14 @@ ffmpeg_source=$stage/upstream/ffmpeg-8.1.4
 cmake_target=()
 meson_target=()
 ffmpeg_target=()
+ffmpeg_cxx_runtime=-lstdc++
 
 if [[ $target == windows ]]; then
     cross=x86_64-w64-mingw32
     toolchain_docs=$(dirname -- "$(command -v "$cross-gcc-posix")")/../share/doc
+    ffmpeg_cxx_runtime=$("$cross-g++-posix" -print-file-name=libstdc++.a)
+    winpthread=$("$cross-gcc-posix" -print-file-name=libwinpthread-1.dll)
+    [[ -f $ffmpeg_cxx_runtime && -f $winpthread ]] || die "Missing the MinGW-w64 C++ or thread runtime."
     cat > "$stage/mingw.ini" <<'EOF'
 [binaries]
 c = 'x86_64-w64-mingw32-gcc-posix'
@@ -84,8 +88,7 @@ EOF
     meson_target=(--cross-file "$stage/mingw.ini")
     ffmpeg_target=(--enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix="$cross-"
         --cc="$cross-gcc-posix" --cxx="$cross-g++-posix"
-        '--extra-ldflags=-static-libgcc -static-libstdc++'
-        '--extra-libs=-Wl,-Bstatic -lwinpthread -Wl,-Bdynamic')
+        '--extra-ldflags=-static-libgcc')
 fi
 
 cmake -S "$svt_source" -B "$stage/svt-build" -G Ninja "${cmake_target[@]}" \
@@ -121,7 +124,8 @@ build_library dav1d "$dav1d_source" -Denable_tools=false -Denable_examples=false
 ffmpeg_settings=(--prefix="$programs" --disable-autodetect --enable-shared --disable-static
     --disable-gpl --disable-nonfree --disable-version3 --disable-network --disable-ffplay --disable-doc --disable-debug
     --disable-encoders --enable-encoder=ffv1,flac,libsvtav1,pcm_s16le,pcm_s24le,png,rawvideo,wrapped_avframe
-    --enable-libsvtav1 --enable-libvmaf --enable-libdav1d --enable-zlib --pkg-config=pkg-config --pkg-config-flags=--static)
+    --enable-libsvtav1 --enable-libvmaf --enable-libdav1d --enable-zlib --pkg-config=pkg-config --pkg-config-flags=--static
+    --extra-libs="$ffmpeg_cxx_runtime")
 mkdir -- "$stage/ffmpeg-build"
 (
     cd -- "$stage/ffmpeg-build"
@@ -146,11 +150,12 @@ if [[ $target == linux ]]; then
     done
 else
     install -m 755 -- "$programs/bin/ffmpeg.exe" "$programs/bin/ffprobe.exe" "$programs"/bin/*.dll "$payload/"
-    # Third-party libraries and the compiler runtime are linked into our DLLs. A DLL that
-    # depends on a shared compiler runtime would prevent launch on a stock Windows host.
+    install -m 755 -- "$winpthread" "$payload/libwinpthread-1.dll"
+    # C++ and GCC support are linked into our DLLs. Winpthreads is the one additional
+    # DLL provided beside them. Other toolchain imports would prevent a stock Windows launch.
     for binary in "$payload"/*.exe "$payload"/*.dll; do
         imports=$(x86_64-w64-mingw32-objdump -p "$binary")
-        if grep -Eiq 'DLL Name: (libgcc|libstdc\+\+|libwinpthread|libgomp|zlib1)' <<< "$imports"; then
+        if grep -Eiq 'DLL Name: (libgcc|libstdc\+\+|libgomp|zlib1)' <<< "$imports"; then
             die "Unexpected external compiler runtime dependency: $binary"
         fi
     done
