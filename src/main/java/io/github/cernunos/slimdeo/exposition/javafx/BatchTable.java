@@ -4,6 +4,7 @@ package io.github.cernunos.slimdeo.exposition.javafx;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import javafx.beans.property.ReadOnlyStringWrapper;
@@ -16,8 +17,10 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
+import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.PassageReport;
 
 /** Présente le plan affiché et les résultats des mêmes lignes pendant son exécution. */
 final class BatchTable {
@@ -53,8 +56,8 @@ final class BatchTable {
         details.setAccessibleText(messages.text("batch.details"));
         details.setEditable(false);
         details.setWrapText(true);
-        details.setMinHeight(122);
-        details.setPrefHeight(132);
+        details.setMinHeight(144);
+        details.setPrefHeight(154);
     }
 
     TableView<?> control() {
@@ -73,6 +76,16 @@ final class BatchTable {
         return !table.getSelectionModel().isEmpty();
     }
 
+    Optional<SelectedPassage> selectedPassage() {
+        var selection = table.getSelectionModel();
+        return Optional.ofNullable(selection.getSelectedItem()).flatMap(row -> row.result)
+                .filter(Av1ConversionResult::published).flatMap(Av1ConversionResult::passage)
+                .map(report -> new SelectedPassage(selection.getSelectedIndex(), report));
+    }
+
+    record SelectedPassage(int rowIndex, PassageReport report) {
+    }
+
     void show(BatchPlan plan) {
         Set<Path> selection = Set.copyOf(selectedSources());
         table.getSelectionModel().clearSelection();
@@ -86,6 +99,7 @@ final class BatchTable {
 
     void update(Update update) {
         var row = table.getItems().get(update.index());
+        row.result = update.result();
         row.status.set(messages.text("batch.state." + update.state().name()));
         row.describe(messages.batchUpdate(update));
     }
@@ -122,6 +136,7 @@ final class BatchTable {
         private final BatchPlan.Entry entry;
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper details = new ReadOnlyStringWrapper();
+        private Optional<Av1ConversionResult> result = Optional.empty();
 
         private Row(BatchPlan.Entry entry) {
             this.entry = entry;

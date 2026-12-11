@@ -26,6 +26,14 @@ public interface Av1Encoder {
 
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;
 
+    default void encode(Path source, Path candidate, int crf, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        if (audioMode != AudioMode.COPY) {
+            throw new UnsupportedSourceException("This encoder only supports copying audio.");
+        }
+        encode(source, candidate, crf);
+    }
+
     record Sample(BigDecimal score, Optional<VmafMeasurement> measurement) {
     }
 }

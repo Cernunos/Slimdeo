@@ -12,6 +12,7 @@ import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPassagePreview;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
@@ -30,7 +31,7 @@ public final class SlimdeoApplication extends Application {
         var files = new LocalBatchFiles();
         var inspector = new Ffprobe();
         var batch = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, new LocalBatchStore());
-        view = new SlimdeoView(inspector, tools, new PlanAv1Batch(files), batch, locale);
+        view = new SlimdeoView(inspector, tools, new PlanAv1Batch(files), batch, new FfmpegPassagePreview(), locale);
         view.show(window);
     }
 

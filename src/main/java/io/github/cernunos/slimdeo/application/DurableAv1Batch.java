@@ -24,7 +24,12 @@ import static io.github.cernunos.slimdeo.application.StoredRow.UNSUPPORTED;
 
 /** Restores an approved plan and reconciles each output with the durable publication record. */
 public final class DurableAv1Batch {
-    public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
+    public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
+                           AudioMode audioMode) {
+        public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
+            this(id, plan, targetVmaf, updates, resumable, AudioMode.COPY);
+        }
+
         public Snapshot {
             updates = List.copyOf(updates);
         }
@@ -57,11 +62,15 @@ public final class DurableAv1Batch {
     }
 
     public void start(BatchPlan plan, int vmafTarget, Consumer<Update> updates) throws IOException {
+        start(plan, vmafTarget, AudioMode.COPY, updates);
+    }
+
+    public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Update> updates) throws IOException {
         try (var locked = store.open()) {
             if (locked.load().filter(StoredBatch::resumable).isPresent()) {
                 throw new BatchStoreException(Reason.UNFINISHED);
             }
-            var batch = StoredBatch.start(plan, vmafTarget);
+            var batch = StoredBatch.start(plan, vmafTarget, audioMode);
             locked.replace(batch);
             run(locked, batch, updates);
         }
@@ -93,6 +102,59 @@ public final class DurableAv1Batch {
         }
     }
 
+    public PassagePreview.Comparison comparePublished(UUID expectedBatchId, int rowIndex, PassagePreview preview,
+                                                     PassagePreview.Position position)
+            throws IOException, InterruptedException {
+        try (var locked = store.open()) {
+            var batch = expected(locked, expectedBatchId);
+            if (rowIndex < 0 || rowIndex >= batch.rows().size()) {
+                throw new BatchStoreException(Reason.CHANGED);
+            }
+            var row = batch.rows().get(rowIndex);
+            var entry = batch.plan().entries().get(rowIndex);
+            var passage = row.result().flatMap(Av1ConversionResult::passage);
+            if (row.phase() != Phase.PUBLISHED || passage.isEmpty()) {
+                throw new BatchStoreException(Reason.CHANGED);
+            }
+            Path source = entry.sourceIdentity().orElseThrow().canonicalPath();
+            Path destination = entry.destination().orElseThrow();
+            var sourceIdentity = previewIdentity(source);
+            var outputIdentity = previewIdentity(destination);
+            requirePreviewMatch(source, row.sourceSha256());
+            requirePreviewMatch(destination, row.outputSha256());
+            var comparison = preview.compare(source, destination, passage.orElseThrow(), position);
+            if (!sourceIdentity.equals(previewIdentity(source)) || !outputIdentity.equals(previewIdentity(destination))) {
+                throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED);
+            }
+            return comparison;
+        }
+    }
+
+    private BatchFiles.FileIdentity previewIdentity(Path path) throws ConversionPreflightException {
+        Optional<BatchFiles.FileIdentity> observed;
+        try {
+            observed = files.sourceIdentity(path);
+        } catch (IOException unavailable) {
+            throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED, unavailable);
+        }
+        return observed.orElseThrow(() ->
+                new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED));
+    }
+
+    private void requirePreviewMatch(Path path, Optional<String> hash) throws IOException, InterruptedException {
+        if (hash.isPresent()) {
+            try {
+                if (hash.orElseThrow().equals(files.sha256(path))) {
+                    return;
+                }
+            } catch (IOException unreadable) {
+                throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED,
+                        unreadable);
+            }
+        }
+        throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED);
+    }
+
     private static StoredBatch expected(BatchStore.Locked locked, UUID expectedId) throws IOException {
         return locked.load().filter(batch -> batch.id().equals(expectedId))
                 .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
@@ -112,7 +174,7 @@ public final class DurableAv1Batch {
                 rows.set(index, recovered);
             }
         }
-        return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows);
+        return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode());
     }
 
     private StoredRow reconcile(BatchPlan.Entry entry, StoredRow prepared) throws IOException, InterruptedException {
@@ -144,7 +206,7 @@ public final class DurableAv1Batch {
 
     private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates) throws IOException {
         var recording = new Recorder(locked, batch);
-        converter.run(batch.plan(), batch.targetVmaf(), index -> {
+        converter.run(batch.plan(), batch.targetVmaf(), batch.audioMode(), index -> {
             var phase = batch.rows().get(index).phase();
             return phase == Phase.PENDING || phase == Phase.INTERRUPTED;
         }, updates, recording);
@@ -173,7 +235,7 @@ public final class DurableAv1Batch {
             updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
                     error));
         }
-        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable());
+        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable(), batch.audioMode());
     }
 
     private static String issue(IOException error) {
@@ -198,12 +260,14 @@ public final class DurableAv1Batch {
         private final BatchStore.Locked locked;
         private final UUID batchId;
         private final int targetVmaf;
+        private final AudioMode audioMode;
         private final List<StoredRow> rows;
 
         private Recorder(BatchStore.Locked locked, StoredBatch batch) {
             this.locked = locked;
             batchId = batch.id();
             targetVmaf = batch.targetVmaf();
+            audioMode = batch.audioMode();
             rows = new ArrayList<>(batch.rows());
         }
 
@@ -231,7 +295,7 @@ public final class DurableAv1Batch {
                 public void attempted(EncodingAttempt attempt) throws IOException {
                     var row = rows.get(index);
                     var recorded = new StoredAttempt(batchId, index, targetVmaf, Instant.now(), tools, row.sourceSha256(),
-                            profile, attempt);
+                            profile, attempt, audioMode);
                     write(() -> locked.record(recorded));
                 }
 

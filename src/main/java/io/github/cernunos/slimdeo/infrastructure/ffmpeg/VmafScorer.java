@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
@@ -33,6 +34,17 @@ final class VmafScorer {
 
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout) throws IOException, InterruptedException {
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty());
+    }
+
+    static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
+                          Duration timeout, Duration framePeriod) throws IOException, InterruptedException {
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.of(framePeriod));
+    }
+
+    private static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
+                                  Duration timeout, Optional<Duration> framePeriod)
+            throws IOException, InterruptedException {
         Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
         // The verifier checks native timestamps separately. Here each decoded frame is
         // compared with the reference frame at the same index, regardless of muxer rounding.
@@ -47,12 +59,15 @@ final class VmafScorer {
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-lavfi", filter, "-an", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "null", "-"), timeout);
-        Report report = read(log, coverage);
+        Report report = read(log, coverage, framePeriod);
         Files.delete(log);
         return report;
     }
 
-    private static Report read(Path log, VmafMeasurement.Coverage coverage) throws IOException, InterruptedException {
+    static Report read(Path log, VmafMeasurement.Coverage coverage, Optional<Duration> framePeriod)
+            throws IOException, InterruptedException {
+        var accumulator = framePeriod.filter(period -> coverage == VmafMeasurement.Coverage.FULL_FILE)
+                .map(VmafPassageAccumulator::new);
         var factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -73,7 +88,8 @@ final class VmafScorer {
                         if (!Long.toString(frameCount).equals(number)) {
                             throw new IOException("VMAF did not report a continuous frame sequence");
                         }
-                        readScore(reader.getAttributeValue(null, "vmaf"));
+                        BigDecimal score = readScore(reader.getAttributeValue(null, "vmaf"));
+                        accumulator.ifPresent(window -> window.add(score));
                         frameCount++;
                     } else if (reader.getLocalName().equals("metric")
                             && "vmaf".equals(reader.getAttributeValue(null, "name"))) {
@@ -89,8 +105,9 @@ final class VmafScorer {
             if (frameCount == 0 || mean == null) {
                 throw new IOException("The VMAF report is incomplete");
             }
-            return new Report(observed(mean, coverage, frameCount));
-        } catch (XMLStreamException | IllegalArgumentException error) {
+            return new Report(new VmafMeasurement("vmaf", MODEL_VERSION, mean, coverage, OptionalLong.of(frameCount),
+                    accumulator.map(VmafPassageAccumulator::result)));
+        } catch (XMLStreamException | IllegalArgumentException | ArithmeticException error) {
             throw new IOException("The VMAF report could not be read", error);
         }
     }
@@ -99,7 +116,14 @@ final class VmafScorer {
         if (value == null) {
             throw new IOException("A VMAF score is missing");
         }
+        if (value.length() > 32) {
+            throw new IOException("The VMAF score has unsupported precision");
+        }
         var score = new BigDecimal(value);
+        // Guard the rolling sum against unbounded scale from an exponent in an invalid report.
+        if (score.scale() < -18 || score.scale() > 18) {
+            throw new IOException("The VMAF score has unsupported precision");
+        }
         if (score.signum() < 0 || score.compareTo(BigDecimal.valueOf(100)) > 0) {
             throw new IOException("The VMAF score is outside the expected range");
         }

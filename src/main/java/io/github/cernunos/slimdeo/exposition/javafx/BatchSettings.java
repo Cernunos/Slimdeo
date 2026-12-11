@@ -20,12 +20,15 @@ import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.util.StringConverter;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 
 /** Commandes de destination et de qualité, lues ensemble au moment de préparer le plan. */
 final class BatchSettings {
     private final Messages messages;
     private final ChoiceBox<Integer> target = new ChoiceBox<>();
+    private final ChoiceBox<AudioMode> audio = new ChoiceBox<>();
     private final CheckBox preserveStructure = new CheckBox();
     private final Label outputPath = new Label();
     private final Button besideSource = new Button();
@@ -72,6 +75,10 @@ final class BatchSettings {
 
     int target() {
         return target.getValue();
+    }
+
+    AudioMode audioMode() {
+        return audio.getValue();
     }
 
     private HBox outputControls(Supplier<Optional<Path>> chooseOutput, Runnable changed) {
@@ -122,9 +129,43 @@ final class BatchSettings {
         preserveStructure.setText(messages.text("batch.preserveStructure"));
         customName.setId("batch-name-template-toggle");
         customName.setText(messages.text("batch.customName"));
-        var options = new FlowPane(18, 8, targetControl, nameControl, preserveStructure, customName);
+        var options = new FlowPane(18, 8, targetControl, audioControls(), nameControl, preserveStructure, customName);
         options.setAlignment(Pos.CENTER_LEFT);
         return options;
+    }
+
+    private HBox audioControls() {
+        audio.setId("batch-audio");
+        audio.getItems().setAll(AudioMode.values());
+        audio.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(AudioMode mode) {
+                return mode == null ? "" : messages.audioMode(mode);
+            }
+
+            @Override
+            public AudioMode fromString(String label) {
+                return audio.getItems().stream().filter(mode -> messages.audioMode(mode).equals(label)).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown audio mode"));
+            }
+        });
+        var tooltip = new Tooltip();
+        tooltip.setMaxWidth(330);
+        tooltip.setWrapText(true);
+        audio.setTooltip(tooltip);
+        audio.valueProperty().addListener((property, previous, mode) -> {
+            if (mode != null) {
+                var explanation = messages.text("batch.audio.help." + mode.name());
+                tooltip.setText(explanation);
+                audio.setAccessibleHelp(explanation);
+            }
+        });
+        audio.getSelectionModel().select(AudioMode.AUTO);
+        var label = new Label(messages.text("batch.audio"));
+        label.setLabelFor(audio);
+        var control = new HBox(8, label, audio);
+        control.setAlignment(Pos.CENTER_LEFT);
+        return control;
     }
 
     private HBox templateControls() {

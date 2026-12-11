@@ -94,7 +94,7 @@ public final class LocalBatchStore implements BatchStore {
                     }
                     requireMatchingRow(batch, index, rows.get(index));
                 }
-                return Optional.of(new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows));
+                return Optional.of(new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode()));
             } catch (IOException | IllegalArgumentException malformed) {
                 throw new BatchStoreException(Reason.CORRUPT, malformed);
             }
@@ -124,7 +124,7 @@ public final class LocalBatchStore implements BatchStore {
         @Override
         public void record(StoredAttempt attempt) throws IOException {
             Snapshot snapshot = currentBatch(attempt.batchId(), attempt.rowIndex());
-            if (attempt.targetVmaf() != snapshot.batch().targetVmaf()) {
+            if (attempt.targetVmaf() != snapshot.batch().targetVmaf() || attempt.audioMode() != snapshot.batch().audioMode()) {
                 throw new BatchStoreException(Reason.CHANGED);
             }
             persist(() -> journal.record(attempt));

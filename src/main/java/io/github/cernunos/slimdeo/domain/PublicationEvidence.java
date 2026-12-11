@@ -8,7 +8,12 @@ import java.util.Optional;
 
 /** Observations about a source and its assembled candidate, before any file is published. */
 public record PublicationEvidence(long sourceBytes, long candidateBytes, Optional<VmafMeasurement> measurement,
-                                  Map<MediaCheck, CheckResult> mediaChecks) {
+                                  Map<MediaCheck, CheckResult> mediaChecks, Optional<String> outputAudioCodec) {
+    public PublicationEvidence(long sourceBytes, long candidateBytes, Optional<VmafMeasurement> measurement,
+                               Map<MediaCheck, CheckResult> mediaChecks) {
+        this(sourceBytes, candidateBytes, measurement, mediaChecks, Optional.empty());
+    }
+
     public enum MediaCheck {
         READABILITY,
         DIMENSIONS,
@@ -28,6 +33,7 @@ public record PublicationEvidence(long sourceBytes, long candidateBytes, Optiona
             throw new IllegalArgumentException("The source and candidate sizes must be positive");
         }
         Objects.requireNonNull(measurement, "measurement");
+        Objects.requireNonNull(outputAudioCodec, "outputAudioCodec");
         mediaChecks = Map.copyOf(mediaChecks);
     }
 }

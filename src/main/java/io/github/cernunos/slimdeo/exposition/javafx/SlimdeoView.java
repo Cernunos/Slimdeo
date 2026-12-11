@@ -41,6 +41,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
+import io.github.cernunos.slimdeo.application.PassagePreview;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.VideoInspector;
 
@@ -49,6 +50,7 @@ public final class SlimdeoView {
     private final EncodingToolsProbe toolsProbe;
     private final PlanAv1Batch planner;
     private final DurableAv1Batch batch;
+    private final PassagePreview passagePreview;
     private final Messages messages;
     private final BatchTable rows;
     private final BatchSettings settings;
@@ -68,6 +70,7 @@ public final class SlimdeoView {
     private final Button resume = new Button();
     private final Button newBatch = new Button();
     private final Button reload = new Button();
+    private final Button comparePassage = new Button();
     private final Label savedSummary = new Label();
     private final VBox editor = new VBox(10);
     private final VBox draftControls = new VBox(10);
@@ -82,11 +85,12 @@ public final class SlimdeoView {
     private boolean queueAvailable;
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
-                       DurableAv1Batch batch, Locale locale) {
+                       DurableAv1Batch batch, PassagePreview passagePreview, Locale locale) {
         this.inspector = inspector;
         this.toolsProbe = toolsProbe;
         this.planner = planner;
         this.batch = batch;
+        this.passagePreview = passagePreview;
         messages = new Messages(locale);
         rows = new BatchTable(messages);
         settings = new BatchSettings(messages, batch.supportedTargets(),
@@ -114,16 +118,13 @@ public final class SlimdeoView {
         draftControls.getChildren().setAll(importControls(), settings.control(), tableControls());
         setUpSavedControls();
         editor.getChildren().setAll(heading, draftControls, savedControls);
-        var selection = new Label(messages.text("batch.details"));
-        selection.setLabelFor(rows.details());
-        selection.getStyleClass().add("detail-title");
         importProblem.setWrapText(true);
         importProblem.getStyleClass().add("import-problem");
         importProblem.visibleProperty().bind(importProblem.textProperty().isNotEmpty());
         importProblem.managedProperty().bind(importProblem.visibleProperty());
 
         VBox.setVgrow(rows.control(), Priority.ALWAYS);
-        var content = new VBox(11, editor, importProblem, rows.control(), selection, rows.details(), runControls());
+        var content = new VBox(11, editor, importProblem, rows.control(), detailHeading(), rows.details(), runControls());
         content.getStyleClass().add("slimdeo");
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
@@ -135,6 +136,28 @@ public final class SlimdeoView {
         recursive.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
         window.show();
         loadSavedBatch("");
+    }
+
+    private HBox detailHeading() {
+        var label = new Label(messages.text("batch.details"));
+        label.setLabelFor(rows.details());
+        label.getStyleClass().add("detail-title");
+        comparePassage.setId("batch-compare-passage");
+        comparePassage.setText(messages.text("passage.compare"));
+        comparePassage.setAccessibleHelp(messages.text("passage.compareHelp"));
+        comparePassage.setOnAction(event -> showPassageComparison());
+        var heading = new HBox(8, label, spacer(), comparePassage);
+        heading.setAlignment(Pos.CENTER_LEFT);
+        return heading;
+    }
+
+    private void showPassageComparison() {
+        Snapshot snapshot = savedBatch;
+        if (snapshot != null) {
+            rows.selectedPassage().ifPresent(selected -> new PassageDialog(window, messages).show(
+                    selected.report(), () -> batch.comparePublished(snapshot.id(), selected.rowIndex(),
+                            passagePreview, PassagePreview.Position.MIDDLE)));
+        }
     }
 
     private MenuButton journalMenu() {
@@ -372,9 +395,10 @@ public final class SlimdeoView {
     private void startBatch() {
         BatchPlan plan = displayedPlan;
         int target = settings.target();
+        var audioMode = settings.audioMode();
         displayedPlan = null;
         rows.showSaved(plan, List.of());
-        runBatch(plan, List.of(), updates -> batch.start(plan, target, updates));
+        runBatch(plan, List.of(), updates -> batch.start(plan, target, audioMode, updates));
     }
 
     private void resumeBatch() {
@@ -429,7 +453,7 @@ public final class SlimdeoView {
 
     private void showSavedBatch(Snapshot snapshot) {
         rows.showSaved(snapshot.plan(), snapshot.updates());
-        savedSummary.setText(messages.format("batch.saved", snapshot.targetVmaf()));
+        savedSummary.setText(messages.format("batch.saved", snapshot.targetVmaf(), messages.audioMode(snapshot.audioMode())));
         feedback.setText(messages.savedBatchSummary(snapshot));
     }
 
@@ -550,6 +574,8 @@ public final class SlimdeoView {
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);
+        comparePassage.setDisable(busy || runningBatch || !queueAvailable || savedBatch == null
+                || rows.selectedPassage().isEmpty());
         show(reload, !queueAvailable && !busy);
     }
 

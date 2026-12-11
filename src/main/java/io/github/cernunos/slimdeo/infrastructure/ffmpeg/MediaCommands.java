@@ -28,6 +28,11 @@ final class MediaCommands {
 
     static String run(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
+        return new String(runBytes(workingDirectory, command, timeout), StandardCharsets.UTF_8);
+    }
+
+    static byte[] runBytes(Path workingDirectory, List<String> command, Duration timeout)
+            throws IOException, InterruptedException {
         return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE);
     }
 
@@ -36,7 +41,7 @@ final class MediaCommands {
         execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()));
     }
 
-    private static String execute(Path workingDirectory, List<String> command, Duration timeout,
+    private static byte[] execute(Path workingDirectory, List<String> command, Duration timeout,
                                   ProcessBuilder.Redirect outputRedirect) throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
@@ -92,13 +97,13 @@ final class MediaCommands {
         return Math.max(0, deadline - System.nanoTime());
     }
 
-    private static String readOutput(InputStream input) throws IOException {
+    private static byte[] readOutput(InputStream input) throws IOException {
         try (input) {
             byte[] output = input.readNBytes(MAX_OUTPUT_BYTES + 1);
             if (output.length > MAX_OUTPUT_BYTES) {
                 throw new IOException("The media tool output exceeds the size limit");
             }
-            return new String(output, StandardCharsets.UTF_8);
+            return output;
         }
     }
 
