@@ -26,10 +26,12 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 public final class FfmpegAv1Encoder implements Av1Encoder {
     private static final int SVT_PRESET = 8;
     private static final int AOM_CPU_USED = 6;
+    private static final int UHD_AOM_CPU_USED = 8;
     private static final String AOM_ENCODER = "libaom-av1";
     private static final long SAMPLE_MILLIS = 3000;
     private static final Duration SAMPLE_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration ENCODE_TIMEOUT = Duration.ofHours(6);
+    private static final Duration UHD_422_ENCODE_TIMEOUT = Duration.ofHours(24);
 
     @Override
     public BigDecimal sampleScore(Path source, Duration sourceDuration, Path workDirectory, int crf)
@@ -93,7 +95,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public OptionalInt preset(Path source, Path workDirectory) throws IOException, InterruptedException {
-        return OptionalInt.of(FfmpegPictureFormat.read(source, workDirectory).isTenBit422() ? AOM_CPU_USED : SVT_PRESET);
+        var format = FfmpegPictureFormat.read(source, workDirectory);
+        return OptionalInt.of(format.isTenBit422() ? aomSpeed(format) : SVT_PRESET);
     }
 
     static void requireAvailable(FfmpegPictureFormat format, Path directory) throws IOException, InterruptedException {
@@ -135,7 +138,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
                     encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false, null);
-                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT);
+                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT, format);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
                             .multiply(BigDecimal.valueOf(report.frameCount())));
@@ -195,7 +198,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         Path workDirectory = candidate.toAbsolutePath().getParent();
         var format = FfmpegPictureFormat.read(source, workDirectory);
         var lut = FfmpegLut.prepare(treatment, workDirectory);
-        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, format, lut, true, encodedFrames);
+        Duration timeout = format.isUhd422() ? UHD_422_ENCODE_TIMEOUT : ENCODE_TIMEOUT;
+        encode(source, candidate, crf, audioMode, timeout, format, lut, true, encodedFrames);
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
@@ -209,7 +213,11 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-copyts", "-start_at_zero",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-noautorotate", "-i", source.toAbsolutePath().toString(),
+                "-noautorotate"));
+        if (format.isUhd422()) {
+            command.addAll(List.of("-threads", Integer.toString(format.encodingParallelism())));
+        }
+        command.addAll(List.of("-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"));
         addEncodingOptions(command, format, crf);
         addPictureOptions(command, format, lut);
@@ -242,17 +250,21 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     private static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf) {
         if (format.isTenBit422()) {
-            command.addAll(List.of("-c:v", AOM_ENCODER, "-profile:v", "2", "-cpu-used", Integer.toString(AOM_CPU_USED),
+            command.addAll(List.of("-c:v", AOM_ENCODER, "-profile:v", "2", "-cpu-used", Integer.toString(aomSpeed(format)),
                     "-b:v", "0", "-row-mt", "1", "-threads:v", Integer.toString(format.encodingParallelism())));
             if (format.isUhdOrLarger()) {
-                // UHD 4:2:2 lookahead holds several dozen megabytes per picture.
-                command.addAll(List.of("-lag-in-frames", "8"));
+                // Avoid keeping a large lookahead buffer of uncompressed UHD 4:2:2 frames.
+                command.addAll(List.of("-usage", "realtime", "-lag-in-frames", "0", "-tiles", "2x1"));
             }
         } else {
             command.addAll(List.of("-c:v", "libsvtav1", "-preset", Integer.toString(SVT_PRESET),
                     "-svtav1-params", "lp=" + format.encodingParallelism()));
         }
         command.addAll(List.of("-crf", Integer.toString(crf)));
+    }
+
+    private static int aomSpeed(FfmpegPictureFormat format) {
+        return format.isUhdOrLarger() ? UHD_AOM_CPU_USED : AOM_CPU_USED;
     }
 
     private static String seconds(long milliseconds) {

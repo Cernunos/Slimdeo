@@ -104,9 +104,16 @@ record FfmpegPictureFormat(String pixels, String range, String chromaLocation, i
         return TEN_BIT_422_PIXELS.equals(pixels);
     }
 
+    boolean isUhd422() {
+        return isTenBit422() && isUhdOrLarger();
+    }
+
     int encodingParallelism() {
-        // UHD 10-bit frames use roughly twice the sample memory of 8-bit frames.
-        return isUhdOrLarger() && (TEN_BIT_PIXELS.equals(pixels) || isTenBit422()) ? 2 : 4;
+        if (isUhd422()) {
+            // A 4:2:2 frame stores twice as many chroma samples as a 4:2:0 frame.
+            return 1;
+        }
+        return isUhdOrLarger() && TEN_BIT_PIXELS.equals(pixels) ? 2 : 4;
     }
 
     void addOutputOptions(List<String> command, String filter) {

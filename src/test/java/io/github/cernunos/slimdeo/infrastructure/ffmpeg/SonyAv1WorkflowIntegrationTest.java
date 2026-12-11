@@ -47,7 +47,7 @@ class SonyAv1WorkflowIntegrationTest {
         var analyzer = new AnalyzeAv1Batch(converter, files);
         var batch = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, new Ffprobe(),
                 new LocalBatchStore(directory.resolve("state")));
-        Path source = cameraLikeRecording();
+        Path source = cameraLikeRecording("352x288", 25, "2");
         String original = files.sha256(source);
         Path cube = directory.resolve("LUT de recette.cube");
         Files.writeString(cube, """
@@ -104,11 +104,37 @@ class SonyAv1WorkflowIntegrationTest {
         }
     }
 
-    private Path cameraLikeRecording() throws Exception {
+    @Test
+    void publishesUhdAtFiftyFramesPerSecondWithTheQualifiedProfile() throws Exception {
+        Path source = cameraLikeRecording("3840x2160", 50, "0.16");
+        Path destination = directory.resolve("Plan test caméra-av1.mkv");
+        var files = new LocalBatchFiles();
+        String original = files.sha256(source);
+        var encoder = new FfmpegAv1Encoder();
+        var converter = new ConvertAv1(encoder, new FfmpegAv1Verifier(),
+                new LocalConversionWorkspace(), new FfmpegToolsProbe());
+
+        assertEquals(8, encoder.preset(source, directory).orElseThrow());
+        var result = converter.convert(source, destination, 95, AudioMode.FLAC, step -> { });
+
+        assertTrue(result.candidateBytes() < result.sourceBytes());
+        assertTrue(result.vmafScore().orElseThrow().doubleValue() >= 95);
+        assertEquals(original, files.sha256(source));
+        String metadata = MediaCommands.run(directory, List.of("ffprobe", "-v", "error",
+                "-select_streams", "v:0", "-count_frames", "-show_entries",
+                "stream=profile,pix_fmt,width,height,r_frame_rate,nb_read_frames:stream_tags=timecode",
+                "-of", "default=noprint_wrappers=1", destination.toString()), TIMEOUT).toLowerCase(Locale.ROOT);
+        for (String expected : List.of("profile=professional", "pix_fmt=yuv422p10le", "width=3840", "height=2160",
+                "r_frame_rate=50/1", "nb_read_frames=8", "tag:timecode=" + TIMECODE)) {
+            assertTrue(metadata.contains(expected), metadata);
+        }
+    }
+
+    private Path cameraLikeRecording(String dimensions, int fps, String duration) throws Exception {
         Path source = directory.resolve("Plan test caméra.mov");
         MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
-                "-f", "lavfi", "-i", "testsrc2=size=352x288:rate=25,format=yuv422p10le",
-                "-f", "lavfi", "-i", "sine=frequency=450:sample_rate=48000", "-t", "2",
+                "-f", "lavfi", "-i", "testsrc2=size=" + dimensions + ":rate=" + fps + ",format=yuv422p10le",
+                "-f", "lavfi", "-i", "sine=frequency=450:sample_rate=48000", "-t", duration,
                 "-c:v", "libx264", "-qp", "0", "-threads:v", "2", "-pix_fmt", "yuv422p10le",
                 "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv:chromaloc=0",
                 "-color_range", "tv", "-c:a", "pcm_s16le", "-movflags", "use_metadata_tags",

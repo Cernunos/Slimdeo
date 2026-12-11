@@ -62,7 +62,7 @@ class FfmpegLutIntegrationTest {
         var score = VmafScorer.measureFullVideo(original, reference, directory, TIMEOUT, Duration.ofMillis(20),
                 format, 3, frames -> { }, Optional.of(lut));
         assertEquals(3L, score.frameCount());
-        var exact = VmafScorer.measureExcerpts(reference, reference, directory, TIMEOUT);
+        var exact = VmafScorer.measureExcerpts(reference, reference, directory, TIMEOUT, rendered);
         assertEquals(exact.measurement().score(), score.measurement().score());
         assertArrayEquals(before, Files.readAllBytes(original));
         assertArrayEquals(selected, Files.readAllBytes(selection));

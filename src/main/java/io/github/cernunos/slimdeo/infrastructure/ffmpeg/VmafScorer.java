@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -36,14 +37,16 @@ final class VmafScorer {
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout) throws IOException, InterruptedException {
         var format = FfmpegPictureFormat.read(source, workDirectory);
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(), format.normalizationFilter(), null);
+        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(),
+                format.normalizationFilter(), format.isUhd422(), null);
     }
 
-    static Report measureExcerpts(Path source, Path candidate, Path workDirectory, Duration timeout)
+    static Report measureExcerpts(Path source, Path candidate, Path workDirectory, Duration timeout,
+                                  FfmpegPictureFormat format)
             throws IOException, InterruptedException {
         // The FFV1 reference already uses the canonical sample format with its original bit depth and range.
         return measure(source, candidate, workDirectory, VmafMeasurement.Coverage.EXCERPTS, timeout,
-                Optional.empty(), "", null);
+                Optional.empty(), "", format.isUhd422(), null);
     }
 
     static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout, Duration framePeriod,
@@ -58,7 +61,7 @@ final class VmafScorer {
                                    Optional<FfmpegLut> lut) throws IOException, InterruptedException {
         String filter = lut.isPresent() ? lut.orElseThrow().filter(format) : format.normalizationFilter();
         return measure(source, candidate, lut.map(FfmpegLut::directory).orElse(workDirectory),
-                VmafMeasurement.Coverage.FULL_FILE, timeout, Optional.of(framePeriod), filter, frames -> {
+                VmafMeasurement.Coverage.FULL_FILE, timeout, Optional.of(framePeriod), filter, format.isUhd422(), frames -> {
                     if (frames <= frameCount) {
                         measuredFrames.accept(frames);
                     }
@@ -67,23 +70,24 @@ final class VmafScorer {
 
     private static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                                   Duration timeout, Optional<Duration> framePeriod, String normalizeReference,
-                                  LongConsumer measuredFrames)
+                                  boolean limitParallelism, LongConsumer measuredFrames)
             throws IOException, InterruptedException {
         Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
         // The verifier checks native timestamps separately. Here each decoded frame is
         // compared with the reference frame at the same index, regardless of muxer rounding.
         String referenceFilters = normalizeReference.isEmpty() ? "" : normalizeReference + ",";
+        int vmafThreads = limitParallelism ? 2 : 4;
         String filter = "[0:v]settb=1/25,setpts=N[dist];"
                 + "[1:v]" + referenceFilters + "settb=1/25,setpts=N[ref];"
                 + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION
-                + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=4:log_fmt=xml:log_path=" + log.getFileName();
-        var command = List.of(
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-noauto_conversion_filters",
-                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-noautorotate", "-i", candidate.toAbsolutePath().toString(),
-                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-noautorotate", "-i", source.toAbsolutePath().toString(),
-                "-lavfi", filter, "-an", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "null", "-");
+                + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=" + vmafThreads
+                + ":log_fmt=xml:log_path=" + log.getFileName();
+        var command = new ArrayList<>(List.of(
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-noauto_conversion_filters"));
+        addInput(command, candidate, limitParallelism);
+        addInput(command, source, limitParallelism);
+        command.addAll(List.of("-lavfi", filter, "-an", "-fps_mode", "passthrough",
+                "-enc_time_base", "filter", "-f", "null", "-"));
         if (measuredFrames == null) {
             MediaCommands.run(workDirectory, command, timeout);
         } else {
@@ -92,6 +96,15 @@ final class VmafScorer {
         Report report = read(log, coverage, framePeriod);
         Files.delete(log);
         return report;
+    }
+
+    private static void addInput(List<String> command, Path input, boolean limitParallelism) {
+        command.addAll(List.of("-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
+                "-noautorotate"));
+        if (limitParallelism) {
+            command.addAll(List.of("-threads", "1"));
+        }
+        command.addAll(List.of("-i", input.toAbsolutePath().toString()));
     }
 
     static Report read(Path log, VmafMeasurement.Coverage coverage, Optional<Duration> framePeriod)
