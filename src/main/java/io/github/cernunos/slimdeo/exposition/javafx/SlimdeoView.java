@@ -23,8 +23,8 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
-import javafx.scene.input.TransferMode;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -57,6 +57,7 @@ public final class SlimdeoView {
     private final CheckBox recursive = new CheckBox();
     private final Label feedback = new Label();
     private final Label importProblem = new Label();
+    private final Button addFiles = new Button();
     private final Button remove = new Button();
     private final Button clear = new Button();
     private final Button refresh = new Button();
@@ -120,11 +121,11 @@ public final class SlimdeoView {
         recursive.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
         refreshActions();
         window.show();
-        inspect.requestFocus();
+        addFiles.requestFocus();
     }
 
     private FlowPane importControls() {
-        var addFiles = new Button(messages.text("batch.addFiles"));
+        addFiles.setText(messages.text("batch.addFiles"));
         addFiles.setId("batch-add-files");
         addFiles.setOnAction(event -> chooseFiles());
         var addFolder = new Button(messages.text("batch.addFolder"));

@@ -9,6 +9,7 @@ import java.util.function.Function;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.beans.value.ObservableValue;
 import javafx.scene.control.Label;
+import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
@@ -30,9 +31,12 @@ final class BatchTable {
         table.setAccessibleText(messages.text("batch.table"));
         table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.getColumns().add(column("batch.source", 250, row -> new ReadOnlyStringWrapper(row.source())));
-        table.getColumns().add(column("batch.destination", 250, row -> new ReadOnlyStringWrapper(row.destination())));
-        table.getColumns().add(column("batch.status", 148, row -> row.status));
+        table.setPrefHeight(260);
+        var source = column("batch.source", 320, row -> new ReadOnlyStringWrapper(row.source()));
+        var destination = column("batch.destination", 320, row -> new ReadOnlyStringWrapper(row.destination()));
+        var status = column("batch.status", 136, row -> row.status);
+        status.setMaxWidth(145);
+        table.getColumns().setAll(List.of(source, destination, status));
         table.setPlaceholder(new Label(messages.text("batch.empty")));
         table.getSelectionModel().selectedItemProperty().addListener((property, previous, selected) -> {
             details.textProperty().unbind();
@@ -41,13 +45,16 @@ final class BatchTable {
             } else {
                 details.textProperty().bind(selected.details);
             }
+            details.setScrollTop(0);
+            details.setScrollLeft(0);
         });
 
         details.setId("batch-details");
         details.setAccessibleText(messages.text("batch.details"));
         details.setEditable(false);
         details.setWrapText(true);
-        details.setPrefRowCount(4);
+        details.setMinHeight(122);
+        details.setPrefHeight(132);
     }
 
     TableView<?> control() {
@@ -129,20 +136,24 @@ final class BatchTable {
         column.setSortable(false);
         column.setReorderable(false);
         column.setCellValueFactory(cell -> value.apply(cell.getValue()));
-        column.setCellFactory(ignored -> new TableCell<>() {
-            private final Tooltip tooltip = new Tooltip();
+        column.setCellFactory(ignored -> {
+            var cell = new TableCell<Row, String>() {
+                private final Tooltip tooltip = new Tooltip();
 
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty ? null : item);
-                if (empty || item == null || item.isEmpty()) {
-                    setTooltip(null);
-                } else {
-                    tooltip.setText(item);
-                    setTooltip(tooltip);
+                @Override
+                protected void updateItem(String item, boolean empty) {
+                    super.updateItem(item, empty);
+                    setText(empty ? null : item);
+                    if (empty || item == null || item.isEmpty()) {
+                        setTooltip(null);
+                    } else {
+                        tooltip.setText(item);
+                        setTooltip(tooltip);
+                    }
                 }
-            }
+            };
+            cell.setTextOverrun(OverrunStyle.LEADING_ELLIPSIS);
+            return cell;
         });
         return column;
     }

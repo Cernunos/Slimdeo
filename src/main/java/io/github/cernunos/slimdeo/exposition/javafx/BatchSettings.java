@@ -11,6 +11,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
@@ -62,6 +63,7 @@ final class BatchSettings {
         var label = new Label(messages.text("batch.outputFolder"));
         outputPath.setMinWidth(0);
         outputPath.setMaxWidth(Double.MAX_VALUE);
+        outputPath.setTextOverrun(OverrunStyle.LEADING_ELLIPSIS);
         outputPath.getStyleClass().add("output-path");
         HBox.setHgrow(outputPath, Priority.ALWAYS);
         var tooltip = new Tooltip();
