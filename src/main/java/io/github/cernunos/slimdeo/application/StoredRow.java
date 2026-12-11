@@ -10,13 +10,18 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
-                        Optional<String> outputSha256, Optional<String> issue) {
+                        Optional<String> outputSha256, Optional<String> issue, Optional<String> detectedPixelFormat) {
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
     static final String EXISTS = "DESTINATION_EXISTS";
     static final String OTHER = "CONVERSION_FAILED";
     private static final Set<String> GENERAL_ISSUES = Set.of(EXISTS, OTHER);
 
     public enum Phase { PENDING, RUNNING, PREPARED, PUBLISHED, REJECTED, CONFLICT, FAILED, INTERRUPTED, BLOCKED }
+
+    public StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
+                     Optional<String> outputSha256, Optional<String> issue) {
+        this(phase, result, sourceSha256, outputSha256, issue, Optional.empty());
+    }
 
     public StoredRow {
         Objects.requireNonNull(phase);
@@ -33,6 +38,11 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
         }
         if (issue.filter(code -> !knownIssue(code)).isPresent()) {
             throw new IllegalArgumentException("Invalid stored issue");
+        }
+        if (detectedPixelFormat.isPresent() && (issue.flatMap(UnsupportedSourceException::reasonForIssue).orElse(null)
+                != UnsupportedSourceException.Reason.UNSUPPORTED_PIXEL_FORMAT
+                || !UnsupportedSourceException.isPixelFormatName(detectedPixelFormat.orElseThrow()))) {
+            throw new IllegalArgumentException("Invalid stored pixel format");
         }
     }
 

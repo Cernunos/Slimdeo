@@ -15,6 +15,8 @@ import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -252,14 +254,16 @@ class DurableAv1BatchTest {
         assertEquals(1, fixture.encoder.encodes);
     }
 
-    @Test
-    void restoresTheSpecificSourceRefusalAfterReopeningTheLot() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"TIMECODE_TRACK,", "UNSUPPORTED_PIXEL_FORMAT,", "UNSUPPORTED_PIXEL_FORMAT,yuvj420p"})
+    void restoresTheSpecificSourceRefusalAfterReopeningTheLot(UnsupportedSourceException.Reason reason,
+                                                             String pixelFormat) throws Exception {
         var fixture = new Fixture();
-        var refusal = UnsupportedSourceException.Reason.TIMECODE_TRACK;
         var verifier = new Av1Verifier() {
             @Override
             public Duration validateSource(Path source, Path directory) throws IOException {
-                throw new UnsupportedSourceException(refusal, "The input has a dedicated timecode track.");
+                throw pixelFormat == null ? new UnsupportedSourceException(reason, null)
+                        : UnsupportedSourceException.forPixelFormat(pixelFormat);
             }
 
             @Override
@@ -272,7 +276,9 @@ class DurableAv1BatchTest {
         var restored = fixture.controller(Cut.NONE).restore().orElseThrow().updates().getFirst();
 
         assertEquals(State.REJECTED, restored.state());
-        assertEquals(refusal, assertInstanceOf(UnsupportedSourceException.class, restored.error().orElseThrow()).reason());
+        var error = assertInstanceOf(UnsupportedSourceException.class, restored.error().orElseThrow());
+        assertEquals(reason, error.reason());
+        assertEquals(Optional.ofNullable(pixelFormat), error.detectedPixelFormat());
         assertEquals(0, fixture.encoder.encodes);
         assertFalse(Files.exists(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
@@ -324,6 +330,7 @@ class DurableAv1BatchTest {
         var legacyRefusal = assertInstanceOf(UnsupportedSourceException.class,
                 unlocked.updates().get(6).error().orElseThrow());
         assertEquals(UnsupportedSourceException.Reason.UNKNOWN, legacyRefusal.reason());
+        assertTrue(legacyRefusal.detectedPixelFormat().isEmpty());
         try (var locked = store.open()) {
             assertEquals(unchanged, locked.load().orElseThrow().rows().subList(5, 9));
         }

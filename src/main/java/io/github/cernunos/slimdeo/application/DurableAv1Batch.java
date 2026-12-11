@@ -243,7 +243,7 @@ public final class DurableAv1Batch {
             Path destination = batch.plan().entries().get(index).destination().orElseThrow();
             Optional<IOException> error = row.phase() == Phase.PREPARED
                     ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
-                    : row.issue().map(code -> restoredError(code, destination));
+                    : row.issue().map(code -> restoredError(code, destination, row.detectedPixelFormat()));
             updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
                     error));
         }
@@ -259,10 +259,11 @@ public final class DurableAv1Batch {
         };
     }
 
-    private static IOException restoredError(String code, Path destination) {
+    private static IOException restoredError(String code, Path destination, Optional<String> detectedPixelFormat) {
         var unsupported = UnsupportedSourceException.reasonForIssue(code);
         if (unsupported.isPresent()) {
-            return new UnsupportedSourceException(unsupported.orElseThrow(), null);
+            return detectedPixelFormat.map(UnsupportedSourceException::forPixelFormat)
+                    .orElseGet(() -> new UnsupportedSourceException(unsupported.orElseThrow(), null));
         }
         return switch (code) {
             case EXISTS -> new FileAlreadyExistsException(destination.toString());
@@ -329,8 +330,12 @@ public final class DurableAv1Batch {
             Phase phase = Phase.valueOf(update.state().name());
             var previous = rows.get(update.index());
             var outputHash = phase == Phase.PUBLISHED ? previous.outputSha256() : Optional.<String>empty();
+            var error = update.error();
+            var pixelFormat = error.filter(UnsupportedSourceException.class::isInstance)
+                    .map(UnsupportedSourceException.class::cast)
+                    .flatMap(UnsupportedSourceException::detectedPixelFormat);
             var stored = new StoredRow(phase, update.result(), previous.sourceSha256(), outputHash,
-                    update.error().map(DurableAv1Batch::issue));
+                    error.map(DurableAv1Batch::issue), pixelFormat);
             update(update.index(), stored);
         }
 

@@ -68,8 +68,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Tracks tracks = readTracks(source, workDirectory);
         Row video = tracks.video();
         boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
-        if (!"yuv420p".equals(video.field("pix_fmt"))) {
-            throw new UnsupportedSourceException(Reason.UNSUPPORTED_PIXEL_FORMAT, "The input must use 8-bit 4:2:0 video.");
+        String pixelFormat = video.field("pix_fmt");
+        if (!"yuv420p".equals(pixelFormat)) {
+            throw UnsupportedSourceException.forPixelFormat(pixelFormat);
         }
         if (!SDR_TRANSFERS.contains(video.field("color_transfer"))) {
             throw new UnsupportedSourceException(Reason.UNSUPPORTED_COLOR_TRANSFER,

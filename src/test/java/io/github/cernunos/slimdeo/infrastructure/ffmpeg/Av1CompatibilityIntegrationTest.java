@@ -11,24 +11,32 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -196,18 +204,31 @@ class Av1CompatibilityIntegrationTest {
         assertArrayEquals(original, Files.readAllBytes(timedSource));
     }
 
-    @Test
-    void identifiesUnqualified10Bit422PixelsAndLeavesTheOriginalIntact() throws Exception {
-        var source = directory.resolve("source 422 10 bits.mp4");
-        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=yuv422p10le", "-t", "1",
-                "-c:v", "libx264", "-profile:v", "high422", "-g", "1", "-pix_fmt", "yuv422p10le", source.toString());
+    @ParameterizedTest
+    @CsvSource({"high422,yuv422p10le,tv,yuv422p10le", "high,yuv420p,pc,yuvj420p"})
+    void reportsTheDetectedPixelFormatInAnalysisAndConversionAndLeavesTheOriginalIntact(
+            String profile, String sourcePixelFormat, String colorRange, String detectedPixelFormat) throws Exception {
+        var source = directory.resolve("source hors profil.mp4");
+        ffmpeg("-f", "lavfi", "-i", PICTURE + ",format=" + sourcePixelFormat, "-t", "1",
+                "-c:v", "libx264", "-profile:v", profile, "-g", "1", "-pix_fmt", sourcePixelFormat,
+                "-color_range", colorRange, source.toString());
         var original = Files.readAllBytes(source);
-        var output = directory.resolve("non publié.mkv");
+        var files = new LocalBatchFiles();
+        var plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(), Optional.empty(),
+                false, "-av1"));
+        var output = plan.entries().getFirst().destination().orElseThrow();
+        var converter = converter();
+
+        var estimate = new AnalyzeAv1Batch(converter, files).analyze(plan, TARGET, AudioMode.AUTO, index -> { }).getFirst();
+        var analysisError = assertInstanceOf(UnsupportedSourceException.class, estimate.error().orElseThrow());
 
         var rejection = assertThrows(UnsupportedSourceException.class,
-                () -> converter().convert(source, output, TARGET, AudioMode.AUTO, step -> { }));
+                () -> converter.convert(source, output, TARGET, AudioMode.AUTO, step -> { }));
 
+        assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, analysisError.reason());
+        assertEquals(Optional.of(detectedPixelFormat), analysisError.detectedPixelFormat());
         assertEquals(Reason.UNSUPPORTED_PIXEL_FORMAT, rejection.reason());
+        assertEquals(analysisError.detectedPixelFormat(), rejection.detectedPixelFormat());
         assertFalse(Files.exists(output));
         assertArrayEquals(original, Files.readAllBytes(source));
         assertOnlyMedia(source);
