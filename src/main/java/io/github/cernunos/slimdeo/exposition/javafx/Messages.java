@@ -2,6 +2,7 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
+import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.file.FileAlreadyExistsException;
 import java.text.DecimalFormatSymbols;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
@@ -20,6 +22,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
@@ -63,7 +66,7 @@ final class Messages {
                 format("report.fileSize", video.fileSizeBytes()));
     }
 
-    private String formatDuration(Duration duration) {
+    String formatDuration(Duration duration) {
         char separator = DecimalFormatSymbols.getInstance(locale).getDecimalSeparator();
         return String.format(locale, "%d:%02d:%02d%c%03d", duration.toHours(), duration.toMinutesPart(),
                 duration.toSecondsPart(), separator, duration.toMillisPart());
@@ -101,6 +104,10 @@ final class Messages {
 
     String batchProblem(BatchPlan.Problem problem) {
         return text("batch.problem." + problem.name());
+    }
+
+    String audioMode(AudioMode mode) {
+        return text("batch.audio." + mode.name());
     }
 
     String savedBatchSummary(Snapshot snapshot) {
@@ -149,18 +156,51 @@ final class Messages {
             lines.add(format("conversion.result.rejected", reason));
         }
         lines.add(format("conversion.result.target", result.targetVmaf()));
-        result.vmafScore().ifPresent(score -> {
-            NumberFormat number = NumberFormat.getNumberInstance(locale);
-            number.setMaximumFractionDigits(6);
-            number.setRoundingMode(RoundingMode.DOWN);
-            lines.add(format("conversion.result.vmaf", number.format(score)));
+        result.vmafScore().ifPresent(score -> lines.add(format("conversion.result.vmaf", formatScore(score, 6))));
+        result.passage().ifPresent(passage -> {
+            lines.add(format("conversion.result.percentile5", formatScore(passage.percentile5(), 2)));
+            lines.add(format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
+                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration()))));
         });
+        if (result.published() && result.passage().isEmpty()) {
+            lines.add(text("conversion.result.passageUnavailable"));
+        }
+        result.outputAudioCodec().ifPresent(codec -> lines.add(format("conversion.result.audioCodec", audioCodec(codec))));
         lines.add(format("conversion.result.sizes", result.sourceBytes(), result.candidateBytes()));
         lines.add(format("conversion.result.crf", result.crf()));
         if (result.cleanupWarning()) {
             lines.add(text("conversion.result.cleanupWarning"));
         }
         return String.join("\n", lines);
+    }
+
+    String passageRange(PassageReport passage) {
+        return format("passage.range", formatDuration(passage.start()),
+                formatDuration(passage.start().plus(passage.duration())));
+    }
+
+    String passageError(Throwable error) {
+        if (error instanceof ConversionPreflightException) {
+            return conversionError(error);
+        }
+        if (error instanceof BatchStoreException) {
+            return queueError(error);
+        }
+        return text("passage.error.unavailable");
+    }
+
+    private String audioCodec(String codec) {
+        return switch (codec) {
+            case "pcm_s24le", "pcm_s24be" -> text("conversion.result.audio.pcm24");
+            default -> codec.toUpperCase(Locale.ROOT);
+        };
+    }
+
+    private String formatScore(BigDecimal score, int maximumFractionDigits) {
+        NumberFormat number = NumberFormat.getNumberInstance(locale);
+        number.setMaximumFractionDigits(maximumFractionDigits);
+        number.setRoundingMode(RoundingMode.DOWN);
+        return number.format(score);
     }
 
     String conversionError(Throwable error) {

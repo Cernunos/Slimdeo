@@ -36,3 +36,8 @@
     -fx-font-weight: bold;
     -fx-text-fill: white;
 }
+
+.passage-image {
+    -fx-background-color: #e8eef8;
+    -fx-background-radius: 4px;
+}

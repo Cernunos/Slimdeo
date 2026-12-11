@@ -11,10 +11,12 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.domain.PassageQuality;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -92,6 +94,50 @@ class DurableAv1BatchTest {
         assertEquals("external", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
         assertEquals(1, fixture.encoder.encodes);
+    }
+
+    @Test
+    void comparesOnlyTheExactPublishedFilesRecordedInTheReport() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 97, update -> { });
+        var saved = controller.restore().orElseThrow();
+        var selected = new PassagePreview.Comparison(Duration.ofMillis(500), new byte[] {1}, new byte[] {2});
+        PassagePreview preview = (source, output, report, position) -> {
+            assertEquals(fixture.source.toRealPath(), source);
+            assertEquals(fixture.output, output);
+            assertEquals(Duration.ofSeconds(1), report.duration());
+            assertEquals(PassagePreview.Position.MIDDLE, position);
+            return selected;
+        };
+        assertEquals(selected, controller.comparePublished(saved.id(), 0, preview, PassagePreview.Position.MIDDLE));
+
+        Files.writeString(fixture.output, "external");
+        var failure = assertThrows(ConversionPreflightException.class,
+                () -> controller.comparePublished(saved.id(), 0, (source, output, report, position) -> {
+                    throw new AssertionError("The preview must not use a substituted output");
+                }, PassagePreview.Position.MIDDLE));
+
+        assertEquals(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED, failure.reason());
+        assertEquals("external", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @Test
+    void discardsTheComparisonIfAFileChangesDuringExtraction() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 97, update -> { });
+        var saved = controller.restore().orElseThrow();
+
+        var changed = assertThrows(ConversionPreflightException.class,
+                () -> controller.comparePublished(saved.id(), 0, (source, output, report, position) -> {
+                    Files.writeString(output, "external replacement");
+                    return new PassagePreview.Comparison(Duration.ZERO, new byte[] {1}, new byte[] {2});
+                }, PassagePreview.Position.MIDDLE));
+
+        assertEquals(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED, changed.reason());
+        assertEquals("external replacement", Files.readString(fixture.output));
     }
 
     @Test
@@ -226,7 +272,10 @@ class DurableAv1BatchTest {
             for (var check : MediaCheck.values()) {
                 checks.put(check, CheckResult.PASSED);
             }
-            var measure = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal("98.5"), Coverage.FULL_FILE);
+            var passage = new PassageQuality(new BigDecimal("96.2"), new BigDecimal("97.95"), Duration.ZERO,
+                    Duration.ofSeconds(1), 0, 25);
+            var measure = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal("98.5"), Coverage.FULL_FILE,
+                    OptionalLong.of(50), Optional.of(passage));
             return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measure), checks);
         }
     }

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import java.util.regex.Pattern;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
@@ -29,7 +30,9 @@ final class LocalAttemptJournal {
             "source_codec", "source_width", "source_height", "source_pixel_format", "source_duration",
             "source_file_bytes", "scope", "crf", "preset", "elapsed_ms", "outcome", "outcome_code",
             "vmaf_score", "vmaf_model", "vmaf_model_version", "vmaf_coverage", "frames",
-            "measured_source_bytes", "candidate_bytes", "readability", "dimensions", "timeline", "color", "tracks");
+            "measured_source_bytes", "candidate_bytes", "readability", "dimensions", "timeline", "color", "tracks",
+            "audio_mode", "vmaf_p5", "weakest_window_score", "weakest_window_start", "weakest_window_duration",
+            "weakest_window_first_frame", "weakest_window_frames");
     private static final List<String> REQUIRED_FIELDS = List.of(
             "recorded_at", "batch_id", "row_index", "target_vmaf", "scope", "crf", "elapsed_ms", "outcome");
 
@@ -45,6 +48,7 @@ final class LocalAttemptJournal {
         put(data, "row_index", stored.rowIndex());
         put(data, "recorded_at", stored.recordedAt());
         put(data, "target_vmaf", stored.targetVmaf());
+        put(data, "audio_mode", stored.audioMode());
         putOptional(data, "source_sha256", stored.sourceSha256());
         putOptional(data, "ffmpeg_version", stored.tools().ffmpegVersion());
         putOptional(data, "ffprobe_version", stored.tools().ffprobeVersion());
@@ -75,6 +79,14 @@ final class LocalAttemptJournal {
             put(data, "vmaf_model_version", measured.modelVersion());
             put(data, "vmaf_coverage", measured.coverage());
             measured.frameCount().ifPresent(value -> put(data, "frames", value));
+            measured.passages().ifPresent(passage -> {
+                put(data, "vmaf_p5", passage.percentile5());
+                put(data, "weakest_window_score", passage.worstScore());
+                put(data, "weakest_window_start", passage.start());
+                put(data, "weakest_window_duration", passage.duration());
+                put(data, "weakest_window_first_frame", passage.firstFrame());
+                put(data, "weakest_window_frames", passage.frameCount());
+            });
         });
 
         String name = String.format(Locale.ROOT, "attempt-%019d-%s.properties",
@@ -102,6 +114,9 @@ final class LocalAttemptJournal {
         try {
             Properties data = files.read(name, MAX_ATTEMPT_BYTES).orElseThrow(() -> new IOException("Missing attempt"));
             BatchStateCodec.requireSchema(data);
+            if ("1".equals(data.getProperty("schema"))) {
+                put(data, "audio_mode", AudioMode.COPY);
+            }
             var row = new ArrayList<String>(EXPORT_COLUMNS.size());
             for (String required : REQUIRED_FIELDS) {
                 if (data.getProperty(required, "").isBlank()) {

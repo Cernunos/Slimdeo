@@ -8,9 +8,11 @@ import java.math.MathContext;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
@@ -68,7 +70,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough", "-f", "matroska", reference.toAbsolutePath().toString()),
                 SAMPLE_TIMEOUT);
-        encode(reference, compressed, crf, SAMPLE_TIMEOUT);
+        encode(reference, compressed, crf, AudioMode.COPY, SAMPLE_TIMEOUT);
         var report = VmafScorer.measure(reference, compressed, excerptDirectory, Coverage.EXCERPTS, SAMPLE_TIMEOUT);
         Files.delete(compressed);
         Files.delete(reference);
@@ -78,24 +80,32 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException {
-        encode(source, candidate, crf, ENCODE_TIMEOUT);
+        encode(source, candidate, crf, AudioMode.COPY);
     }
 
-    private static void encode(Path source, Path candidate, int crf, Duration timeout)
+    @Override
+    public void encode(Path source, Path candidate, int crf, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT);
+    }
+
+    private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout)
             throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
             throw new IllegalArgumentException("Expected an SVT-AV1 CRF between 1 and 63");
         }
         Path output = candidate.toAbsolutePath();
-        MediaCommands.run(output.getParent(), List.of(
+        var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-copyts", "-start_at_zero",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
                 "-c:v", "libsvtav1", "-preset", Integer.toString(PRESET), "-crf", Integer.toString(crf),
                 "-svtav1-params", "lp=4",
-                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-c:a", "copy", "-f", "matroska", output.toString()),
-                timeout);
+                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"));
+        command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
+        command.addAll(List.of("-f", "matroska", output.toString()));
+        MediaCommands.run(output.getParent(), command, timeout);
     }
 
     private static String seconds(long milliseconds) {

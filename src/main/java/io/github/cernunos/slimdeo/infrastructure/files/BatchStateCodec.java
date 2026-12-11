@@ -6,17 +6,20 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
@@ -40,6 +43,7 @@ final class BatchStateCodec {
         put(data, "batch.id", batch.id());
         put(data, "batch.generation", snapshot.generation());
         put(data, "batch.target", batch.targetVmaf());
+        put(data, "batch.audio", batch.audioMode());
         put(data, "batch.rows", batch.rows().size());
         for (int index = 0; index < batch.rows().size(); index++) {
             writeEntry(data, index + ".entry.", batch.plan().entries().get(index));
@@ -54,6 +58,8 @@ final class BatchStateCodec {
             UUID id = UUID.fromString(required(data, "batch.id"));
             UUID generation = UUID.fromString(required(data, "batch.generation"));
             int target = integer(data, "batch.target");
+            AudioMode audio = "1".equals(data.getProperty("schema"))
+                    ? AudioMode.COPY : AudioMode.valueOf(required(data, "batch.audio"));
             int count = integer(data, "batch.rows");
             if (count < 0 || count > MAX_ROWS) {
                 throw new IllegalArgumentException("Invalid row count");
@@ -64,7 +70,7 @@ final class BatchStateCodec {
                 entries.add(readEntry(data, index + ".entry."));
                 rows.add(readRow(data, index + ".row."));
             }
-            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows));
+            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio));
         } catch (IllegalArgumentException | DateTimeException malformed) {
             throw new IOException("Invalid batch snapshot", malformed);
         }
@@ -85,7 +91,7 @@ final class BatchStateCodec {
                 throw new IllegalArgumentException("The state does not belong to this row");
             }
             return readRow(data, "row.");
-        } catch (IllegalArgumentException malformed) {
+        } catch (IllegalArgumentException | DateTimeException malformed) {
             throw new IOException("Invalid batch row", malformed);
         }
     }
@@ -135,6 +141,8 @@ final class BatchStateCodec {
             put(data, prefix + "result.candidateBytes", result.candidateBytes());
             putOptional(data, prefix + "result.rejection", result.rejectionCode());
             put(data, prefix + "result.cleanupWarning", result.cleanupWarning());
+            putOptional(data, prefix + "result.audioCodec", result.outputAudioCodec());
+            result.passage().ifPresent(passage -> writePassage(data, prefix + "result.passage.", passage));
         });
     }
 
@@ -144,21 +152,40 @@ final class BatchStateCodec {
                         integer(data, prefix + "result.crf"), optional(data, prefix + "result.vmaf", BigDecimal::new),
                         longValue(data, prefix + "result.sourceBytes"), longValue(data, prefix + "result.candidateBytes"),
                         optional(data, prefix + "result.rejection", Function.identity()),
-                        booleanValue(data, prefix + "result.cleanupWarning")));
+                        booleanValue(data, prefix + "result.cleanupWarning"),
+                        readPassage(data, prefix + "result.passage."),
+                        optional(data, prefix + "result.audioCodec", Function.identity())));
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
                 optional(data, prefix + "issue", Function.identity()));
     }
 
+    private static void writePassage(Properties data, String prefix, PassageReport passage) {
+        put(data, prefix + "p5", passage.percentile5());
+        put(data, prefix + "worst", passage.worstScore());
+        put(data, prefix + "start", passage.start());
+        put(data, prefix + "duration", passage.duration());
+        put(data, prefix + "firstFrame", passage.firstFrame());
+        put(data, prefix + "frameCount", passage.frameCount());
+    }
+
+    private static Optional<PassageReport> readPassage(Properties data, String prefix) {
+        return optional(data, prefix + "p5", BigDecimal::new)
+                .map(p5 -> new PassageReport(p5, new BigDecimal(required(data, prefix + "worst")),
+                        Duration.parse(required(data, prefix + "start")), Duration.parse(required(data, prefix + "duration")),
+                        longValue(data, prefix + "firstFrame"), longValue(data, prefix + "frameCount")));
+    }
+
     static Properties newDocument() {
         var properties = new Properties();
-        properties.setProperty("schema", "1");
+        properties.setProperty("schema", "2");
         return properties;
     }
 
     static void requireSchema(Properties properties) throws IOException {
-        if (!"1".equals(properties.getProperty("schema"))) {
+        String version = properties.getProperty("schema");
+        if (!"1".equals(version) && !"2".equals(version)) {
             throw new IOException("Unsupported Slimdeo state format");
         }
     }

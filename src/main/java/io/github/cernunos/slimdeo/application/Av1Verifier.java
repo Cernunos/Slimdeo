@@ -12,4 +12,14 @@ public interface Av1Verifier {
 
     PublicationEvidence verify(Path source, Path candidate, Path workDirectory)
             throws IOException, InterruptedException;
+
+    default Duration validateSource(Path source, Path workDirectory, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        return validateSource(source, workDirectory);
+    }
+
+    default PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        return verify(source, candidate, workDirectory);
+    }
 }

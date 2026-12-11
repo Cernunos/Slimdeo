@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Verifier;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
@@ -33,7 +34,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
     private static final String STREAM_FIELDS = "stream=codec_type,codec_name,time_base,r_frame_rate,field_order,"
-            + "sample_rate,channels,channel_layout,extradata_hash," + PICTURE_FIELDS
+            + "sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
             + ":stream_disposition:stream_side_data=side_data_type:chapter=id:format=format_name";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=side_data_type";
@@ -42,11 +43,22 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     @Override
     public Duration validateSource(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return validateSource(source, workDirectory, AudioMode.COPY);
+    }
+
+    @Override
+    public Duration validateSource(Path source, Path workDirectory, AudioMode requestedAudio)
+            throws IOException, InterruptedException {
         Tracks tracks = readTracks(source, workDirectory);
         Row video = tracks.video();
+        boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
         if (!"yuv420p".equals(video.field("pix_fmt")) || !SDR_TRANSFERS.contains(video.field("color_transfer"))
                 || !progressive(video.field("field_order")) || !video.sideData().isEmpty()) {
             throw new UnsupportedSourceException("The input must have a progressive SDR 8-bit 4:2:0 video track.");
+        }
+        if (tracks.audio().isPresent()) {
+            Row audio = tracks.audio().orElseThrow();
+            FfmpegAudio.requireTranscodable(audio, FfmpegAudio.resolvedMode(requestedAudio, audio));
         }
         BigDecimal period = ratio(video.field("r_frame_rate"), "source frame rate");
         period = BigDecimal.ONE.divide(period, MathContext.DECIMAL128);
@@ -66,7 +78,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 BigDecimal start = time(frame.number("pts"), timeBase).subtract(time(firstPts, timeBase));
                 BigDecimal actualDuration = time(duration, timeBase);
                 if (!progressiveFrame(frame) || !geometry(frame).equals(geometry(video))
-                        || !color(frame).equals(color(video)) || !videoFrameSideDataSupported(frame)
+                        || !color(frame, implicitLimitedRange).equals(color(video, implicitLimitedRange))
+                        || !videoFrameSideDataSupported(frame)
                         || !close(start, period.multiply(BigDecimal.valueOf(index)), tolerance)
                         || !close(actualDuration, period, tolerance)) {
                     throw new UnsupportedSourceException("The input changes format or does not have a constant frame rate.");
@@ -82,6 +95,12 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     @Override
     public PublicationEvidence verify(Path source, Path candidate, Path workDirectory)
+            throws IOException, InterruptedException {
+        return verify(source, candidate, workDirectory, AudioMode.COPY);
+    }
+
+    @Override
+    public PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
         long sourceBytes = Files.size(source);
         long candidateBytes = Files.size(candidate);
@@ -106,7 +125,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (!geometry(originalVideo).equals(geometry(convertedVideo))) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.DIMENSIONS);
         }
-        if (!color(originalVideo).equals(color(convertedVideo)) || !convertedVideo.sideData().isEmpty()) {
+        boolean implicitLimitedRange = "h264".equals(originalVideo.field("codec_name"));
+        if (!color(originalVideo, implicitLimitedRange).equals(color(convertedVideo, implicitLimitedRange))
+                || !convertedVideo.sideData().isEmpty()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
         }
         Alignment alignment = compareFrames(source, candidate, workDirectory, originalVideo, convertedVideo);
@@ -114,11 +135,14 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
         if (original.audio().isPresent() && !compareAudio(source, candidate, workDirectory, alignment,
-                original.audio().orElseThrow(), converted.audio().orElseThrow())) {
+                original.audio().orElseThrow(), converted.audio().orElseThrow(), requestedAudio)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
 
-        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT);
+        BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
+                MathContext.DECIMAL128);
+        Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
+        var report = VmafScorer.measure(source, candidate, workDirectory, Coverage.FULL_FILE, MEDIA_TIMEOUT, framePeriod);
         if (report.frameCount() != alignment.frames()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -126,7 +150,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         for (MediaCheck check : MediaCheck.values()) {
             checks.put(check, CheckResult.PASSED);
         }
-        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(report.measurement()), checks);
+        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(report.measurement()), checks,
+                converted.audio().map(track -> track.field("codec_name")));
     }
 
     private static PublicationEvidence rejected(long sourceBytes, long candidateBytes, MediaCheck reason) {
@@ -167,6 +192,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         BigDecimal sourceTimeBase = timeBase(original);
         BigDecimal candidateTimeBase = timeBase(converted);
         BigDecimal tolerance = tolerance(sourceTimeBase, candidateTimeBase);
+        boolean implicitLimitedRange = "h264".equals(original.field("codec_name"));
         try (var originals = new ProbeRows(originalReport, "frame");
              var conversions = new ProbeRows(convertedReport, "frame")) {
             long frames = 0;
@@ -186,7 +212,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     candidateOrigin = candidatePts;
                 }
                 if (!progressiveFrame(before) || !progressiveFrame(after) || !videoFrameSideDataSupported(after)
-                        || !geometry(before).equals(geometry(after)) || !color(before).equals(color(after))
+                        || !geometry(before).equals(geometry(after))
+                        || !color(before, implicitLimitedRange).equals(color(after, implicitLimitedRange))
                         || !close(sourcePts.subtract(sourceOrigin), candidatePts.subtract(candidateOrigin), tolerance)
                         || !close(time(positiveDuration(before), sourceTimeBase),
                                 time(positiveDuration(after), candidateTimeBase), tolerance)) {
@@ -198,7 +225,17 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     }
 
     private static boolean compareAudio(Path source, Path candidate, Path directory, Alignment video,
-                                        Row original, Row converted) throws IOException, InterruptedException {
+                                        Row original, Row converted, AudioMode requested) throws IOException, InterruptedException {
+        var mode = FfmpegAudio.resolvedMode(requested, original);
+        if (mode != AudioMode.COPY) {
+            return FfmpegAudio.compareTranscoded(source, candidate, directory, original, converted, mode,
+                    video.sourceOrigin(), video.candidateOrigin(), MEDIA_TIMEOUT);
+        }
+        return compareCopiedAudio(source, candidate, directory, video, original, converted);
+    }
+
+    private static boolean compareCopiedAudio(Path source, Path candidate, Path directory, Alignment video,
+                                              Row original, Row converted) throws IOException, InterruptedException {
         if (!audioProperties(original).equals(audioProperties(converted))
                 || !original.disposition().equals(converted.disposition())
                 || !original.sideData().equals(converted.sideData())) {
@@ -276,14 +313,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return List.of(row.field("width"), row.field("height"), row.field("pix_fmt"), aspect);
     }
 
-    private static List<String> color(Row row) {
-        return List.of(row.field("color_range"), row.field("color_space"), row.field("color_transfer"),
+    private static List<String> color(Row row, boolean implicitLimitedRange) {
+        String range = row.field("color_range");
+        // H.264 Annex E infers limited range when video_full_range_flag is absent.
+        if (implicitLimitedRange && (range.isEmpty() || "unknown".equals(range))) {
+            range = "tv";
+        }
+        return List.of(range, row.field("color_space"), row.field("color_transfer"),
                 row.field("color_primaries"), row.field("chroma_location"));
     }
 
-    private static List<String> audioProperties(Row row) {
+    private static List<String> audioProperties(Row row) throws IOException {
         return List.of(row.field("codec_name"), row.field("sample_rate"), row.field("channels"),
-                row.field("channel_layout"), row.field("extradata_hash"));
+                FfmpegAudio.layout(row, Math.toIntExact(row.number("channels"))), row.field("extradata_hash"));
     }
 
     private static boolean progressive(String fieldOrder) {

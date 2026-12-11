@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
@@ -32,6 +34,7 @@ import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
 import io.github.cernunos.slimdeo.application.EncodingAttempt;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StoredAttempt;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
@@ -82,6 +85,72 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void restoresTheAudioPolicyAndWeakWindowAndAcceptsAnOlderSnapshot() throws IOException {
+        var old = batch();
+        var batch = new StoredBatch(old.id(), old.targetVmaf(), old.plan(), old.rows(), AudioMode.FLAC);
+        var codec = new LocalBatchStore(state());
+        var basic = verifiedRow(batch, Phase.PUBLISHED);
+        var published = basic.result().orElseThrow();
+        var evidence = new PassageReport(new BigDecimal("95.43"), new BigDecimal("96.092"),
+                Duration.ofMillis(120), Duration.ofSeconds(1), 3, 25);
+        var reported = new Av1ConversionResult(published.destination(), 97, 38, published.vmafScore(), 5000, 3400,
+                Optional.empty(), false, Optional.of(evidence), Optional.of("flac"));
+        try (var locked = codec.open()) {
+            locked.replace(batch);
+            locked.saveRow(batch.id(), 0, new StoredRow(Phase.PUBLISHED, Optional.of(reported), basic.sourceSha256(),
+                    basic.outputSha256(), Optional.empty()));
+            assertEquals(AudioMode.FLAC, locked.load().orElseThrow().audioMode());
+            assertEquals(reported, locked.load().orElseThrow().rows().getFirst().result().orElseThrow());
+        }
+
+        var legacy = new Properties();
+        Path legacySnapshot = state().resolve("batch.properties");
+        try (var reader = Files.newBufferedReader(legacySnapshot)) {
+            legacy.load(reader);
+        }
+        legacy.setProperty("schema", "1");
+        legacy.remove("batch.audio");
+        try (var writer = Files.newBufferedWriter(legacySnapshot)) {
+            legacy.store(writer, null);
+        }
+        try (var locked = codec.open()) {
+            assertEquals(AudioMode.COPY, locked.load().orElseThrow().audioMode());
+        }
+    }
+
+    @Test
+    void exportsTheCopyPolicyForAnAttemptSavedBeforeTheSelectorExisted() throws IOException {
+        var codec = new LocalBatchStore(state());
+        var approved = batch();
+        try (var locked = codec.open()) {
+            locked.replace(approved);
+            locked.record(attempt(approved));
+        }
+        Path legacyAttempt;
+        try (var entries = Files.list(state())) {
+            legacyAttempt = entries.filter(path -> path.getFileName().toString().startsWith("attempt-"))
+                    .findFirst().orElseThrow();
+        }
+        var data = new Properties();
+        try (var reader = Files.newBufferedReader(legacyAttempt)) {
+            data.load(reader);
+        }
+        data.setProperty("schema", "1");
+        data.remove("audio_mode");
+        try (var writer = Files.newBufferedWriter(legacyAttempt)) {
+            data.store(writer, null);
+        }
+        Path export = directory.resolve("legacy-attempts.csv");
+        try (var locked = codec.open()) {
+            locked.export(export);
+        }
+
+        String csv = Files.readString(export);
+        assertTrue(csv.contains("\"audio_mode\""));
+        assertTrue(csv.contains("\"COPY\""));
+    }
+
+    @Test
     void replacementRemovesOldRowOverlaysEvenWhenTheBatchIdStaysTheSame() throws IOException {
         var store = new LocalBatchStore(state());
         var batch = batch();
@@ -113,7 +182,7 @@ class LocalBatchStoreTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"broken=1\n", "schema=2\n",
+    @ValueSource(strings = {"broken=1\n", "schema=999\n",
             "schema=1\nbatch.id=062b1694-5813-4f89-9f4d-14e31ca80b35\nbatch.generation=fb89c736-375d-48e8-92d4-06cf33ef3690\n"
                     + "batch.target=97\nbatch.rows=50001\n"})
     void refusesMalformedOrOversizedSchemasWithoutTruncatingTheState(String contents) throws IOException {

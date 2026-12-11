@@ -8,9 +8,14 @@ import java.util.UUID;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
 
-public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows) {
+public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows, AudioMode audioMode) {
+    public StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows) {
+        this(id, targetVmaf, plan, rows, AudioMode.COPY);
+    }
+
     public StoredBatch {
         Objects.requireNonNull(id);
+        Objects.requireNonNull(audioMode);
         QualityTarget.forPoints(targetVmaf);
         rows = List.copyOf(rows);
         if (plan.entries().size() != rows.size()) {
@@ -30,10 +35,10 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
         }
     }
 
-    static StoredBatch start(BatchPlan plan, int targetVmaf) {
+    static StoredBatch start(BatchPlan plan, int targetVmaf, AudioMode audioMode) {
         var rows = plan.entries().stream().map(entry -> StoredRow.in(entry.ready() ? Phase.PENDING : Phase.BLOCKED))
                 .toList();
-        return new StoredBatch(UUID.randomUUID(), targetVmaf, plan, rows);
+        return new StoredBatch(UUID.randomUUID(), targetVmaf, plan, rows, audioMode);
     }
 
     public boolean resumable() {

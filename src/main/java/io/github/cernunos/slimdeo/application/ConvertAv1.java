@@ -67,7 +67,12 @@ public final class ConvertAv1 {
 
     public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, progress, true, NO_OBSERVER);
+        return convert(source, destination, targetVmaf, AudioMode.COPY, progress);
+    }
+
+    public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
+                                        Consumer<Step> progress) throws IOException, InterruptedException {
+        return convert(source, destination, targetVmaf, audioMode, progress, true, NO_OBSERVER);
     }
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
@@ -77,11 +82,18 @@ public final class ConvertAv1 {
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress,
                                              Observer observer) throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, progress, false, observer);
+        return convertAfterToolCheck(source, destination, targetVmaf, AudioMode.COPY, progress, observer);
     }
 
-    private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress,
-                                        boolean checkTools, Observer observer) throws IOException, InterruptedException {
+    Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, AudioMode audioMode,
+                                              Consumer<Step> progress, Observer observer)
+            throws IOException, InterruptedException {
+        return convert(source, destination, targetVmaf, audioMode, progress, false, observer);
+    }
+
+    private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
+                                        Consumer<Step> progress, boolean checkTools, Observer observer)
+            throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
         Path input = source.toAbsolutePath();
         Path output = destination.toAbsolutePath();
@@ -97,10 +109,10 @@ public final class ConvertAv1 {
         Av1ConversionResult result = null;
         try (Staging staging = workspace.open(input, output)) {
             observer.sourceIdentified(staging.sourceSha256());
-            Duration duration = verifier.validateSource(input, staging.directory());
+            Duration duration = verifier.validateSource(input, staging.directory(), audioMode);
             report(progress, Step.SAMPLING);
             int firstSetting = chooseSetting(input, duration, staging.directory(), target, observer);
-            result = convertAndVerify(input, output, staging, firstSetting, target, progress, observer);
+            result = convertAndVerify(input, output, staging, firstSetting, target, audioMode, progress, observer);
         } catch (IOException failure) {
             // A cleanup error after a completed attempt does not undo an already published file.
             if (result != null) {
@@ -164,7 +176,8 @@ public final class ConvertAv1 {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
-                                                  QualityTarget target, Consumer<Step> progress, Observer observer)
+                                                  QualityTarget target, AudioMode audioMode, Consumer<Step> progress,
+                                                  Observer observer)
             throws IOException, InterruptedException {
         int index = firstSetting;
         while (true) {
@@ -172,7 +185,7 @@ public final class ConvertAv1 {
             Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
             report(progress, Step.ENCODING);
             long start = System.nanoTime();
-            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging.directory(), crf,
+            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging.directory(), crf, audioMode,
                     progress, observer, start);
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
             var score = evidence.measurement().map(VmafMeasurement::score);
@@ -189,7 +202,9 @@ public final class ConvertAv1 {
                 continue;
             }
             var result = new Av1ConversionResult(destination, target.points(), crf, score,
-                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false);
+                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false,
+                    evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
+                    evidence.outputAudioCodec());
             if (decision == PublicationDecision.ELIGIBLE) {
                 report(progress, Step.PUBLISHING);
                 observer.beforePublication(staging, candidate, result);
@@ -202,17 +217,17 @@ public final class ConvertAv1 {
     }
 
     private PublicationEvidence encodeAndVerify(Path source, Path candidate, Path directory, int crf,
-                                                 Consumer<Step> progress, Observer observer, long start)
+                                                 AudioMode audioMode, Consumer<Step> progress, Observer observer, long start)
             throws IOException, InterruptedException {
         try {
-            encoder.encode(source, candidate, crf);
+            encoder.encode(source, candidate, crf, audioMode);
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, start, "ENCODING_ERROR", failure);
             throw failure;
         }
         try {
             report(progress, Step.VERIFYING);
-            return verifier.verify(source, candidate, directory);
+            return verifier.verify(source, candidate, directory, audioMode);
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, start, "VERIFICATION_ERROR", failure);
             throw failure;

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
 class Av1MeasurementsIntegrationTest {
@@ -38,11 +39,16 @@ class Av1MeasurementsIntegrationTest {
         var sampleMeasurement = excerpt.measurement().orElseThrow();
         assertEquals(excerpt.score(), sampleMeasurement.score());
         assertEquals(Coverage.EXCERPTS, sampleMeasurement.coverage());
+        assertTrue(sampleMeasurement.passages().isEmpty());
         // The middle three seconds start between source frames at 25 fps.
         assertEquals(OptionalLong.of(74), sampleMeasurement.frameCount());
         assertEquals(Coverage.FULL_FILE, full.coverage());
         assertEquals(OptionalLong.of(100), full.frameCount());
         assertEquals(sampleMeasurement.modelName(), full.modelName());
         assertEquals(sampleMeasurement.modelVersion(), full.modelVersion());
+        var passage = full.passages().orElseThrow();
+        assertEquals(Duration.ofSeconds(1), passage.duration());
+        assertEquals(25, passage.frameCount());
+        assertTrue(passage.firstFrame() + passage.frameCount() <= full.frameCount().orElseThrow());
     }
 }

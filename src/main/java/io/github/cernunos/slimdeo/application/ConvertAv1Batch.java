@@ -70,14 +70,14 @@ public final class ConvertAv1Batch {
     /** Reports progress synchronously. Interrupting the calling thread stops the batch after cleanup. */
     public void run(BatchPlan plan, int vmafTarget, Consumer<Update> updates) {
         try {
-            run(plan, vmafTarget, index -> true, updates, new Recording() { });
+            run(plan, vmafTarget, AudioMode.COPY, index -> true, updates, new Recording() { });
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
     }
 
-    void run(BatchPlan plan, int vmafTarget, IntPredicate eligible, Consumer<Update> updates, Recording recording)
-            throws IOException {
+    void run(BatchPlan plan, int vmafTarget, AudioMode audioMode, IntPredicate eligible, Consumer<Update> updates,
+             Recording recording) throws IOException {
         QualityTarget.forPoints(vmafTarget);
         EncodingToolStatus tools = null;
         ConversionPreflightException toolFailure = null;
@@ -106,7 +106,7 @@ public final class ConvertAv1Batch {
                         throw failure;
                     }
                 }
-                terminal = Update.result(index, convert(entry, vmafTarget, index, updates, recording, tools));
+                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, index, updates, recording, tools));
             } catch (BatchStoreException failure) {
                 throw failure;
             } catch (InterruptedException stopped) {
@@ -128,7 +128,7 @@ public final class ConvertAv1Batch {
         updates.accept(update);
     }
 
-    private Av1ConversionResult convert(Entry entry, int vmafTarget, int index, Consumer<Update> updates,
+    private Av1ConversionResult convert(Entry entry, int vmafTarget, AudioMode audioMode, int index, Consumer<Update> updates,
                                         Recording recording, EncodingToolStatus tools)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
@@ -140,7 +140,7 @@ public final class ConvertAv1Batch {
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
         var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, vmafTarget, step -> {
+        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, step -> {
             if (step != ConvertAv1.Step.VALIDATING) {
                 updates.accept(Update.step(index, step));
             }

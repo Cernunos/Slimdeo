@@ -14,7 +14,7 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 ## Convert one or more videos
 
 1. Add one or more files, add a folder, or drop files and folders onto the list. Folder import finds MP4, MOV, Matroska and WebM files. Turn on subfolder scanning before adding a folder to include its descendants.
-2. Select a **VMAF target**. The default is **95**. Files are saved beside their sources by default. You can choose a shared output folder and keep the subfolders of each imported folder. Slimdeo appends `-av1` to each base name by default and lets you change the suffix. The output extension is `.mkv`.
+2. Select a **VMAF target** and an **Audio** policy. The default target is **95**. Files are saved beside their sources by default. You can choose a shared output folder and keep the subfolders of each imported folder. Slimdeo appends `-av1` to each base name by default and lets you change the suffix. The output extension is `.mkv`.
 3. Optionally switch from a suffix to a naming template. For example, `{nom}-{codec}-{cible}-{index}` gives `Holidays-av1-97-1.mkv` at 97 VMAF points. The preview resolves the file names, including the fixed `.mkv` extension, before you approve them.
 4. Review the proposed paths and resolve any names that collide. The preview creates no output folders or videos. Starting the batch processes the ready rows one at a time. Each row shows its own progress and result, with the score and file sizes when available. You can stop the batch and keep the results already published.
 
@@ -28,9 +28,24 @@ The local history records sampled and full-video attempts separately, with actua
 
 Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. A sudden process stop can leave its staging directory on the output volume. The resumed batch does not reuse an incomplete candidate.
 
-The first profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in an MP4, MOV, Matroska or WebM file, with up to one audio track copied as-is. Inputs with other tracks, chapters, HDR, interlacing or variable frame rate are out of scope. An audio track is accepted only when its encoded packets and timing can be preserved in the output container. This can rule out some MP4 files with AAC priming information that is changed during remuxing.
+## Supported media and quality report
 
-Slimdeo checks the FFmpeg tools at the start of the batch and validates each ready row before encoding. **Check AV1 tools** shows the versions and features detected. Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding. AV2 and the installers are upcoming milestones.
+The current profile accepts one progressive SDR 8-bit 4:2:0 video track at constant frame rate in MP4, MOV, Matroska or WebM, with at most one audio track. The compatibility tests cover synthetic H.264/AAC MP4, camera-like H.264/PCM MOV and Matroska media. HDR, 10-bit and 4:2:2 video, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
+
+| Audio | Behaviour |
+| --- | --- |
+| **Automatic** | Decode supported AAC tracks to FLAC and copy other tracks when verified. This is the default for new batches. |
+| **Copy original track** | Preserve encoded packets, properties and timing when the source track can be remuxed into MKV. |
+| **PCM** | Write uncompressed signed 24-bit mono or stereo audio. |
+| **FLAC** | Write lossless compression of signed 24-bit samples, with known and preserved channel layouts up to 7.1. |
+
+For PCM and FLAC output, Slimdeo compares the decoded 24-bit samples, sample count, sample rate, channel order and audio timing relative to the video. It accounts for AAC decoder priming and the final padding exposed by some MP4/MOV files. The 24-bit reference is derived from the AAC decoder. Integer PCM with up to 24 meaningful bits remains sample-equivalent. A saved batch from before the audio selector retains its original copy policy.
+
+Full-video verification reports the aggregate VMAF score, the 5th percentile of per-frame scores, and the weakest rolling window of about one second. On a published result, **Compare passage** opens the same decoded frame from the source and output at the middle of that window. Slimdeo checks both files against the recorded fingerprints before extracting their images. Extraction decodes from the beginning with a time limit, so a late passage in a long video can exceed the comparison budget.
+
+Slimdeo checks the FFmpeg tools at the start of the batch and validates each ready row before encoding. **Check AV1 tools** shows the versions and features detected. Slimdeo reads the original and stages its own files in the destination folder. Before encoding, it checks that the filename is free, that the destination accepts hard links and whether the file system reports no usable space. Space can run out later because the temporary output size and available capacity can change. Slimdeo publishes the verified result without replacing an existing file, even if another program creates that file during encoding.
+
+The target output choices keep MKV as the container, with AV1 or AV2 for video and PCM or FLAC for audio. AV2 muxing, playback and verification will be qualified separately before exposing those combinations.
 
 ## Run from source
 

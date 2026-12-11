@@ -20,7 +20,8 @@ public final class ConversionPreflightException extends IOException {
         SVT_AV1_MISSING,
         VMAF_MISSING,
         TOOL_CHECK_FAILED,
-        SOURCE_CHANGED
+        SOURCE_CHANGED,
+        PREVIEW_FILES_CHANGED
     }
 
     private final Reason reason;

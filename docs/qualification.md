@@ -28,6 +28,12 @@ La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubun
 3. Tester une source modifiée et une autre vidéo apparue à la destination. Comparer les octets et vérifier que les deux cas restent distinguables dans le rapport.
 4. Exporter le journal vers un nouveau CSV. Vérifier les versions, réglages, périmètres et mesures disponibles, ainsi que l’absence de chemins et d’empreintes. Tester le refus d’écraser un export. Purger les données locales et vérifier la conservation des médias et exports.
 
+## Recette des formats et des passages
+
+1. Convertir un MP4 H.264/AAC avec amorçage et remplissage AAC en fin de piste, un MOV H.264/PCM avec un décalage audio volontaire et un MKV avec FLAC 7.1. Vérifier le codec de sortie, les valeurs décodées, l’ordre des canaux et la synchronisation. Comparer les octets des originaux et remesurer le VMAF intégral des sorties plus petites.
+2. Faire varier le contenu ou la chronologie d’une piste candidate. Vérifier le refus de publication. Vérifier le motif pour un profil HDR 10 bits hors du périmètre actuel.
+3. Vérifier le 5e centile et la fenêtre la plus faible avec une série connue et une mesure FFmpeg. Ouvrir le comparatif dans les deux langues. Contrôler que la même image est affichée des deux côtés et qu’un fichier modifié depuis la conversion empêche le comparatif.
+
 ## Construction et désinstallation
 
 - **Windows 11.** Produire un `.exe` avec `jpackage` et WiX sous Windows. Vérifier le lancement par l’icône du bureau et la désinstallation depuis les applications installées. Une exécution dans WSL qualifie un environnement Linux. La recette Windows s’exécute sous Windows 11.

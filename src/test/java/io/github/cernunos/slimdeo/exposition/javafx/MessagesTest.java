@@ -6,12 +6,14 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchImportException;
@@ -24,6 +26,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -215,6 +218,49 @@ class MessagesTest {
         assertTrue(report.contains("Candidat rejeté. Le score VMAF est inférieur à la cible choisie."));
         assertTrue(report.contains("Cible VMAF  99 points"));
         assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997"));
+    }
+
+    @Test
+    void showsTheMeasuredPassageAndActualOutputCodecWithLocalNumbers() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+        var passage = new PassageReport(new BigDecimal("95.62"), new BigDecimal("96.452"), Duration.ofMillis(1200),
+                Duration.ofSeconds(1), 30, 25);
+        var result = new Av1ConversionResult(Path.of("conversion.mkv"), 97, 14,
+                Optional.of(new BigDecimal("98.712")), 2000, 1000, Optional.empty(), false, Optional.of(passage),
+                Optional.of("pcm_s24le"));
+
+        assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
+        assertTrue(french.conversionResult(result).contains("5e percentile des scores par image  95,62 points"));
+        assertTrue(french.conversionResult(result).contains("96,45 points  ·  0:00:01,200 à 0:00:02,200"));
+        assertTrue(french.conversionResult(result).contains("Audio de sortie  PCM 24 bits"));
+        assertTrue(english.conversionResult(result).contains("Output audio  24-bit PCM"));
+        assertEquals("Passage from 0:00:01.200 to 0:00:02.200", english.passageRange(passage));
+    }
+
+    @Test
+    void distinguishesReportsWithoutPassageDataAndFilesThatChanged() {
+        var french = new Messages(Locale.FRENCH);
+        var result = new Av1ConversionResult(Path.of("ancienne-conversion.mkv"), 97, 14,
+                Optional.of(new BigDecimal("98.712")), 2000, 1000, Optional.empty(), false);
+        var changed = new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED);
+
+        assertTrue(french.conversionResult(result).contains("L’analyse par passage est indisponible"));
+        assertTrue(french.passageError(changed).contains("La source ou la sortie a changé depuis la conversion"));
+        assertFalse(french.passageError(new IOException("/private/media.mkv")).contains("/private/media.mkv"));
+    }
+
+    @Test
+    void labelsTheAudioChoicesAndExplainsWhatAutomaticModeDoes() {
+        var english = new Messages(Locale.ROOT);
+        var french = new Messages(Locale.FRENCH);
+        for (var mode : AudioMode.values()) {
+            assertFalse(english.audioMode(mode).isBlank(), mode.name());
+            assertFalse(french.audioMode(mode).isBlank(), mode.name());
+            String help = "batch.audio.help." + mode.name();
+            assertNotEquals(english.text(help), french.text(help), mode.name());
+        }
+        assertTrue(french.text("batch.audio.help.AUTO").contains("FLAC 24 bits pour l’AAC"));
     }
 
     @Test
