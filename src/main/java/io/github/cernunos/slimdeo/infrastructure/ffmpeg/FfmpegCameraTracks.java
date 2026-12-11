@@ -37,9 +37,12 @@ final class FfmpegCameraTracks {
     private static final Duration METADATA_TIMEOUT = Duration.ofMinutes(2);
     private static final Duration DATA_TIMEOUT = Duration.ofHours(2);
     private static final Pattern SMPTE_START = Pattern.compile("[0-9]{2}:[0-5][0-9]:[0-5][0-9][:;][0-9]{2}");
-    private static final Pattern SLOG3 = Pattern.compile("s[-_ ]?log3", Pattern.CASE_INSENSITIVE);
-    private static final Pattern CAPTURE_SIGNAL = Pattern.compile("s[-_ ]?log3|s[-_ ]?gamut3(?:[.]cine)?",
-            Pattern.CASE_INSENSITIVE);
+    private static final String LOG = "s[-_ ]?log3";
+    private static final String GAMUT = "s[-_ ]?gamut3(?:[.]cine)?";
+    private static final Pattern SIGNAL_TOKEN = Pattern.compile(LOG + "|" + GAMUT, Pattern.CASE_INSENSITIVE);
+    private static final Pattern SLOG3 = Pattern.compile(LOG, Pattern.CASE_INSENSITIVE);
+    private static final Pattern CAPTURE_SIGNAL = Pattern.compile(LOG + "|" + GAMUT + "|"
+            + GAMUT + "\\s*/\\s*" + LOG + "|" + LOG + "\\s*/\\s*" + GAMUT, Pattern.CASE_INSENSITIVE);
     private static final Pattern SAFE_TAG_NAME = Pattern.compile("[a-z0-9._-]{1,128}");
     private static final Set<String> SUPPORTED_TAGS = Set.of("tmcd", "rtmd");
 
@@ -54,7 +57,8 @@ final class FfmpegCameraTracks {
 
         boolean declaresSLog3() {
             return Stream.of(videoTags, containerTags).flatMap(tags -> tags.values().stream())
-                    .anyMatch(value -> SLOG3.matcher(value.strip()).matches());
+                    .map(String::strip).filter(value -> CAPTURE_SIGNAL.matcher(value).matches())
+                    .anyMatch(value -> SLOG3.matcher(value).find());
         }
 
         boolean matchesRenderingTags(Metadata output, boolean lutApplied) {
@@ -260,7 +264,7 @@ final class FfmpegCameraTracks {
         var result = new HashMap<String, String>();
         row.tags().forEach((key, value) -> {
             String lower = key.toLowerCase(Locale.ROOT);
-            if (CAPTURE_SIGNAL.matcher(key).find() || CAPTURE_SIGNAL.matcher(value.strip()).matches()) {
+            if (SIGNAL_TOKEN.matcher(key).find() || CAPTURE_SIGNAL.matcher(value.strip()).matches()) {
                 result.put(lower, value);
             }
         });

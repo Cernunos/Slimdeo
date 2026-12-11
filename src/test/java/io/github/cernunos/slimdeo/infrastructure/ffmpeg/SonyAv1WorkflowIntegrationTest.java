@@ -85,11 +85,16 @@ class SonyAv1WorkflowIntegrationTest {
             assertTrue(metadata.contains("profile=professional") && metadata.contains("pix_fmt=yuv422p10le"), metadata);
             assertTrue(metadata.contains("tag:timecode=" + TIMECODE), metadata);
             assertTrue(metadata.contains(FfmpegCameraTracks.ATTACHMENT_NAME), metadata);
+            assertTrue(metadata.contains("tag:title=plan s-log3 de recette"), metadata);
             if (treatment.lut().isPresent()) {
                 assertTrue(metadata.contains("tag:slimdeo_lut_sha256=" + rendered.lut().orElseThrow().sha256()), metadata);
                 assertTrue(metadata.contains("color_space=bt709"), metadata);
+                assertFalse(metadata.contains("tag:capture_colorspace="), metadata);
+                assertFalse(metadata.contains("tag:capture_signal="), metadata);
             } else {
                 assertTrue(metadata.contains("tag:capture_gamma=s-log3"), metadata);
+                assertTrue(metadata.contains("tag:capture_colorspace=s-gamut3.cine/s-log3"), metadata);
+                assertTrue(metadata.contains("tag:capture_signal=s-gamut3/s-log3"), metadata);
             }
             String outputHash = files.sha256(output);
             assertThrows(FileAlreadyExistsException.class,
@@ -107,7 +112,9 @@ class SonyAv1WorkflowIntegrationTest {
                 "-c:v", "libx264", "-qp", "0", "-threads:v", "2", "-pix_fmt", "yuv422p10le",
                 "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv:chromaloc=0",
                 "-color_range", "tv", "-c:a", "pcm_s16le", "-movflags", "use_metadata_tags",
-                "-metadata", "capture_gamma=S-Log3", "-timecode", TIMECODE, source.toString()), TIMEOUT);
+                "-metadata", "capture_gamma=S-Log3", "-metadata", "capture_colorspace=S-Gamut3.Cine/S-Log3",
+                "-metadata", "capture_signal=S-Gamut3/S-Log3", "-metadata", "title=Plan S-Log3 de recette",
+                "-timecode", TIMECODE, source.toString()), TIMEOUT);
         return source;
     }
 }
