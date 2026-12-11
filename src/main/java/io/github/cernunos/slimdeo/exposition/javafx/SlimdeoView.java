@@ -11,11 +11,14 @@ import java.util.concurrent.Callable;
 import java.util.function.Function;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
@@ -49,6 +52,13 @@ public final class SlimdeoView {
         var select = new Button(messages.text("action.chooseVideo"));
         var checkTools = new Button(messages.text("action.checkAv1Tools"));
         var convert = new Button(messages.text("action.convertAv1"));
+        var target = new ChoiceBox<Integer>();
+        target.getItems().setAll(converter.supportedTargets());
+        target.getSelectionModel().selectFirst();
+        var targetLabel = new Label(messages.text("conversion.target"));
+        targetLabel.setLabelFor(target);
+        var conversionControls = new HBox(8, targetLabel, target, convert);
+        conversionControls.setAlignment(Pos.CENTER_LEFT);
         cancel.setText(messages.text("action.cancelConversion"));
         cancel.setVisible(false);
         cancel.managedProperty().bind(cancel.visibleProperty());
@@ -63,13 +73,13 @@ public final class SlimdeoView {
         });
         checkTools.setOnAction(event -> runCheck(messages.text("status.checkingTools"),
                 () -> describeTools(toolsProbe.inspect()), error -> messages.text("tools.error")));
-        convert.setOnAction(event -> chooseConversionFiles(window));
+        convert.setOnAction(event -> chooseConversionFiles(window, target.getValue()));
         cancel.setOnAction(event -> {
             cancel.setDisable(true);
             details.setText(messages.text("conversion.cancelling"));
             cancelOperation();
         });
-        actions.getChildren().setAll(select, checkTools, convert);
+        actions.getChildren().setAll(select, checkTools, conversionControls);
 
         var report = new ScrollPane(details);
         report.setFitToWidth(true);
@@ -84,7 +94,7 @@ public final class SlimdeoView {
         window.show();
     }
 
-    private void chooseConversionFiles(Stage window) {
+    private void chooseConversionFiles(Stage window, int targetVmaf) {
         File source = chooseInput(window, "dialog.chooseAv1Source");
         if (source == null) {
             return;
@@ -103,7 +113,7 @@ public final class SlimdeoView {
             details.setText(messages.text("conversion.error.extension"));
             return;
         }
-        runConversion(source.toPath(), destination.toPath());
+        runConversion(source.toPath(), destination.toPath(), targetVmaf);
     }
 
     private File chooseInput(Stage window, String title) {
@@ -118,12 +128,12 @@ public final class SlimdeoView {
         return baseName + "-av1.mkv";
     }
 
-    private void runConversion(Path source, Path destination) {
+    private void runConversion(Path source, Path destination, int targetVmaf) {
         var task = new Task<String>() {
             @Override
             protected String call() throws Exception {
                 try {
-                    return messages.conversionResult(converter.convert(source, destination,
+                    return messages.conversionResult(converter.convert(source, destination, targetVmaf,
                             step -> updateMessage(messages.text("conversion.progress." + step.name()))));
                 } catch (InterruptedException stopped) {
                     return messages.text("conversion.cancelled");

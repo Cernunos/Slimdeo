@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /** Presents the final full-file assessment and the outcome of publication. */
-public record Av1ConversionResult(Path destination, int crf, Optional<BigDecimal> vmafScore,
+public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
                                   long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
                                   boolean cleanupWarning) {
     public boolean published() {
@@ -15,6 +15,7 @@ public record Av1ConversionResult(Path destination, int crf, Optional<BigDecimal
     }
 
     Av1ConversionResult withCleanupWarning() {
-        return new Av1ConversionResult(destination, crf, vmafScore, sourceBytes, candidateBytes, rejectionCode, true);
+        return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
+                rejectionCode, true);
     }
 }

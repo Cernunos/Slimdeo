@@ -53,6 +53,7 @@ final class Messages {
                     .filter(bundle::containsKey).map(this::text).orElseGet(() -> text("conversion.rejection.unknown"));
             lines.add(format("conversion.result.rejected", reason));
         }
+        lines.add(format("conversion.result.target", result.targetVmaf()));
         result.vmafScore().ifPresent(score -> {
             NumberFormat number = NumberFormat.getNumberInstance(locale);
             number.setMaximumFractionDigits(6);

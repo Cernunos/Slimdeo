@@ -22,13 +22,13 @@ L’adaptateur système relève l’identité du fichier, sa taille, son horodat
 
 ## Choix automatique du réglage
 
-Slimdeo essaie les CRF 38, 32, 26, 20 puis 14 avec le preset SVT-AV1 8. Pour une vidéo d’au moins 12 secondes, il analyse trois extraits de trois secondes répartis au début, au milieu et à la fin. Pour une vidéo plus courte, il utilise un extrait central de trois secondes au plus. La moyenne des extraits est pondérée par leurs nombres d’images. Le premier réglage qui atteint 95 points sur les extraits est testé sur le fichier entier. À défaut, Slimdeo essaie le CRF 14 sur le fichier entier. Si la qualité intégrale est insuffisante, il peut essayer des CRF inférieurs dans la même liste. Les extraits servent à choisir le réglage. Le verdict dépend du résultat intégral.
+L’utilisateur choisit 95, 97 ou 99 points VMAF, avec 95 par défaut. Slimdeo essaie les CRF 38, 32, 26, 20 puis 14 avec le preset SVT-AV1 8. Pour une vidéo d’au moins 12 secondes, il analyse trois extraits de trois secondes répartis au début, au milieu et à la fin. Pour une vidéo plus courte, il utilise un extrait central de trois secondes au plus. La moyenne des extraits est pondérée par leurs nombres d’images. Le premier réglage qui atteint la cible choisie sur les extraits est testé sur le fichier entier. À défaut, Slimdeo essaie le CRF 14 sur le fichier entier. Si la qualité intégrale est insuffisante, il peut essayer des CRF inférieurs dans la même liste. Les extraits servent à choisir le réglage. Le verdict dépend du résultat intégral.
 
 ## Invariants et états
 
 1. **L’original est en lecture seule.** Le cas d’usage peut nettoyer uniquement les fichiers temporaires qu’il a créés. Une destination désignant la source est refusée.
 2. **La preuve vient du fichier complet.** Le vérificateur compare le nombre d’images, leurs positions et leurs durées, avec une tolérance d’au plus une milliseconde liée au changement de conteneur. Il contrôle la géométrie et les propriétés couleur. Quand l’audio est copié, il vérifie les empreintes des paquets, la synchronisation avec la vidéo et la lisibilité de la piste. Le filtre VMAF compare ensuite les images par indice avec le modèle `vmaf_v0.6.1` et un comptage complet. Une mesure absente, partielle ou invalide interdit la publication.
-3. **La cible et le gain doivent être atteints.** Pour le premier lot, le score VMAF du fichier complet vaut au moins 95 points avant arrondi et la sortie complète comporte strictement moins d’octets que l’entrée. Un score VMAF estime une qualité perceptuelle. [Documentation VMAF](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md)
+3. **La cible et le gain doivent être atteints.** Le score VMAF du fichier complet est comparé à la cible choisie avant arrondi. La sortie complète doit comporter strictement moins d’octets que l’entrée. Un score VMAF estime une qualité perceptuelle. [Documentation VMAF](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md)
 4. **La publication est atomique et sans remplacement.** Le fichier vérifié est préparé dans un répertoire temporaire voisin de la destination. Un lien physique ajoute le nom final au fichier complet. Une destination déjà occupée ou un système de fichiers incompatible fait échouer la publication. [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createLink(java.nio.file.Path,java.nio.file.Path))
 5. **La publication clôt l’annulation.** L’annulation prise en compte avant la publication empêche la création de la sortie. Après publication, le résultat reste publié et une erreur de nettoyage éventuelle est signalée à part.
 
@@ -38,8 +38,8 @@ Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérif
 
 | Situation | Résultat attendu |
 | --- | --- |
-| 95 points, sortie plus petite et tous les contrôles réussis | Publication et rapport avec gain réel. |
-| 94,99 points affichés après arrondi à 95 | Rejet et score effectivement mesuré dans le rapport. |
+| Cible atteinte, sortie plus petite et tous les contrôles réussis | Publication et rapport avec seuil, score et gain réel. |
+| 96,999 points pour une cible de 97 | Rejet de ce candidat et score effectivement mesuré dans le rapport final si aucun autre réglage ne passe. |
 | Taille identique ou supérieure, même si la qualité est suffisante | Rejet pour absence de gain. |
 | Chronologie divergente ou piste attendue absente | Rejet pour non-conformité. |
 | Lecture ou mesure impossible | Échec de la vérification et aucune publication. |
@@ -50,4 +50,4 @@ Tester les décisions avec des données simples, puis le parcours complet avec d
 
 ## Extension après le premier lot
 
-Ajouter les cibles 98 et 99 avec le même contrat de publication. Qualifier AV2 comme une combinaison encodeur, conteneur et lecteur. Pour le mode « Sans perte vérifié », comparer toutes les images décodées dans leur format natif, tous plans compris, ainsi que le nombre, l’ordre et la chronologie des images. Contrôler les pistes et les métadonnées séparément et indiquer précisément le périmètre de la preuve.
+Qualifier AV2 comme une combinaison encodeur, conteneur et lecteur. Pour le mode « Sans perte vérifié », comparer toutes les images décodées dans leur format natif, tous plans compris, ainsi que le nombre, l’ordre et la chronologie des images. Contrôler les pistes et les métadonnées séparément et indiquer précisément le périmètre de la preuve.
