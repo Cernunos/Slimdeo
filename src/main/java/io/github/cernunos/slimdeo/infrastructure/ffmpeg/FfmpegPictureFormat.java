@@ -15,8 +15,10 @@ import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 record FfmpegPictureFormat(String pixels, String range, String chromaLocation, int width, int height) {
     private static final String FULL_RANGE_ALIAS = "yuvj420p";
     private static final String TEN_BIT_PIXELS = "yuv420p10le";
+    private static final String TEN_BIT_422_PIXELS = "yuv422p10le";
     private static final long UHD_PIXELS = 3840L * 2160;
-    private static final Set<String> SUPPORTED_PIXELS = Set.of("yuv420p", FULL_RANGE_ALIAS, TEN_BIT_PIXELS);
+    private static final Set<String> SUPPORTED_PIXELS = Set.of("yuv420p", FULL_RANGE_ALIAS, TEN_BIT_PIXELS,
+            TEN_BIT_422_PIXELS);
     private static final Set<String> CHROMA_LOCATIONS = Set.of("left", "center", "topleft", "top", "bottomleft", "bottom");
 
     static FfmpegPictureFormat read(Path source, Path directory) throws IOException, InterruptedException {
@@ -90,17 +92,24 @@ record FfmpegPictureFormat(String pixels, String range, String chromaLocation, i
         return new FfmpegPictureFormat(normalizedPixels(), declaredRange(), chromaLocation, width, height);
     }
 
+    FfmpegPictureFormat rendered() {
+        return new FfmpegPictureFormat(normalizedPixels(), "tv", chromaLocation, width, height);
+    }
+
     boolean isUhdOrLarger() {
         return (long) width * height >= UHD_PIXELS;
     }
 
-    int encodingParallelism() {
-        // UHD 10-bit frames use roughly twice the sample memory of 8-bit frames.
-        return isUhdOrLarger() && TEN_BIT_PIXELS.equals(pixels) ? 2 : 4;
+    boolean isTenBit422() {
+        return TEN_BIT_422_PIXELS.equals(pixels);
     }
 
-    void addOutputOptions(List<String> command) {
-        String filter = normalizationFilter();
+    int encodingParallelism() {
+        // UHD 10-bit frames use roughly twice the sample memory of 8-bit frames.
+        return isUhdOrLarger() && (TEN_BIT_PIXELS.equals(pixels) || isTenBit422()) ? 2 : 4;
+    }
+
+    void addOutputOptions(List<String> command, String filter) {
         if (!filter.isEmpty()) {
             command.addAll(List.of("-vf", filter));
         }

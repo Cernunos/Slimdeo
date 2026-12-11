@@ -12,6 +12,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
 
@@ -48,18 +49,21 @@ public final class SlimdeoLauncher {
         }
         Path report = DesktopReports.requireNew(request.report(), options.stateDirectory());
         var app = DesktopComponents.create(options.stateDirectory());
+        var treatment = request.lut().isPresent() ? VideoTreatment.applyLut(request.lut().orElseThrow(), app.files())
+                : VideoTreatment.PRESERVE;
         var source = app.files().sourceIdentity(request.input())
                 .orElseThrow(() -> new IOException("Qualification source is unavailable"));
         var entry = new BatchPlan.Entry(request.input(), Optional.of(source), Optional.of(request.output().getParent()),
                 Optional.of(request.output()), Optional.empty());
         var plan = new BatchPlan(List.of(entry));
         var previous = app.batches().restore();
-        var resumable = previous.filter(Snapshot::resumable).filter(snapshot -> snapshot.plan().equals(plan));
+        var resumable = previous.filter(Snapshot::resumable).filter(snapshot -> snapshot.plan().equals(plan)
+                && snapshot.videoTreatment().equals(treatment));
         var tools = app.tools().inspect();
         if (resumable.isPresent()) {
             app.batches().resume(resumable.orElseThrow().id(), update -> { });
         } else {
-            app.batches().start(plan, 95, AudioMode.AUTO, update -> { });
+            app.batches().start(plan, 95, AudioMode.AUTO, treatment, update -> { });
         }
         var update = app.batches().restore().orElseThrow().updates().getFirst();
         var result = update.result();
@@ -67,6 +71,7 @@ public final class SlimdeoLauncher {
         fields.put("status", update.state().name().toLowerCase(java.util.Locale.ROOT));
         fields.put("previousBatch", previous.map(Snapshot::id).map(Object::toString).orElse(""));
         fields.put("batchResumed", Boolean.toString(resumable.isPresent()));
+        treatment.lut().ifPresent(lut -> fields.put("lutSha256", lut.sha256()));
         fields.put("javaVersion", System.getProperty("java.runtime.version"));
         fields.put("javaHome", System.getProperty("java.home"));
         fields.put("ffmpegVersion", tools.ffmpegVersion().orElse(""));

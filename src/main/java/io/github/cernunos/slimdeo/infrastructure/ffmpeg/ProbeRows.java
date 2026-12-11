@@ -18,7 +18,7 @@ import javax.xml.stream.XMLStreamReader;
 
 /** Reads ffprobe XML one frame or packet at a time, independently of video length. */
 final class ProbeRows implements AutoCloseable {
-    record Row(String name, Map<String, String> fields, Map<String, String> disposition,
+    record Row(String name, Map<String, String> fields, Map<String, String> disposition, Map<String, String> tags,
                List<Map<String, String>> sideData) {
         String field(String key) {
             return switch (fields.getOrDefault(key, "")) {
@@ -44,8 +44,8 @@ final class ProbeRows implements AutoCloseable {
     private final XMLStreamReader xml;
     private final Set<String> names;
 
-    ProbeRows(Path file, String name) throws IOException {
-        this(Files.newBufferedReader(file), Set.of(name));
+    ProbeRows(Path file, String... names) throws IOException {
+        this(Files.newBufferedReader(file), Set.of(names));
     }
 
     ProbeRows(String report, String... names) throws IOException {
@@ -91,6 +91,7 @@ final class ProbeRows implements AutoCloseable {
         String name = xml.getLocalName();
         var fields = attributes();
         Map<String, String> disposition = Map.of();
+        Map<String, String> tags = Map.of();
         var sideData = new ArrayList<Map<String, String>>();
         while (xml.hasNext()) {
             switch (xml.next()) {
@@ -98,12 +99,18 @@ final class ProbeRows implements AutoCloseable {
                     switch (xml.getLocalName()) {
                         case "disposition" -> disposition = attributes();
                         case "side_data" -> sideData.add(readSideData());
+                        case "tag" -> {
+                            if (tags.isEmpty()) {
+                                tags = new HashMap<>();
+                            }
+                            tags.put(xml.getAttributeValue(null, "key"), xml.getAttributeValue(null, "value"));
+                        }
                         default -> { }
                     }
                 }
                 case XMLStreamReader.END_ELEMENT -> {
                     if (name.equals(xml.getLocalName())) {
-                        return new Row(name, fields, disposition, sideData);
+                        return new Row(name, fields, disposition, Map.copyOf(tags), sideData);
                     }
                 }
                 default -> { }

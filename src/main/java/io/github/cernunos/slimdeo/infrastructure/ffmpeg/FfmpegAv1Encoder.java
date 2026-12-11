@@ -18,11 +18,15 @@ import java.util.OptionalLong;
 import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
+import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
-/** Encodes Matroska candidates with SVT-AV1 and checks settings on short excerpts. */
+/** Encodes Matroska candidates and checks settings on short excerpts. */
 public final class FfmpegAv1Encoder implements Av1Encoder {
-    private static final int PRESET = 8;
+    private static final int SVT_PRESET = 8;
+    private static final int AOM_CPU_USED = 6;
+    private static final String AOM_ENCODER = "libaom-av1";
     private static final long SAMPLE_MILLIS = 3000;
     private static final Duration SAMPLE_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration ENCODE_TIMEOUT = Duration.ofHours(6);
@@ -44,6 +48,12 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     @Override
     public PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory)
             throws IOException, InterruptedException {
+        return prepareSamples(source, sourceDuration, workDirectory, VideoTreatment.PRESERVE);
+    }
+
+    @Override
+    public PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory, VideoTreatment treatment)
+            throws IOException, InterruptedException {
         long sourceMillis = sourceDuration.toMillis();
         if (sourceMillis <= 0) {
             throw new IOException("A positive source duration is required for sampling");
@@ -51,6 +61,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         long sampleMillis = Math.min(SAMPLE_MILLIS, sourceMillis);
         long lastStart = sourceMillis - sampleMillis;
         FfmpegPictureFormat format = FfmpegPictureFormat.read(source, workDirectory);
+        Optional<FfmpegLut> lut = FfmpegLut.prepare(treatment, workDirectory);
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
                 : List.of(lastStart / 2);
@@ -60,10 +71,11 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis, format);
+                extractReference(source, reference, start, sampleMillis, format, lut);
                 references.add(reference);
             }
-            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, format.normalized());
+            var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
+            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -76,10 +88,29 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public OptionalInt preset() {
-        return OptionalInt.of(PRESET);
+        return OptionalInt.of(SVT_PRESET);
     }
 
-    private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format)
+    @Override
+    public OptionalInt preset(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return OptionalInt.of(FfmpegPictureFormat.read(source, workDirectory).isTenBit422() ? AOM_CPU_USED : SVT_PRESET);
+    }
+
+    static void requireAvailable(FfmpegPictureFormat format, Path directory) throws IOException, InterruptedException {
+        if (!format.isTenBit422()) {
+            return;
+        }
+        var report = MediaCommands.run(directory, List.of("ffmpeg", "-hide_banner", "-h", "encoder=" + AOM_ENCODER),
+                Duration.ofSeconds(10));
+        if (!report.lines().map(String::strip).filter(line -> line.startsWith("Supported pixel formats:"))
+                .anyMatch(line -> List.of(line.split("\\s+")).contains(format.pixels()))) {
+            throw new UnsupportedSourceException(UnsupportedSourceException.Reason.AV1_422_ENCODER_UNAVAILABLE,
+                    "10-bit 4:2:2 AV1 encoding requires libaom-av1 with yuv422p10le support.");
+        }
+    }
+
+    private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format,
+                                         Optional<FfmpegLut> lut)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
@@ -87,9 +118,9 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 "-ss", seconds(start), "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough"));
-        format.addOutputOptions(command);
+        addPictureOptions(command, format, lut);
         command.addAll(List.of("-f", "matroska", reference.toAbsolutePath().toString()));
-        MediaCommands.run(reference.getParent(), command, SAMPLE_TIMEOUT);
+        MediaCommands.run(lut.map(FfmpegLut::directory).orElseGet(reference::getParent), command, SAMPLE_TIMEOUT);
     }
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
@@ -103,7 +134,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal weightedScore = BigDecimal.ZERO;
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
-                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, null);
+                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false, null);
                     var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
@@ -155,32 +186,70 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     @Override
     public void encode(Path source, Path candidate, int crf, AudioMode audioMode, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
-        var format = FfmpegPictureFormat.read(source, candidate.toAbsolutePath().getParent());
-        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, format, encodedFrames);
+        encode(source, candidate, crf, audioMode, VideoTreatment.PRESERVE, encodedFrames);
+    }
+
+    @Override
+    public void encode(Path source, Path candidate, int crf, AudioMode audioMode, VideoTreatment treatment,
+                       LongConsumer encodedFrames) throws IOException, InterruptedException {
+        Path workDirectory = candidate.toAbsolutePath().getParent();
+        var format = FfmpegPictureFormat.read(source, workDirectory);
+        var lut = FfmpegLut.prepare(treatment, workDirectory);
+        encode(source, candidate, crf, audioMode, ENCODE_TIMEOUT, format, lut, true, encodedFrames);
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
-                               FfmpegPictureFormat format, LongConsumer encodedFrames)
+                               FfmpegPictureFormat format, Optional<FfmpegLut> lut, boolean includeCameraTracks,
+                               LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
-            throw new IllegalArgumentException("Expected an SVT-AV1 CRF between 1 and 63");
+            throw new IllegalArgumentException("Expected an AV1 CRF between 1 and 63");
         }
         Path output = candidate.toAbsolutePath();
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-copyts", "-start_at_zero",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
-                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
-                "-c:v", "libsvtav1", "-preset", Integer.toString(PRESET), "-crf", Integer.toString(crf),
-                "-svtav1-params", "lp=" + format.encodingParallelism(), "-fps_mode", "passthrough"));
-        format.addOutputOptions(command);
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"));
+        addEncodingOptions(command, format, crf);
+        addPictureOptions(command, format, lut);
         command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
-        command.addAll(List.of("-f", "matroska", output.toString()));
-        if (encodedFrames == null) {
-            MediaCommands.run(output.getParent(), command, timeout);
-        } else {
-            MediaCommands.runReportingFrames(output.getParent(), command, timeout, encodedFrames);
+        if (includeCameraTracks) {
+            FfmpegCameraTracks.addOutputOptions(command, source, output.getParent(), lut.isPresent());
         }
+        command.addAll(List.of("-f", "matroska", output.toString()));
+        Path directory = lut.map(FfmpegLut::directory).orElseGet(output::getParent);
+        if (encodedFrames == null) {
+            MediaCommands.run(directory, command, timeout);
+        } else {
+            MediaCommands.runReportingFrames(directory, command, timeout, encodedFrames);
+        }
+    }
+
+    private static void addPictureOptions(List<String> command, FfmpegPictureFormat format, Optional<FfmpegLut> lut)
+            throws UnsupportedSourceException {
+        if (lut.isPresent()) {
+            var rendering = lut.orElseThrow();
+            format.rendered().addOutputOptions(command, rendering.filter(format));
+            rendering.addOutputOptions(command);
+        } else {
+            format.addOutputOptions(command, format.normalizationFilter());
+        }
+    }
+
+    private static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf) {
+        if (format.isTenBit422()) {
+            command.addAll(List.of("-c:v", AOM_ENCODER, "-profile:v", "2", "-cpu-used", Integer.toString(AOM_CPU_USED),
+                    "-b:v", "0", "-row-mt", "1", "-threads:v", Integer.toString(format.encodingParallelism())));
+            if (format.isUhdOrLarger()) {
+                // UHD 4:2:2 lookahead holds several dozen megabytes per picture.
+                command.addAll(List.of("-lag-in-frames", "8"));
+            }
+        } else {
+            command.addAll(List.of("-c:v", "libsvtav1", "-preset", Integer.toString(SVT_PRESET),
+                    "-svtav1-params", "lp=" + format.encodingParallelism()));
+        }
+        command.addAll(List.of("-crf", Integer.toString(crf)));
     }
 
     private static String seconds(long milliseconds) {

@@ -4,6 +4,7 @@ package io.github.cernunos.slimdeo.exposition.javafx;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 import javafx.geometry.Pos;
@@ -23,12 +24,15 @@ import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.BatchRequest;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 /** Commandes de destination et de qualité, lues ensemble au moment de préparer le plan. */
 final class BatchSettings {
     private final Messages messages;
     private final ChoiceBox<Integer> target = new ChoiceBox<>();
     private final ChoiceBox<AudioMode> audio = new ChoiceBox<>();
+    private final MenuButton rendering = new MenuButton();
+    private final Label lutName = new Label();
     private final CheckBox preserveStructure = new CheckBox();
     private final Label outputPath = new Label();
     private final Button besideSource = new Button();
@@ -37,11 +41,13 @@ final class BatchSettings {
     private final TextField nameTemplate = new TextField("{nom}-{codec}-{cible}");
     private final VBox controls;
     private Optional<Path> outputDirectory = Optional.empty();
+    private VideoTreatment videoTreatment = VideoTreatment.PRESERVE;
 
-    BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable changed,
-                  Runnable recipeChanged) {
+    BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable chooseLut,
+                  Runnable changed, Runnable recipeChanged) {
         this.messages = messages;
-        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls());
+        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls(),
+                renderingControls(chooseLut, recipeChanged));
         updateOutputPath();
         preserveStructure.selectedProperty().addListener((property, previous, next) -> changed.run());
         suffix.textProperty().addListener((property, previous, next) -> changed.run());
@@ -83,6 +89,18 @@ final class BatchSettings {
 
     AudioMode audioMode() {
         return audio.getValue();
+    }
+
+    VideoTreatment videoTreatment() {
+        return videoTreatment;
+    }
+
+    void setVideoTreatment(VideoTreatment treatment) {
+        videoTreatment = Objects.requireNonNull(treatment);
+        var path = treatment.lut().map(VideoTreatment.Lut::path);
+        rendering.setText(messages.text(path.isPresent() ? "batch.rendering.rec709" : "batch.rendering.original"));
+        lutName.setText(path.map(Path::getFileName).map(Path::toString).orElse(""));
+        lutName.setTooltip(path.map(Path::toString).map(Tooltip::new).orElse(null));
     }
 
     private HBox outputControls(Supplier<Optional<Path>> chooseOutput, Runnable changed) {
@@ -171,6 +189,40 @@ final class BatchSettings {
         var label = new Label(messages.text("batch.audio"));
         label.setLabelFor(audio);
         var control = new HBox(8, label, audio);
+        control.setAlignment(Pos.CENTER_LEFT);
+        return control;
+    }
+
+    private HBox renderingControls(Runnable chooseLut, Runnable recipeChanged) {
+        var original = new MenuItem(messages.text("batch.rendering.keep"));
+        original.setId("batch-render-original");
+        original.setOnAction(event -> {
+            if (videoTreatment.lut().isPresent()) {
+                setVideoTreatment(VideoTreatment.PRESERVE);
+                recipeChanged.run();
+            }
+        });
+        var apply = new MenuItem(messages.text("batch.rendering.chooseLut"));
+        apply.setId("batch-render-select-lut");
+        apply.setOnAction(event -> chooseLut.run());
+        rendering.getItems().setAll(original, apply);
+        rendering.setId("batch-rendering");
+        var explanation = messages.text("batch.rendering.help");
+        rendering.setAccessibleHelp(explanation);
+        var tooltip = new Tooltip(explanation);
+        tooltip.setMaxWidth(330);
+        tooltip.setWrapText(true);
+        rendering.setTooltip(tooltip);
+        var label = new Label(messages.text("batch.rendering"));
+        label.setLabelFor(rendering);
+        lutName.setId("batch-rendering-lut");
+        lutName.setMinWidth(0);
+        lutName.setMaxWidth(240);
+        lutName.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+        lutName.visibleProperty().bind(lutName.textProperty().isNotEmpty());
+        lutName.managedProperty().bind(lutName.visibleProperty());
+        setVideoTreatment(VideoTreatment.PRESERVE);
+        var control = new HBox(8, label, rendering, lutName);
         control.setAlignment(Pos.CENTER_LEFT);
         return control;
     }

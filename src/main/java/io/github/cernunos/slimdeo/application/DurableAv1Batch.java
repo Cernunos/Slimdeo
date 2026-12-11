@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -28,13 +29,19 @@ public final class DurableAv1Batch {
             "VMAF_MISSING", "TOOL_CHECK_FAILED");
 
     public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
-                           AudioMode audioMode) {
+                           AudioMode audioMode, VideoTreatment videoTreatment) {
         public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
             this(id, plan, targetVmaf, updates, resumable, AudioMode.COPY);
         }
 
+        public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
+                        AudioMode audioMode) {
+            this(id, plan, targetVmaf, updates, resumable, audioMode, VideoTreatment.PRESERVE);
+        }
+
         public Snapshot {
             updates = List.copyOf(updates);
+            Objects.requireNonNull(videoTreatment);
         }
     }
 
@@ -69,11 +76,16 @@ public final class DurableAv1Batch {
     }
 
     public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Update> updates) throws IOException {
+        start(plan, vmafTarget, audioMode, VideoTreatment.PRESERVE, updates);
+    }
+
+    public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment videoTreatment,
+                      Consumer<Update> updates) throws IOException {
         try (var locked = store.open()) {
             if (locked.load().filter(StoredBatch::resumable).isPresent()) {
                 throw new BatchStoreException(Reason.UNFINISHED);
             }
-            var batch = StoredBatch.start(plan, vmafTarget, audioMode);
+            var batch = StoredBatch.start(plan, vmafTarget, audioMode, videoTreatment);
             locked.replace(batch);
             run(locked, batch, updates);
         }
@@ -118,6 +130,9 @@ public final class DurableAv1Batch {
             var passage = row.result().flatMap(Av1ConversionResult::passage);
             if (row.phase() != Phase.PUBLISHED || passage.isEmpty()) {
                 throw new BatchStoreException(Reason.CHANGED);
+            }
+            if (batch.videoTreatment().lut().isPresent()) {
+                throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_LUT_UNAVAILABLE);
             }
             Path source = entry.sourceIdentity().orElseThrow().canonicalPath();
             Path destination = entry.destination().orElseThrow();
@@ -182,7 +197,8 @@ public final class DurableAv1Batch {
                 rows.set(index, recovered);
             }
         }
-        return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode());
+        return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode(),
+                batch.videoTreatment());
     }
 
     private static boolean failedToolCheck(StoredRow row) {
@@ -218,7 +234,7 @@ public final class DurableAv1Batch {
 
     private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates) throws IOException {
         var recording = new Recorder(locked, batch);
-        converter.run(batch.plan(), batch.targetVmaf(), batch.audioMode(), index -> {
+        converter.run(batch.plan(), batch.targetVmaf(), batch.audioMode(), batch.videoTreatment(), index -> {
             var phase = batch.rows().get(index).phase();
             return phase == Phase.PENDING || phase == Phase.INTERRUPTED;
         }, updates, recording);
@@ -247,7 +263,8 @@ public final class DurableAv1Batch {
             updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
                     error));
         }
-        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable(), batch.audioMode());
+        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable(), batch.audioMode(),
+                batch.videoTreatment());
     }
 
     private static String issue(IOException error) {

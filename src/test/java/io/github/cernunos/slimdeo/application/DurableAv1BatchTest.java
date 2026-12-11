@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongConsumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -65,6 +66,34 @@ class DurableAv1BatchTest {
         assertEquals("original bytes", Files.readString(fixture.source));
         assertTrue(result.candidateBytes() < result.sourceBytes());
         assertEquals(2, fixture.encoder.encodes);
+    }
+
+    @Test
+    void resumesWithTheApprovedLutAndLeavesTheOriginalsIntact() throws Exception {
+        var fixture = new Fixture();
+        Path lut = Files.writeString(directory.resolve("rendu choisi.cube"), "approved LUT bytes");
+        var treatment = VideoTreatment.applyLut(lut, fixture.files);
+        assertThrows(StopProcess.class, () -> fixture.controller(Cut.BEFORE_LINK)
+                .start(fixture.plan, 97, AudioMode.COPY, treatment, update -> { }));
+        assertFalse(Files.exists(fixture.output));
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        assertEquals(treatment, recovered.videoTreatment());
+        assertEquals(State.INTERRUPTED, recovered.updates().getFirst().state());
+        restarted.resume(recovered.id(), update -> { });
+
+        var completed = restarted.restore().orElseThrow();
+        assertEquals(State.PUBLISHED, completed.updates().getFirst().state());
+        assertEquals(treatment, completed.videoTreatment());
+        assertEquals(List.of(treatment, treatment), fixture.encoder.treatments);
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals("approved LUT bytes", Files.readString(lut));
+        var unavailable = assertThrows(ConversionPreflightException.class,
+                () -> restarted.comparePublished(completed.id(), 0, (source, output, report, position) -> {
+                    throw new AssertionError("A source frame without the chosen LUT cannot be compared here");
+                }, PassagePreview.Position.MIDDLE));
+        assertEquals(ConversionPreflightException.Reason.PREVIEW_LUT_UNAVAILABLE, unavailable.reason());
     }
 
     @Test
@@ -293,7 +322,7 @@ class DurableAv1BatchTest {
         }
         var plan = new PlanAv1Batch(fixture.files).plan(new BatchRequest(inputs, List.of(), Optional.empty(),
                 false, "-av1"));
-        var saved = StoredBatch.start(plan, 95, AudioMode.COPY);
+        var saved = StoredBatch.start(plan, 95, AudioMode.COPY, VideoTreatment.PRESERVE);
         Path verified = Files.writeString(plan.entries().get(5).destination().orElseThrow(), "verified");
         var result = new Av1ConversionResult(verified, 95, 32, Optional.of(new BigDecimal("97.5")), 16, 8,
                 Optional.empty(), false);
@@ -382,10 +411,24 @@ class DurableAv1BatchTest {
 
     private static final class Encoder implements Av1Encoder {
         private int encodes;
+        private final List<VideoTreatment> treatments = new ArrayList<>();
 
         @Override
         public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
             return new BigDecimal("98.5");
+        }
+
+        @Override
+        public PreparedSamples prepareSamples(Path source, Duration duration, Path workDirectory,
+                                              VideoTreatment treatment) throws IOException, InterruptedException {
+            return prepareSamples(source, duration, workDirectory);
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf, AudioMode audioMode, VideoTreatment treatment,
+                           LongConsumer encodedFrames) throws IOException {
+            treatments.add(treatment);
+            encode(source, candidate, crf);
         }
 
         @Override
@@ -396,6 +439,13 @@ class DurableAv1BatchTest {
     }
 
     private static final class Verifier implements Av1Verifier {
+        @Override
+        public PreparedSource prepareSource(Path source, Path directory, AudioMode audioMode,
+                                            boolean reuseInspections, VideoTreatment treatment)
+                throws IOException, InterruptedException {
+            return prepareSource(source, directory, audioMode, reuseInspections);
+        }
+
         @Override
         public Duration validateSource(Path source, Path directory) {
             return Duration.ofSeconds(2);

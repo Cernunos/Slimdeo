@@ -22,6 +22,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Verifier;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -33,11 +34,12 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final BigDecimal MAX_TICK = new BigDecimal("0.001");
     private static final Set<String> SDR_TRANSFERS = Set.of("", "bt709", "gamma22", "gamma28", "smpte170m",
             "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
+    private static final Set<String> LOG_TRANSFERS = Set.of("log", "log100", "log316", "log_sqrt");
     private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
-    private static final String STREAM_FIELDS = "stream=codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
+    private static final String STREAM_FIELDS = "stream=index,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
             + "sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
-            + ":stream_disposition:stream_side_data=side_data_type:chapter=id:format=format_name";
+            + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name:format_tags";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=side_data_type";
     private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
@@ -51,26 +53,52 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public Duration validateSource(Path source, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
-        return inspectSource(source, workDirectory, requestedAudio, workDirectory.resolve("source-frames.xml")).duration();
+        return validateSource(source, workDirectory, requestedAudio, VideoTreatment.PRESERVE);
+    }
+
+    @Override
+    public Duration validateSource(Path source, Path workDirectory, AudioMode requestedAudio, VideoTreatment treatment)
+            throws IOException, InterruptedException {
+        return inspectSource(source, workDirectory, requestedAudio, treatment,
+                workDirectory.resolve("source-frames.xml")).duration();
     }
 
     @Override
     public PreparedSource prepareSource(Path source, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
-        Path frames = Files.createTempFile(workDirectory, "inspected-source-frames-", ".xml");
-        var inspection = inspectSource(source, workDirectory, requestedAudio, frames);
-        return new PreparedMedia(source, workDirectory, requestedAudio, inspection);
+        return prepareSource(source, workDirectory, requestedAudio, true, VideoTreatment.PRESERVE);
     }
 
-    private static SourceInspection inspectSource(Path source, Path workDirectory, AudioMode requestedAudio, Path frameReport)
+    @Override
+    public PreparedSource prepareSource(Path source, Path workDirectory, AudioMode requestedAudio, boolean reuseInspections,
+                                        VideoTreatment treatment) throws IOException, InterruptedException {
+        if (!reuseInspections) {
+            var duration = validateSource(source, workDirectory, requestedAudio, treatment);
+            return new PreparedMedia(source, workDirectory, requestedAudio, treatment, duration, Optional.empty());
+        }
+        Path frames = Files.createTempFile(workDirectory, "inspected-source-frames-", ".xml");
+        var inspection = inspectSource(source, workDirectory, requestedAudio, treatment, frames);
+        return new PreparedMedia(source, workDirectory, requestedAudio, treatment, inspection.duration(),
+                Optional.of(inspection));
+    }
+
+    private static SourceInspection inspectSource(Path source, Path workDirectory, AudioMode requestedAudio,
+                                                  VideoTreatment treatment, Path frameReport)
             throws IOException, InterruptedException {
-        Tracks tracks = readTracks(source, workDirectory);
+        Tracks tracks = readTracks(source, workDirectory, false);
         Row video = tracks.video();
         boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
-        FfmpegPictureFormat.from(video).requireSupported();
-        if (!SDR_TRANSFERS.contains(video.field("color_transfer"))) {
+        var format = FfmpegPictureFormat.from(video).requireSupported();
+        FfmpegAv1Encoder.requireAvailable(format, workDirectory);
+        boolean lutApplied = treatment.lut().isPresent();
+        String transfer = video.field("color_transfer");
+        boolean explicitLog = LOG_TRANSFERS.contains(transfer) && (tracks.camera().declaresSLog3() || lutApplied);
+        if (!SDR_TRANSFERS.contains(transfer) && !explicitLog) {
             throw new UnsupportedSourceException(Reason.UNSUPPORTED_COLOR_TRANSFER,
-                    "The input declares a transfer characteristic outside the qualified SDR profile.");
+                    "The input declares a transfer characteristic outside the qualified SDR or S-Log3 profile.");
+        }
+        if (lutApplied) {
+            FfmpegLut.requireInputProfile(video);
         }
         if (!progressive(video.field("field_order"))) {
             throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input must be progressive.");
@@ -137,43 +165,49 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio)
             throws IOException, InterruptedException {
-        return verify(source, candidate, workDirectory, requestedAudio, Optional.empty(), frames -> { });
+        return verify(source, candidate, workDirectory, requestedAudio, VideoTreatment.PRESERVE,
+                Optional.empty(), frames -> { });
     }
 
     private static PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode requestedAudio,
-                                              Optional<SourceInspection> inspection, LongConsumer progress)
+                                              VideoTreatment treatment, Optional<SourceInspection> inspection,
+                                              LongConsumer progress)
             throws IOException, InterruptedException {
         long sourceBytes = Files.size(source);
         long candidateBytes = Files.size(candidate);
         if (sourceBytes <= 0 || candidateBytes <= 0) {
             throw new IOException("The source and candidate must be nonempty");
         }
-        Tracks original = inspection.isPresent() ? inspection.orElseThrow().tracks() : readTracks(source, workDirectory);
+        Tracks original = inspection.isPresent() ? inspection.orElseThrow().tracks() : readTracks(source, workDirectory, false);
         Tracks converted;
         try {
-            converted = readTracks(candidate, workDirectory);
+            converted = readTracks(candidate, workDirectory, true);
         } catch (UnsupportedSourceException invalidLayout) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
 
         Row originalVideo = original.video();
         Row convertedVideo = converted.video();
+        boolean lutApplied = treatment.lut().isPresent();
         if (!"av1".equals(convertedVideo.field("codec_name")) || !converted.matroska()
                 || !originalVideo.disposition().equals(convertedVideo.disposition())
-                || original.audio().isPresent() != converted.audio().isPresent()) {
+                || original.audio().isPresent() != converted.audio().isPresent()
+                || !original.camera().matchesRenderingTags(converted.camera(), lutApplied)
+                || !treatment.lut().map(VideoTreatment.Lut::sha256)
+                        .equals(FfmpegCameraTracks.tag(convertedVideo, "slimdeo_lut_sha256"))) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
         if (!geometry(originalVideo).equals(geometry(convertedVideo))) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.DIMENSIONS);
         }
         boolean implicitLimitedRange = "h264".equals(originalVideo.field("codec_name"));
-        if (!color(originalVideo, implicitLimitedRange).equals(color(convertedVideo, implicitLimitedRange))
+        if (!outputColor(originalVideo, implicitLimitedRange, lutApplied).equals(color(convertedVideo, implicitLimitedRange))
                 || !convertedVideo.sideData().isEmpty()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
                 : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
-        Alignment alignment = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo);
+        Alignment alignment = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo, lutApplied);
         if (alignment == null) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -181,12 +215,16 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 original.audio().orElseThrow(), converted.audio().orElseThrow(), requestedAudio)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
+        if (!cameraArchiveMatches(source, workDirectory, original.camera(), converted.attachment(), lutApplied)) {
+            return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
+        }
 
         BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
                 MathContext.DECIMAL128);
         Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
+        var lut = FfmpegLut.prepare(treatment, workDirectory);
         var report = VmafScorer.measureFullVideo(source, candidate, workDirectory, MEDIA_TIMEOUT, framePeriod,
-                FfmpegPictureFormat.from(originalVideo), alignment.frames(), progress);
+                FfmpegPictureFormat.from(originalVideo), alignment.frames(), progress, lut);
         if (report.frameCount() != alignment.frames()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
         }
@@ -203,16 +241,31 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 Map.of(reason, CheckResult.FAILED));
     }
 
-    private static Tracks readTracks(Path input, Path directory) throws IOException, InterruptedException {
+    private static boolean cameraArchiveMatches(Path source, Path directory, FfmpegCameraTracks.Metadata camera,
+                                                Optional<Row> attachment, boolean lutApplied)
+            throws IOException, InterruptedException {
+        if (!camera.needsArchive(lutApplied)) {
+            return attachment.isEmpty();
+        }
+        if (attachment.isEmpty() || attachment.orElseThrow().field("extradata_hash").isBlank()) {
+            return false;
+        }
+        return FfmpegCameraTracks.expectedArchiveHash(source, directory)
+                .equals(attachment.orElseThrow().field("extradata_hash"));
+    }
+
+    private static Tracks readTracks(Path input, Path directory, boolean output) throws IOException, InterruptedException {
         String metadata = MediaCommands.run(directory,
                 probe(input, "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), Duration.ofMinutes(2));
         Row video = null;
         Row audio = null;
-        boolean matroska = false;
+        Row container = null;
+        Row attachment = null;
+        var cameraTracks = new ArrayList<Row>();
         try (var rows = new ProbeRows(metadata, "stream", "chapter", "format")) {
             for (Row row; (row = rows.next()) != null; ) {
                 if ("format".equals(row.name())) {
-                    matroska = row.field("format_name").startsWith("matroska");
+                    container = row;
                 } else if ("chapter".equals(row.name())) {
                     throw new UnsupportedSourceException(Reason.CHAPTERS,
                             "The input contains chapters outside the qualified profile.");
@@ -229,6 +282,10 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                                 "The input has more than one audio track.");
                     }
                     audio = row;
+                } else if (!output && FfmpegCameraTracks.supportedTrack(row)) {
+                    cameraTracks.add(row);
+                } else if (output && attachment == null && FfmpegCameraTracks.knownAttachment(row)) {
+                    attachment = row;
                 } else {
                     throw unsupportedTrack(row);
                 }
@@ -237,7 +294,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (video == null) {
             throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
         }
-        return new Tracks(video, Optional.ofNullable(audio), matroska);
+        boolean matroska = container != null && container.field("format_name").startsWith("matroska");
+        var camera = FfmpegCameraTracks.metadata(video, container, cameraTracks);
+        return new Tracks(video, Optional.ofNullable(audio), matroska, camera, Optional.ofNullable(attachment));
     }
 
     private static UnsupportedSourceException unsupportedTrack(Row row) {
@@ -251,8 +310,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         };
     }
 
-    private static Alignment compareFrames(Path originalReport, Path candidate, Path directory, Row original, Row converted)
-            throws IOException, InterruptedException {
+    private static Alignment compareFrames(Path originalReport, Path candidate, Path directory, Row original, Row converted,
+                                           boolean lutApplied) throws IOException, InterruptedException {
         Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
         BigDecimal sourceTimeBase = timeBase(original);
         BigDecimal candidateTimeBase = timeBase(converted);
@@ -278,7 +337,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 }
                 if (!progressiveFrame(before) || !progressiveFrame(after) || !videoFrameSideDataSupported(after)
                         || !geometry(before).equals(geometry(after))
-                        || !color(before, implicitLimitedRange).equals(color(after, implicitLimitedRange))
+                        || !outputColor(before, implicitLimitedRange, lutApplied).equals(color(after, implicitLimitedRange))
                         || !close(sourcePts.subtract(sourceOrigin), candidatePts.subtract(candidateOrigin), tolerance)
                         || !close(time(positiveDuration(before), sourceTimeBase),
                                 time(positiveDuration(after), candidateTimeBase), tolerance)) {
@@ -377,12 +436,21 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return List.of(row.field("width"), row.field("height"), aspect);
     }
 
-    private static List<String> color(Row row, boolean implicitLimitedRange) {
+    private static PictureColor color(Row row, boolean implicitLimitedRange) {
         // H.264 Annex E infers limited range when video_full_range_flag is absent.
         String range = FfmpegPictureFormat.effectiveRange(row.field("pix_fmt"), row.field("color_range"), implicitLimitedRange);
-        return List.of(FfmpegPictureFormat.normalizedPixels(row.field("pix_fmt")), range,
+        return new PictureColor(FfmpegPictureFormat.normalizedPixels(row.field("pix_fmt")), range,
                 row.field("color_space"), row.field("color_transfer"),
                 row.field("color_primaries"), row.field("chroma_location"));
+    }
+
+    private static PictureColor outputColor(Row original, boolean implicitLimitedRange, boolean lutApplied) {
+        if (lutApplied) {
+            return new PictureColor(FfmpegPictureFormat.normalizedPixels(original.field("pix_fmt")),
+                    FfmpegLut.OUTPUT_RANGE, FfmpegLut.OUTPUT_MATRIX, FfmpegLut.OUTPUT_TRANSFER,
+                    FfmpegLut.OUTPUT_PRIMARIES, original.field("chroma_location"));
+        }
+        return color(original, implicitLimitedRange);
     }
 
     private static List<String> audioProperties(Row row) throws IOException {
@@ -446,20 +514,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return first.subtract(second).abs().compareTo(tolerance) <= 0;
     }
 
-    private record Tracks(Row video, Optional<Row> audio, boolean matroska) { }
+    private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }
+
+    private record Tracks(Row video, Optional<Row> audio, boolean matroska, FfmpegCameraTracks.Metadata camera,
+                          Optional<Row> attachment) { }
 
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount) { }
 
-    private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, SourceInspection inspection)
+    private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment,
+                                 Duration duration, Optional<SourceInspection> inspection)
             implements PreparedSource {
         @Override
-        public Duration duration() {
-            return inspection.duration();
-        }
-
-        @Override
         public OptionalLong frameCount() {
-            return OptionalLong.of(inspection.frameCount());
+            return inspection.isPresent() ? OptionalLong.of(inspection.orElseThrow().frameCount()) : OptionalLong.empty();
         }
 
         @Override
@@ -469,7 +536,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
         @Override
         public PublicationEvidence verify(Path candidate, LongConsumer progress) throws IOException, InterruptedException {
-            return FfmpegAv1Verifier.verify(source, candidate, workDirectory, audioMode, Optional.of(inspection), progress);
+            return FfmpegAv1Verifier.verify(source, candidate, workDirectory, audioMode, treatment, inspection, progress);
         }
     }
 

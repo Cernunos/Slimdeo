@@ -94,7 +94,8 @@ public final class LocalBatchStore implements BatchStore {
                     }
                     requireMatchingRow(batch, index, rows.get(index));
                 }
-                return Optional.of(new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode()));
+                return Optional.of(new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode(),
+                        batch.videoTreatment()));
             } catch (IOException | IllegalArgumentException malformed) {
                 throw new BatchStoreException(Reason.CORRUPT, malformed);
             }

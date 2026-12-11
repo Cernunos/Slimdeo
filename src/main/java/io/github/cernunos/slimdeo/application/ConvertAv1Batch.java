@@ -101,6 +101,11 @@ public final class ConvertAv1Batch {
 
     void run(BatchPlan plan, int vmafTarget, AudioMode audioMode, IntPredicate eligible, Consumer<Update> updates,
              Recording recording) throws IOException {
+        run(plan, vmafTarget, audioMode, VideoTreatment.PRESERVE, eligible, updates, recording);
+    }
+
+    void run(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment, IntPredicate eligible,
+             Consumer<Update> updates, Recording recording) throws IOException {
         QualityTarget.forPoints(vmafTarget);
         EncodingToolStatus tools = null;
         ConversionPreflightException toolFailure = null;
@@ -129,7 +134,7 @@ public final class ConvertAv1Batch {
                         throw failure;
                     }
                 }
-                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, index, updates, recording, tools));
+                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, treatment, index, updates, recording, tools));
             } catch (BatchStoreException failure) {
                 throw failure;
             } catch (InterruptedException stopped) {
@@ -151,8 +156,8 @@ public final class ConvertAv1Batch {
         updates.accept(update);
     }
 
-    private Av1ConversionResult convert(Entry entry, int vmafTarget, AudioMode audioMode, int index, Consumer<Update> updates,
-                                        Recording recording, EncodingToolStatus tools)
+    private Av1ConversionResult convert(Entry entry, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
+                                        int index, Consumer<Update> updates, Recording recording, EncodingToolStatus tools)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("Batch interrupted");
@@ -163,7 +168,7 @@ public final class ConvertAv1Batch {
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
         var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, progress -> {
+        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, treatment, progress -> {
             if (progress.step() != ConvertAv1.Step.VALIDATING) {
                 updates.accept(Update.progress(index, progress));
             }

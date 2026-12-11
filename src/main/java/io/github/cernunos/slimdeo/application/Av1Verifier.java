@@ -20,6 +20,12 @@ public interface Av1Verifier {
         return validateSource(source, workDirectory);
     }
 
+    default Duration validateSource(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment)
+            throws IOException, InterruptedException {
+        treatment.requirePreserve();
+        return validateSource(source, workDirectory, audioMode);
+    }
+
     default PublicationEvidence verify(Path source, Path candidate, Path workDirectory, AudioMode audioMode)
             throws IOException, InterruptedException {
         return verify(source, candidate, workDirectory);
@@ -36,6 +42,12 @@ public interface Av1Verifier {
             throws IOException, InterruptedException {
         return reuseInspections ? prepareSource(source, workDirectory, audioMode)
                 : inspectSource(source, workDirectory, audioMode);
+    }
+
+    default PreparedSource prepareSource(Path source, Path workDirectory, AudioMode audioMode, boolean reuseInspections,
+                                          VideoTreatment treatment) throws IOException, InterruptedException {
+        treatment.requirePreserve();
+        return prepareSource(source, workDirectory, audioMode, reuseInspections);
     }
 
     private PreparedSource inspectSource(Path source, Path workDirectory, AudioMode audioMode)

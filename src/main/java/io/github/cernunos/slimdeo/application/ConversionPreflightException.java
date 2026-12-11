@@ -21,7 +21,8 @@ public final class ConversionPreflightException extends IOException {
         VMAF_MISSING,
         TOOL_CHECK_FAILED,
         SOURCE_CHANGED,
-        PREVIEW_FILES_CHANGED
+        PREVIEW_FILES_CHANGED,
+        PREVIEW_LUT_UNAVAILABLE
     }
 
     private final Reason reason;

@@ -48,9 +48,11 @@ import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
 import io.github.cernunos.slimdeo.application.PassagePreview;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.VideoInspector;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 public final class SlimdeoView {
     private final VideoInspector inspector;
+    private final BatchFiles batchFiles;
     private final EncodingToolsProbe toolsProbe;
     private final PlanAv1Batch planner;
     private final DurableAv1Batch batch;
@@ -94,8 +96,9 @@ public final class SlimdeoView {
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
                        DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
-                       boolean bundledTools) {
+                       boolean bundledTools, BatchFiles batchFiles) {
         this.inspector = inspector;
+        this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
         this.planner = planner;
         this.batch = batch;
@@ -104,7 +107,8 @@ public final class SlimdeoView {
         messages = new Messages(locale, bundledTools);
         rows = new BatchTable(messages);
         settings = new BatchSettings(messages, batch.supportedTargets(),
-                () -> chooseFolder("batch.chooseOutput"), () -> schedulePreview(true), this::clearAnalysis);
+                () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
+                () -> schedulePreview(true), this::recipeChanged);
     }
 
     public void show(Stage window) {
@@ -166,7 +170,7 @@ public final class SlimdeoView {
 
     private void showPassageComparison() {
         Snapshot snapshot = savedBatch;
-        if (snapshot != null) {
+        if (snapshot != null && snapshot.videoTreatment().lut().isEmpty()) {
             rows.selectedPassage().ifPresent(selected -> new PassageDialog(window, messages).show(
                     selected.report(), () -> batch.comparePublished(snapshot.id(), selected.rowIndex(),
                             passagePreview, PassagePreview.Position.MIDDLE)));
@@ -348,6 +352,23 @@ public final class SlimdeoView {
         return Optional.ofNullable(chooser.showDialog(window)).map(file -> file.toPath().toAbsolutePath().normalize());
     }
 
+    private void chooseLut() {
+        dialogs.chooseLut().ifPresent(path -> {
+            importProblem.setText("");
+            startOperation(background(() -> VideoTreatment.applyLut(path, batchFiles)), treatment -> {
+                if (!settings.videoTreatment().equals(treatment)) {
+                    settings.setVideoTreatment(treatment);
+                    clearAnalysis();
+                }
+            }, failure -> importProblem.setText(messages.lutError(failure)));
+        });
+    }
+
+    private void recipeChanged() {
+        importProblem.setText("");
+        clearAnalysis();
+    }
+
     private void schedulePreview(boolean clearProblem) {
         if (!canEditDraft()) {
             return;
@@ -418,15 +439,17 @@ public final class SlimdeoView {
         BatchPlan plan = displayedPlan;
         int target = settings.target();
         var audioMode = settings.audioMode();
+        var videoTreatment = settings.videoTreatment();
         displayedPlan = null;
         rows.showSaved(plan, List.of());
-        runBatch(plan, List.of(), updates -> batch.start(plan, target, audioMode, updates));
+        runBatch(plan, List.of(), updates -> batch.start(plan, target, audioMode, videoTreatment, updates));
     }
 
     private void analyzeBatch() {
         BatchPlan plan = displayedPlan;
         int target = settings.target();
         var audioMode = settings.audioMode();
+        var videoTreatment = settings.videoTreatment();
         clearAnalysis();
         runningAnalysis = true;
         phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -437,7 +460,7 @@ public final class SlimdeoView {
         var task = new Task<List<Estimate>>() {
             @Override
             protected List<Estimate> call() throws Exception {
-                return analyzer.analyze(plan, target, audioMode, index -> {
+                return analyzer.analyze(plan, target, audioMode, videoTreatment, index -> {
                     Path source = plan.entries().get(index).source();
                     updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
                 });
@@ -525,7 +548,7 @@ public final class SlimdeoView {
 
     private void showSavedBatch(Snapshot snapshot) {
         rows.showSaved(snapshot.plan(), snapshot.updates());
-        savedSummary.setText(messages.format("batch.saved", snapshot.targetVmaf(), messages.audioMode(snapshot.audioMode())));
+        savedSummary.setText(messages.savedBatchSettings(snapshot));
         feedback.setText(messages.savedBatchSummary(snapshot));
     }
 
@@ -543,6 +566,7 @@ public final class SlimdeoView {
     private void resetDraft() {
         queueAvailable = true;
         savedBatch = null;
+        settings.setVideoTreatment(VideoTreatment.PRESERVE);
         files.clear();
         folders.clear();
         excludedSources.clear();
@@ -670,7 +694,9 @@ public final class SlimdeoView {
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);
-        comparePassage.setDisable(busy || runningBatch || !queueAvailable || savedBatch == null
+        boolean treated = savedBatch != null && savedBatch.videoTreatment().lut().isPresent();
+        show(comparePassage, !treated);
+        comparePassage.setDisable(busy || runningBatch || !queueAvailable || savedBatch == null || treated
                 || rows.selectedPassage().isEmpty());
         show(reload, !queueAvailable && !busy);
     }

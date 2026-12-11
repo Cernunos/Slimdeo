@@ -49,8 +49,16 @@ final class VmafScorer {
     static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout, Duration framePeriod,
                                    FfmpegPictureFormat format, long frameCount, LongConsumer measuredFrames)
             throws IOException, InterruptedException {
-        return measure(source, candidate, workDirectory, VmafMeasurement.Coverage.FULL_FILE, timeout,
-                Optional.of(framePeriod), format.normalizationFilter(), frames -> {
+        return measureFullVideo(source, candidate, workDirectory, timeout, framePeriod, format, frameCount, measuredFrames,
+                Optional.empty());
+    }
+
+    static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout, Duration framePeriod,
+                                   FfmpegPictureFormat format, long frameCount, LongConsumer measuredFrames,
+                                   Optional<FfmpegLut> lut) throws IOException, InterruptedException {
+        String filter = lut.isPresent() ? lut.orElseThrow().filter(format) : format.normalizationFilter();
+        return measure(source, candidate, lut.map(FfmpegLut::directory).orElse(workDirectory),
+                VmafMeasurement.Coverage.FULL_FILE, timeout, Optional.of(framePeriod), filter, frames -> {
                     if (frames <= frameCount) {
                         measuredFrames.accept(frames);
                     }

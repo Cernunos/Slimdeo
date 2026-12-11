@@ -28,8 +28,18 @@ public interface Av1Encoder {
         return crf -> sample(source, sourceDuration, workDirectory, crf);
     }
 
+    default PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory,
+                                           VideoTreatment treatment) throws IOException, InterruptedException {
+        treatment.requirePreserve();
+        return prepareSamples(source, sourceDuration, workDirectory);
+    }
+
     default OptionalInt preset() {
         return OptionalInt.empty();
+    }
+
+    default OptionalInt preset(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return preset();
     }
 
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;
@@ -46,6 +56,16 @@ public interface Av1Encoder {
     default void encode(Path source, Path candidate, int crf, AudioMode audioMode, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         encode(source, candidate, crf, audioMode);
+    }
+
+    default void encode(Path source, Path candidate, int crf, AudioMode audioMode, VideoTreatment treatment,
+                        LongConsumer encodedFrames) throws IOException, InterruptedException {
+        treatment.requirePreserve();
+        if (encodedFrames == null) {
+            encode(source, candidate, crf, audioMode);
+        } else {
+            encode(source, candidate, crf, audioMode, encodedFrames);
+        }
     }
 
     @FunctionalInterface

@@ -40,6 +40,7 @@ import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
@@ -115,6 +116,43 @@ class LocalBatchStoreTest {
         }
         try (var locked = codec.open()) {
             assertEquals(AudioMode.COPY, locked.load().orElseThrow().audioMode());
+            assertEquals(VideoTreatment.PRESERVE, locked.load().orElseThrow().videoTreatment());
+        }
+    }
+
+    @Test
+    void persistsTheLutAcrossRestartAndRowUpdates() throws IOException {
+        var old = batch();
+        var lut = new VideoTreatment.Lut(directory.resolve("S-Log3 vers Rec.709.cube"), "a".repeat(64));
+        var treatment = new VideoTreatment(Optional.of(lut));
+        var approved = new StoredBatch(old.id(), old.targetVmaf(), old.plan(), old.rows(), AudioMode.FLAC, treatment);
+        var store = new LocalBatchStore(state());
+        var prepared = verifiedRow(approved, Phase.PREPARED);
+
+        try (var locked = store.open()) {
+            locked.replace(approved);
+            locked.saveRow(approved.id(), 0, prepared);
+        }
+
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var restored = locked.load().orElseThrow();
+            assertEquals(treatment, restored.videoTreatment());
+            assertEquals(AudioMode.FLAC, restored.audioMode());
+            assertEquals(prepared, restored.rows().getFirst());
+        }
+
+        Path snapshot = state().resolve("batch.properties");
+        var data = new Properties();
+        try (var reader = Files.newBufferedReader(snapshot)) {
+            data.load(reader);
+        }
+        assertEquals("3", data.getProperty("schema"));
+        data.remove("batch.lut.sha256");
+        try (var writer = Files.newBufferedWriter(snapshot)) {
+            data.store(writer, null);
+        }
+        try (var locked = store.open()) {
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class, locked::load).reason());
         }
     }
 
