@@ -5,6 +5,8 @@ package io.github.cernunos.slimdeo.infrastructure.files;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -81,6 +83,32 @@ class LocalConversionWorkspaceTest {
                 () -> workspace.open(source, source.resolve("output.mkv"))).reason());
         assertFalse(Files.exists(missingParent));
         assertEquals("source", Files.readString(source));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void refusesPublicationIfTheApprovedFolderBecomesARedirection() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path approved = Files.createDirectory(files.resolve("approved"));
+        Path destination = approved.resolve("destination.mkv");
+        Path elsewhere = files.resolve("elsewhere");
+
+        try (var staging = workspace.open(source, destination)) {
+            Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "result");
+            Files.move(approved, elsewhere);
+            Files.createSymbolicLink(approved, elsewhere);
+            try {
+                var failure = assertThrows(ConversionPreflightException.class, () -> staging.publish(candidate));
+                assertEquals(Reason.DESTINATION_UNAVAILABLE, failure.reason());
+                assertFalse(Files.exists(elsewhere.resolve(destination.getFileName())));
+            } finally {
+                Files.delete(approved);
+                Files.move(elsewhere, approved);
+            }
+        }
+
+        assertEquals("source", Files.readString(source));
+        assertFalse(Files.exists(destination));
     }
 
     @Test

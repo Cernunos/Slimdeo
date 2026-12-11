@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
+import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.BatchRequest.Folder;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PlanAv1BatchTest {
+    @TempDir
+    Path files;
+
+    private final PlanAv1Batch planner = new PlanAv1Batch(new LocalBatchFiles());
+
+    @Test
+    void showsTheOutputAlongsideEachSourceAndNeutralizesDuplicateImports() throws Exception {
+        Path first = createFile("vacances/Les Pyrénées.mov");
+        Path second = createFile("autre/Les Pyrénées.mp4");
+        var plan = planner.plan(new BatchRequest(List.of(first, second, first), List.of(), Optional.empty(),
+                false, BatchRequest.DEFAULT_SUFFIX));
+
+        assertEquals(2, plan.readyCount());
+        assertEquals(List.of(first.toRealPath().resolveSibling("Les Pyrénées-av1.mkv"),
+                        second.toRealPath().resolveSibling("Les Pyrénées-av1.mkv")),
+                plan.entries().stream().filter(Entry::ready).map(entry -> entry.destination().orElseThrow()).toList());
+        assertEquals(Optional.of(Problem.DUPLICATE_SOURCE), plan.entries().getLast().problem());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Vidéo, VIDÉO", "κόσμος, κόσμοσ"})
+    void flagsDestinationCollisionsWithoutChoosingAnAutomaticWinner(String firstName, String secondName) throws Exception {
+        Path first = createFile("vacances/" + firstName + ".mp4");
+        Path second = createFile("autre/" + secondName + ".mov");
+        Path unrelated = createFile("autre/Famille.mkv");
+        Path output = Files.createDirectory(files.resolve("sortie"));
+        var plan = planner.plan(new BatchRequest(List.of(first, second, unrelated), List.of(), Optional.of(output),
+                false, "-réduit"));
+
+        assertEquals(1, plan.readyCount());
+        assertEquals(output.resolve(firstName + "-réduit.mkv"), plan.entries().getFirst().destination().orElseThrow());
+        assertEquals(List.of(Problem.DUPLICATE_DESTINATION, Problem.DUPLICATE_DESTINATION),
+                plan.entries().stream().flatMap(entry -> entry.problem().stream()).toList());
+        assertFalse(Files.exists(output.resolve("Famille-réduit.mkv")));
+    }
+
+    @Test
+    void retainsTheFolderStructureAndFreezesTheListAtPreviewTime() throws Exception {
+        createFile("vacances/jour 1/IMG_0001.mp4");
+        createFile("vacances/jour 2/IMG_0001.mp4");
+        Path root = files.resolve("vacances");
+        Path output = Files.createDirectory(root.resolve("sortie"));
+        createFile("vacances/sortie/ancienne vidéo.mkv");
+
+        var plan = planner.plan(new BatchRequest(List.of(), List.of(new Folder(root, true)),
+                Optional.of(output), true, "-av1"));
+        createFile("vacances/jour 3/nouvelle vidéo.mp4");
+
+        assertEquals(2, plan.readyCount());
+        assertEquals(List.of(output.resolve("jour 1/IMG_0001-av1.mkv"), output.resolve("jour 2/IMG_0001-av1.mkv")),
+                plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+        assertFalse(Files.exists(output.resolve("jour 1")));
+        assertFalse(Files.exists(output.resolve("jour 2")));
+        assertThrows(UnsupportedOperationException.class, () -> plan.entries().clear());
+    }
+
+    @Test
+    void refusesOutputPathsThatWouldNeedTheSameNameForAFileAndADirectory() throws Exception {
+        createFile("vacances/film.mp4");
+        createFile("vacances/film-av1.mkv/inside.mp4");
+        Path output = Files.createDirectory(files.resolve("sortie"));
+
+        var plan = planner.plan(new BatchRequest(List.of(), List.of(new Folder(files.resolve("vacances"), true)),
+                Optional.of(output), true, "-av1"));
+
+        assertEquals(0, plan.readyCount());
+        assertEquals(List.of(Problem.DESTINATION_OVERLAP, Problem.DESTINATION_OVERLAP),
+                plan.entries().stream().flatMap(entry -> entry.problem().stream()).toList());
+    }
+
+    @Test
+    void keepsAnExistingOutputAndAllowsTheOtherRowsToRun() throws Exception {
+        Path first = createFile("video.mp4");
+        Path second = createFile("other.webm");
+        Path existing = createFile("video-av1.mkv");
+        var plan = planner.plan(new BatchRequest(List.of(first, second), List.of(), Optional.empty(), false, "-av1"));
+
+        assertEquals(1, plan.readyCount());
+        assertEquals(Optional.of(Problem.DESTINATION_EXISTS), plan.entries().getFirst().problem());
+        assertEquals("video-av1.mkv", Files.readString(existing));
+    }
+
+    @Test
+    void excludesARemovedFileAndRecalculatesTheConflict() throws Exception {
+        Path first = createFile("vacances/film.mov");
+        Path second = createFile("vacances/film.mp4");
+        var plan = planner.plan(new BatchRequest(List.of(), List.of(new Folder(first.getParent(), false)),
+                Optional.empty(), false, "-av1", Set.of(second)));
+
+        assertEquals(1, plan.readyCount());
+        assertEquals(first, plan.entries().getFirst().source());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../out", "\\..\\out", ":other", "?folder",
+            "12345678901234567890123456789012345678901"})
+    void preventsSuffixesThatCouldProduceInvalidOrEscapingPaths(String suffix) throws Exception {
+        Path source = createFile("vidéo.mov");
+        var plan = planner.plan(new BatchRequest(List.of(source), List.of(), Optional.empty(), false, suffix));
+
+        assertEquals(Optional.of(Problem.INVALID_SUFFIX), plan.entries().getFirst().problem());
+        assertTrue(plan.entries().getFirst().destination().isEmpty());
+    }
+
+    @Test
+    void showsTheFailedFolderWhenAnImportCannotBeRead() {
+        Path missing = files.resolve("inexistant");
+
+        var failure = assertThrows(BatchImportException.class, () -> planner.plan(new BatchRequest(List.of(),
+                List.of(new Folder(missing, true)), Optional.empty(), false, "-av1")));
+
+        assertEquals(missing, failure.directory());
+    }
+
+    private Path createFile(String name) throws IOException {
+        Path file = files.resolve(name);
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, name);
+    }
+}

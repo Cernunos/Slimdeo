@@ -6,15 +6,18 @@ import java.util.Locale;
 import javafx.application.Application;
 import javafx.stage.Stage;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
 public final class SlimdeoApplication extends Application {
-    private SlimdeoView inspectionView;
+    private SlimdeoView view;
 
     @Override
     public void start(Stage window) {
@@ -22,14 +25,15 @@ public final class SlimdeoApplication extends Application {
         Locale locale = language == null ? Locale.getDefault(Locale.Category.DISPLAY) : Locale.forLanguageTag(language);
         var tools = new FfmpegToolsProbe();
         var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace(), tools);
-        inspectionView = new SlimdeoView(new Ffprobe(), tools, converter, locale);
-        inspectionView.show(window);
+        var files = new LocalBatchFiles();
+        view = new SlimdeoView(new Ffprobe(), tools, new PlanAv1Batch(files), new ConvertAv1Batch(converter, files), locale);
+        view.show(window);
     }
 
     @Override
     public void stop() {
-        if (inspectionView != null) {
-            inspectionView.cancelOperation();
+        if (view != null) {
+            view.cancelOperation();
         }
     }
 

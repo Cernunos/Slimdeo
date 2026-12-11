@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.files;
+
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import io.github.cernunos.slimdeo.application.BatchFiles;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+
+/** Discovers local sources and checks output paths without following directory redirections. */
+public final class LocalBatchFiles implements BatchFiles {
+    @Override
+    public List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
+            throws IOException, InterruptedException {
+        checkInterrupted();
+        Path root = absolutePath(directory);
+        Path realRoot = root.toRealPath();
+        if (!attributes(root).isDirectory() || !LocalPaths.resolvesDirectly(root, realRoot)) {
+            throw new IOException("Cannot scan a path that redirects or is not a directory: " + root);
+        }
+        Optional<Path> excluded = excludedOutputRoot.flatMap(LocalBatchFiles::directDirectoryIfAccessible)
+                .filter(path -> path.startsWith(realRoot) && !path.equals(realRoot));
+        var videos = new ArrayList<Path>();
+        Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes info) throws IOException {
+                if (Thread.currentThread().isInterrupted()) {
+                    return FileVisitResult.TERMINATE;
+                }
+                if (isStagingDirectory(path) || !info.isDirectory()) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                Path realPath = path.toRealPath();
+                if (excluded.filter(realPath::equals).isPresent() || !LocalPaths.resolvesDirectly(path, realPath)) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path path, BasicFileAttributes info) {
+                if (Thread.currentThread().isInterrupted()) {
+                    return FileVisitResult.TERMINATE;
+                }
+                if (info.isRegularFile() && isVideo(path)) {
+                    videos.add(path);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        checkInterrupted();
+        return videos.stream().sorted(Comparator.comparing(Path::toString)).toList();
+    }
+
+    @Override
+    public boolean isImportDirectory(Path input) throws IOException {
+        Path path = absolutePath(input);
+        try {
+            return isDirectDirectory(path, attributes(path));
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+    }
+
+    @Override
+    public Optional<FileIdentity> sourceIdentity(Path source) throws IOException {
+        Path path = absolutePath(source);
+        try {
+            BasicFileAttributes info = attributes(path);
+            if (info.isRegularFile()) {
+                return Optional.of(new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey()), info.size(),
+                        info.lastModifiedTime().toInstant(), info.creationTime().toInstant()));
+            }
+        } catch (NoSuchFileException missing) {
+            return Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public OutputStatus inspectOutput(Path root, Path destination) {
+        Path output = absolutePath(destination);
+        try {
+            Path parent = existingOutputParent(absolutePath(root), output);
+            if (exists(output)) {
+                return OutputStatus.EXISTS;
+            }
+            return Files.isWritable(parent) ? OutputStatus.AVAILABLE : OutputStatus.UNAVAILABLE;
+        } catch (IOException | SecurityException inaccessible) {
+            return OutputStatus.UNAVAILABLE;
+        }
+    }
+
+    @Override
+    public void prepareOutput(Path root, Path destination) throws IOException, InterruptedException {
+        checkInterrupted();
+        Path output = absolutePath(destination);
+        try {
+            Path parent = existingOutputParent(absolutePath(root), output);
+            requireAbsent(output);
+            if (!parent.equals(output.getParent())) {
+                createOutputSubdirectories(parent, parent.relativize(output.getParent()));
+            }
+            checkInterrupted();
+            requireDirectDirectory(output.getParent());
+            requireAbsent(output);
+        } catch (FileAlreadyExistsException | ConversionPreflightException failure) {
+            throw failure;
+        } catch (IOException | SecurityException inaccessible) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
+        }
+    }
+
+    private static Path existingOutputParent(Path root, Path output) throws IOException {
+        if (output.equals(root) || !output.startsWith(root)) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
+        }
+        requireDirectDirectory(root);
+        Path current = root;
+        Path parent = output.getParent();
+        while (!current.equals(parent)) {
+            Path child = current.resolve(current.relativize(parent).getName(0));
+            try {
+                requireDirectDirectory(child);
+            } catch (NoSuchFileException missing) {
+                return current;
+            }
+            current = child;
+        }
+        return current;
+    }
+
+    private static void createOutputSubdirectories(Path parent, Path missing) throws IOException, InterruptedException {
+        Path current = parent;
+        for (Path name : missing) {
+            checkInterrupted();
+            requireDirectDirectory(current);
+            Path child = current.resolve(name);
+            try {
+                Files.createDirectory(child);
+            } catch (FileAlreadyExistsException concurrentCreation) {
+                // Another operation can create the same approved directory first.
+            }
+            requireDirectDirectory(child);
+            current = child;
+        }
+    }
+
+    private static void requireDirectDirectory(Path path) throws IOException {
+        if (!isDirectDirectory(path, attributes(path))) {
+            throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
+        }
+    }
+
+    private static boolean isDirectDirectory(Path path, BasicFileAttributes info) throws IOException {
+        return info.isDirectory() && LocalPaths.resolvesDirectly(path, path.toRealPath());
+    }
+
+    private static Optional<Path> directDirectoryIfAccessible(Path path) {
+        try {
+            Path realPath = path.toRealPath();
+            return attributes(path).isDirectory() && LocalPaths.resolvesDirectly(path, realPath)
+                    ? Optional.of(realPath) : Optional.empty();
+        } catch (IOException | SecurityException inaccessible) {
+            return Optional.empty();
+        }
+    }
+
+    private static void requireAbsent(Path destination) throws IOException {
+        if (exists(destination)) {
+            throw new FileAlreadyExistsException(destination.toString());
+        }
+    }
+
+    private static boolean exists(Path path) throws IOException {
+        try {
+            attributes(path);
+            return true;
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+    }
+
+    private static BasicFileAttributes attributes(Path path) throws IOException {
+        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static Path absolutePath(Path path) {
+        return path.toAbsolutePath().normalize();
+    }
+
+    private static boolean isStagingDirectory(Path path) {
+        return path.getFileName() != null
+                && path.getFileName().toString().toLowerCase(Locale.ROOT).startsWith(".slimdeo-");
+    }
+
+    private static boolean isVideo(Path path) {
+        String fileName = path.getFileName().toString();
+        int dot = fileName.lastIndexOf('.');
+        return dot >= 0 && VIDEO_EXTENSIONS.contains(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    private static void checkInterrupted() throws InterruptedException {
+        if (Thread.interrupted()) {
+            throw new InterruptedException("Batch file operation interrupted");
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 L’analyse expose `VideoInfo`, une vue en lecture des propriétés du fichier. `PublicationPolicy` implémente la décision métier à partir de `QualityTarget` et `PublicationEvidence`. `ConvertAv1` choisit un réglage, encode une sortie temporaire, obtient les preuves et applique cette décision. Les paramètres FFmpeg et les opérations sur les fichiers relèvent des adaptateurs.
 
-## Données du premier lot
+## Données d’une conversion
 
 | Objet | Données et rôle |
 | --- | --- |
@@ -13,6 +13,14 @@ L’analyse expose `VideoInfo`, une vue en lecture des propriétés du fichier. 
 | Résultat | Publié avec emplacement et rapport, rejeté avec motif, annulé, ou échoué avec étape et cause. Conserver les mesures disponibles pour expliquer un rejet. Calculer le gain à partir des deux tailles. |
 
 L’adaptateur système relève l’identité du fichier, sa taille, son horodatage de modification et son empreinte SHA-256 avant la conversion. Il recalcule ces informations juste avant la publication. Une différence entraîne un échec.
+
+## Plan de sortie d’un lot
+
+La demande fixe les fichiers et dossiers importés, les paramètres de parcours, le dossier de sortie éventuel et le suffixe. Le plan affiche le chemin de destination de chaque ligne. Les fichiers choisis directement précèdent les résultats des scans et une seule ligne par source peut être prête. Les doublons sont signalés. La détection des collisions applique une comparaison sans tenir compte de la casse et utilise la normalisation Unicode sur Windows comme sur Linux.
+
+L’aperçu relève les attributs de la source sans calculer d’empreinte et sans créer de dossiers. Au lancement, la liste et les réglages sont figés. Chaque ligne prête revérifie les attributs de la source puis prépare ses éventuels sous-dossiers sous le dossier de sortie. Les empreintes calculées pendant la conversion gardent leur rôle de preuve avant la publication.
+
+Une ligne prête passe en cours puis à un résultat. Le résultat peut être publié, refusé, en conflit, en échec ou interrompu. Lors d’un arrêt, les lignes suivantes restent sans exécution. Les résultats publiés restent disponibles. Les lignes bloquées à l’aperçu gardent leur motif et sont ignorées pendant l’exécution.
 
 ## Périmètre initial
 
@@ -32,7 +40,7 @@ L’utilisateur choisit 95, 97 ou 99 points VMAF, avec 95 par défaut. Slimdeo e
 4. **La publication est atomique et sans remplacement.** Le fichier vérifié est préparé dans un répertoire temporaire voisin de la destination. Un lien physique ajoute le nom final au fichier complet. Une destination déjà occupée ou un système de fichiers incompatible fait échouer la publication. [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#createLink(java.nio.file.Path,java.nio.file.Path))
 5. **La publication clôt l’annulation.** L’annulation prise en compte avant la publication empêche la création de la sortie. Après publication, le résultat reste publié et une erreur de nettoyage éventuelle est signalée à part.
 
-Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. Le résultat décrit l’issue du travail. Le premier lot conserve la progression en mémoire.
+Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. L’aperçu et les résultats des lignes sont conservés en mémoire pour la session.
 
 ## Critères d’acceptation
 
@@ -48,6 +56,6 @@ Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérif
 
 Tester les décisions avec des données simples, puis le parcours complet avec de petits médias synthétiques sur Windows 11 et Ubuntu. Vérifier les octets de l’original et de toute destination préexistante après les scénarios représentatifs.
 
-## Extension après le premier lot
+## Extensions
 
 Qualifier AV2 comme une combinaison encodeur, conteneur et lecteur. Pour le mode « Sans perte vérifié », comparer toutes les images décodées dans leur format natif, tous plans compris, ainsi que le nombre, l’ordre et la chronologie des images. Contrôler les pistes et les métadonnées séparément et indiquer précisément le périmètre de la preuve.

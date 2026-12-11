@@ -49,6 +49,16 @@ public final class ConvertAv1 {
 
     public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
             throws IOException, InterruptedException {
+        return convert(source, destination, targetVmaf, progress, true);
+    }
+
+    Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
+            throws IOException, InterruptedException {
+        return convert(source, destination, targetVmaf, progress, false);
+    }
+
+    private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress,
+                                        boolean checkTools) throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
         Path input = source.toAbsolutePath();
         Path output = destination.toAbsolutePath();
@@ -57,7 +67,9 @@ public final class ConvertAv1 {
         }
 
         report(progress, Step.VALIDATING);
-        validateTools();
+        if (checkTools) {
+            validateTools();
+        }
         checkCancelled();
         Av1ConversionResult result = null;
         try (Staging staging = workspace.open(input, output)) {
@@ -80,7 +92,7 @@ public final class ConvertAv1 {
         return result;
     }
 
-    private void validateTools() throws ConversionPreflightException, InterruptedException {
+    void validateTools() throws ConversionPreflightException, InterruptedException {
         EncodingToolStatus status;
         try {
             status = tools.inspect();

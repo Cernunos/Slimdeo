@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.slimdeo {
+    -fx-background-color: #f5f7fb;
+}
+
+.batch-title {
+    -fx-font-size: 24px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #17243b;
+}
+
+.detail-title {
+    -fx-font-weight: bold;
+}
+
+.output-path {
+    -fx-padding: 5px 8px;
+    -fx-background-color: #e8eef8;
+    -fx-background-radius: 4px;
+}
+
+.import-problem {
+    -fx-text-fill: #8d2929;
+}
+
+.primary-action {
+    -fx-base: #25578e;
+    -fx-font-weight: bold;
+    -fx-text-fill: white;
+}
