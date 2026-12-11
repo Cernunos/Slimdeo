@@ -3,7 +3,7 @@
 <WixLocalization xmlns="http://schemas.microsoft.com/wix/2006/localization" Culture="en-us" Codepage="1252">
   <String Id="SlimdeoTitle">Slimdeo Setup</String>
   <String Id="SlimdeoWelcome">Install Slimdeo</String>
-  <String Id="SlimdeoWelcomeDescription">Make room on your computer. Slimdeo makes your videos smaller in an open format and checks their quality before saving them. Everything stays on this computer, including your originals.</String>
+  <String Id="SlimdeoWelcomeDescription">Slimdeo makes your videos smaller in an open format built to last, with verified quality.</String>
   <String Id="SlimdeoInstall">&amp;Install</String>
   <String Id="SlimdeoCancel">&amp;Cancel</String>
   <String Id="SlimdeoProgress">Installing Slimdeo</String>

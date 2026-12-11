@@ -3,7 +3,7 @@
 <WixLocalization xmlns="http://schemas.microsoft.com/wix/2006/localization" Culture="fr-fr" Codepage="1252">
   <String Id="SlimdeoTitle">Installation de Slimdeo</String>
   <String Id="SlimdeoWelcome">Installer Slimdeo</String>
-  <String Id="SlimdeoWelcomeDescription">Fais de la place sur ton ordinateur. Slimdeo allège tes vidéos dans un format ouvert et vérifie leur qualité avant de les enregistrer. Tout se passe sur cet ordinateur, et tes originaux sont conservés.</String>
+  <String Id="SlimdeoWelcomeDescription">Slimdeo allège tes vidéos dans un format libre et durable, avec une qualité vérifiée.</String>
   <String Id="SlimdeoInstall">&amp;Installer</String>
   <String Id="SlimdeoCancel">&amp;Annuler</String>
   <String Id="SlimdeoProgress">Installation en cours</String>
