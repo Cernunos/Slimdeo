@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DurableAv1BatchTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void resumesAfterACutBeforePublicationAndKeepsTheApprovedTarget() throws Exception {
+        var fixture = new Fixture();
+        var firstRun = fixture.controller(Cut.BEFORE_LINK);
+        assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
+        assertFalse(Files.exists(fixture.output));
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        assertTrue(recovered.resumable());
+        assertEquals(97, recovered.targetVmaf());
+        assertEquals(State.INTERRUPTED, recovered.updates().getFirst().state());
+        assertEquals(fixture.plan, recovered.plan());
+        restarted.resume(recovered.id(), update -> { });
+
+        var report = restarted.restore().orElseThrow();
+        assertFalse(report.resumable());
+        var result = report.updates().getFirst().result().orElseThrow();
+        assertEquals(97, result.targetVmaf());
+        assertEquals(new BigDecimal("98.5"), result.vmafScore().orElseThrow());
+        assertEquals("verified", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertTrue(result.candidateBytes() < result.sourceBytes());
+        assertEquals(2, fixture.encoder.encodes);
+    }
+
+    @Test
+    void recognizesTheVerifiedOutputAfterACutImmediatelyAfterPublication() throws Exception {
+        var fixture = new Fixture();
+        var firstRun = fixture.controller(Cut.AFTER_LINK);
+        assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
+        assertEquals("verified", Files.readString(fixture.output));
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        assertFalse(recovered.resumable());
+        assertEquals(State.PUBLISHED, recovered.updates().getFirst().state());
+        assertEquals("original bytes", Files.readString(fixture.source));
+        restarted.resume(recovered.id(), update -> { });
+        assertEquals(1, fixture.encoder.encodes);
+        assertEquals("verified", Files.readString(fixture.output));
+    }
+
+    @Test
+    void preservesAnUnrelatedFileThatOccupiedTheDestinationAfterTheCut() throws Exception {
+        var fixture = new Fixture();
+        var firstRun = fixture.controller(Cut.BEFORE_LINK);
+        assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
+        Files.writeString(fixture.output, "external");
+
+        var recovered = fixture.controller(Cut.NONE).restore().orElseThrow();
+
+        assertFalse(recovered.resumable());
+        assertEquals(State.CONFLICT, recovered.updates().getFirst().state());
+        assertTrue(recovered.updates().getFirst().result().isEmpty());
+        assertEquals("external", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals(1, fixture.encoder.encodes);
+    }
+
+    @Test
+    void revalidatesSourceBytesEvenWhenSizeAndModificationTimeMatchThePreview() throws Exception {
+        var fixture = new Fixture();
+        var firstRun = fixture.controller(Cut.BEFORE_LINK);
+        var modificationTime = Files.getLastModifiedTime(fixture.source);
+        assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
+        Files.writeString(fixture.source, "different data");
+        Files.setLastModifiedTime(fixture.source, modificationTime);
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        restarted.resume(recovered.id(), update -> { });
+
+        var failed = restarted.restore().orElseThrow().updates().getFirst();
+        assertEquals(State.FAILED, failed.state());
+        var error = assertInstanceOf(ConversionPreflightException.class, failed.error().orElseThrow());
+        assertEquals(ConversionPreflightException.Reason.SOURCE_CHANGED, error.reason());
+        assertEquals(1, fixture.encoder.encodes);
+        assertFalse(Files.exists(fixture.output));
+        assertEquals("different data", Files.readString(fixture.source));
+    }
+
+    @Test
+    void doesNotAllowAReplacementOfAnUnfinishedPlanOrDiscardOfADifferentPlan() throws Exception {
+        var fixture = new Fixture();
+        var firstRun = fixture.controller(Cut.BEFORE_LINK);
+        assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+
+        var unfinished = assertThrows(BatchStoreException.class, () -> restarted.start(fixture.plan, 95, update -> { }));
+        assertEquals(BatchStoreException.Reason.UNFINISHED, unfinished.reason());
+        assertThrows(BatchStoreException.class, () -> restarted.discard(java.util.UUID.randomUUID()));
+        assertEquals(recovered.id(), restarted.restore().orElseThrow().id());
+        restarted.discard(recovered.id());
+        assertTrue(restarted.restore().isEmpty());
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @Test
+    void resumesOnlyTheRemainingEntriesAfterOneFileHasBeenPublished() throws Exception {
+        var fixture = new Fixture();
+        var other = Files.writeString(directory.resolve("autre.mkv"), "another source");
+        var plan = new PlanAv1Batch(fixture.files).plan(new BatchRequest(List.of(fixture.source, other),
+                List.of(), Optional.empty(), false, "-av1"));
+        var runner = fixture.controller(Cut.NONE);
+        var interrupted = new ArrayList<State>();
+        try {
+            runner.start(plan, 95, update -> {
+                interrupted.add(update.state());
+                if (update.state() == State.PUBLISHED) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(List.of(State.PUBLISHED, State.NOT_RUN),
+                interrupted.stream().filter(state -> state != State.RUNNING).toList());
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        var finished = new ArrayList<Integer>();
+        restarted.resume(recovered.id(), update -> {
+            if (update.state() == State.PUBLISHED) {
+                finished.add(update.index());
+            }
+        });
+        assertEquals(List.of(1), finished);
+        assertEquals(2, fixture.encoder.encodes);
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals("another source", Files.readString(other));
+    }
+
+    private enum Cut { NONE, BEFORE_LINK, AFTER_LINK }
+
+    private static final class StopProcess extends Error {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+    }
+
+    private final class Fixture {
+        private final Path source = Files.writeString(directory.resolve("été.mkv"), "original bytes");
+        private final Path output;
+        private final BatchPlan plan;
+        private final LocalBatchFiles files = new LocalBatchFiles();
+        private final Path storeDirectory = directory.resolve("state");
+        private final Encoder encoder = new Encoder();
+
+        Fixture() throws Exception {
+            plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(), Optional.empty(), false, "-av1"));
+            output = plan.entries().getFirst().destination().orElseThrow();
+        }
+
+        DurableAv1Batch controller(Cut cut) {
+            var workspace = new LocalConversionWorkspace();
+            var converter = new ConvertAv1(encoder, new Verifier(), (input, destination) ->
+                    new StagingWithCut(workspace.open(input, destination), cut),
+                    () -> new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true));
+            return new DurableAv1Batch(new ConvertAv1Batch(converter, files), files,
+                    path -> new VideoInfo("ffv1", 320, 180, "yuv420p", Optional.of(Duration.ofSeconds(2)), Files.size(path)),
+                    new LocalBatchStore(storeDirectory));
+        }
+    }
+
+    private static final class Encoder implements Av1Encoder {
+        private int encodes;
+
+        @Override
+        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+            return new BigDecimal("98.5");
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf) throws IOException {
+            encodes++;
+            Files.writeString(candidate, "verified");
+        }
+    }
+
+    private static final class Verifier implements Av1Verifier {
+        @Override
+        public Duration validateSource(Path source, Path directory) {
+            return Duration.ofSeconds(2);
+        }
+
+        @Override
+        public PublicationEvidence verify(Path source, Path candidate, Path directory) throws IOException {
+            var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
+            for (var check : MediaCheck.values()) {
+                checks.put(check, CheckResult.PASSED);
+            }
+            var measure = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal("98.5"), Coverage.FULL_FILE);
+            return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measure), checks);
+        }
+    }
+
+    private record StagingWithCut(Staging delegate, Cut cut) implements Staging {
+        @Override
+        public Path directory() {
+            return delegate.directory();
+        }
+
+        @Override
+        public Optional<String> sourceSha256() {
+            return delegate.sourceSha256();
+        }
+
+        @Override
+        public void checkSource() throws IOException, InterruptedException {
+            delegate.checkSource();
+        }
+
+        @Override
+        public void publish(Path candidate) throws IOException {
+            if (cut == Cut.BEFORE_LINK) {
+                throw new StopProcess();
+            }
+            delegate.publish(candidate);
+            if (cut == Cut.AFTER_LINK) {
+                throw new StopProcess();
+            }
+        }
+
+        @Override
+        public void discard(Path candidate) throws IOException {
+            delegate.discard(candidate);
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (cut == Cut.NONE) {
+                delegate.close();
+            }
+            // A stopped process cannot clean its staging directory.
+        }
+    }
+}

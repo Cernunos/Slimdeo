@@ -2,35 +2,41 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
 import io.github.cernunos.slimdeo.application.BatchPlan;
-import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 
 /** Transmet les événements du worker à JavaFX à chaque rafraîchissement. */
 final class BatchRun {
+    @FunctionalInterface
+    interface Work {
+        void run(Consumer<Update> updates) throws IOException, InterruptedException;
+    }
+
     private final BatchPlan plan;
     private final long readyCount;
-    private final int target;
     private final Messages messages;
     private final Consumer<Update> showRow;
     private final Consumer<String> showProgress;
     private final ConcurrentLinkedQueue<Update> pending = new ConcurrentLinkedQueue<>();
     private final AnimationTimer refresh;
-    private int completed;
-    private int published;
-    private int notRun;
+    private final Set<Integer> completed = new HashSet<>();
 
-    BatchRun(BatchPlan plan, int target, Messages messages, Consumer<Update> showRow, Consumer<String> showProgress) {
+    BatchRun(BatchPlan plan, List<Update> previousUpdates, Messages messages, Consumer<Update> showRow,
+             Consumer<String> showProgress) {
         this.plan = plan;
         readyCount = plan.readyCount();
-        this.target = target;
         this.messages = messages;
         this.showRow = showRow;
         this.showProgress = showProgress;
+        previousUpdates.stream().filter(BatchRun::isComplete).map(Update::index).forEach(completed::add);
         refresh = new AnimationTimer() {
             @Override
             public void handle(long now) {
@@ -39,12 +45,12 @@ final class BatchRun {
         };
     }
 
-    Task<Void> start(ConvertAv1Batch converter) {
+    Task<Void> start(Work work) {
         refresh.start();
         return new Task<>() {
             @Override
-            protected Void call() {
-                converter.run(plan, target, pending::add);
+            protected Void call() throws IOException, InterruptedException {
+                work.run(pending::add);
                 return null;
             }
         };
@@ -55,29 +61,27 @@ final class BatchRun {
         showPendingUpdates();
     }
 
-    String summary() {
-        return messages.format("batch.summary", published, completed - published, notRun,
-                plan.entries().size() - readyCount);
-    }
-
     private void showPendingUpdates() {
         Update update;
         while ((update = pending.poll()) != null) {
             showRow.accept(update);
-            switch (update.state()) {
-                case RUNNING -> showProgress.accept(progress(update));
-                case PUBLISHED -> {
-                    completed++;
-                    published++;
-                }
-                case INTERRUPTED, NOT_RUN -> notRun++;
-                default -> completed++;
+            if (update.step().isPresent()) {
+                showProgress.accept(progress(update));
+            } else if (isComplete(update)) {
+                completed.add(update.index());
             }
         }
     }
 
+    static boolean isComplete(Update update) {
+        return switch (update.state()) {
+            case PUBLISHED, REJECTED, CONFLICT, FAILED -> true;
+            case RUNNING, INTERRUPTED, NOT_RUN -> false;
+        };
+    }
+
     private String progress(Update update) {
         var source = plan.entries().get(update.index()).source().getFileName().toString();
-        return messages.format("batch.progress", source, messages.batchUpdate(update), completed, readyCount);
+        return messages.format("batch.progress", source, messages.batchUpdate(update), completed.size(), readyCount);
     }
 }

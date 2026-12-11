@@ -9,20 +9,38 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.function.Consumer;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
+import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationPolicy;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
     public enum Step { VALIDATING, SAMPLING, ENCODING, VERIFYING, PUBLISHING }
 
+    public interface Observer {
+        default void sourceIdentified(Optional<String> sourceSha256) throws IOException {
+        }
+
+        default void attempted(EncodingAttempt attempt) throws IOException {
+        }
+
+        /** Records the verified candidate before the destination is created. */
+        default void beforePublication(Staging staging, Path candidate, Av1ConversionResult verifiedResult)
+                throws IOException, InterruptedException {
+        }
+    }
+
+    private static final Observer NO_OBSERVER = new Observer() { };
     private static final QualityTarget DEFAULT_TARGET = QualityTarget.VMAF_95;
     private static final List<Integer> CRF_SETTINGS = List.of(38, 32, 26, 20, 14);
 
@@ -49,16 +67,21 @@ public final class ConvertAv1 {
 
     public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, progress, true);
+        return convert(source, destination, targetVmaf, progress, true, NO_OBSERVER);
     }
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, progress, false);
+        return convertAfterToolCheck(source, destination, targetVmaf, progress, NO_OBSERVER);
+    }
+
+    Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<Step> progress,
+                                             Observer observer) throws IOException, InterruptedException {
+        return convert(source, destination, targetVmaf, progress, false, observer);
     }
 
     private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, Consumer<Step> progress,
-                                        boolean checkTools) throws IOException, InterruptedException {
+                                        boolean checkTools, Observer observer) throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
         Path input = source.toAbsolutePath();
         Path output = destination.toAbsolutePath();
@@ -73,10 +96,11 @@ public final class ConvertAv1 {
         checkCancelled();
         Av1ConversionResult result = null;
         try (Staging staging = workspace.open(input, output)) {
+            observer.sourceIdentified(staging.sourceSha256());
             Duration duration = verifier.validateSource(input, staging.directory());
             report(progress, Step.SAMPLING);
-            int firstSetting = chooseSetting(input, duration, staging.directory(), target);
-            result = convertAndVerify(input, output, staging, firstSetting, target, progress);
+            int firstSetting = chooseSetting(input, duration, staging.directory(), target, observer);
+            result = convertAndVerify(input, output, staging, firstSetting, target, progress, observer);
         } catch (IOException failure) {
             // A cleanup error after a completed attempt does not undo an already published file.
             if (result != null) {
@@ -92,7 +116,7 @@ public final class ConvertAv1 {
         return result;
     }
 
-    void validateTools() throws ConversionPreflightException, InterruptedException {
+    EncodingToolStatus validateTools() throws ConversionPreflightException, InterruptedException {
         EncodingToolStatus status;
         try {
             status = tools.inspect();
@@ -111,14 +135,28 @@ public final class ConvertAv1 {
         if (!status.vmaf()) {
             throw new ConversionPreflightException(Reason.VMAF_MISSING);
         }
+        return status;
     }
 
-    private int chooseSetting(Path source, Duration duration, Path directory, QualityTarget target)
+    private int chooseSetting(Path source, Duration duration, Path directory, QualityTarget target, Observer observer)
             throws IOException, InterruptedException {
         for (int index = 0; index < CRF_SETTINGS.size(); index++) {
             checkCancelled();
-            var sampleScore = encoder.sampleScore(source, duration, directory, CRF_SETTINGS.get(index));
-            if (sampleScore.compareTo(target.minimumScore()) >= 0) {
+            int crf = CRF_SETTINGS.get(index);
+            long start = System.nanoTime();
+            Av1Encoder.Sample sample;
+            try {
+                sample = encoder.sample(source, duration, directory, crf);
+            } catch (IOException | InterruptedException failure) {
+                observeFailure(observer, Coverage.EXCERPTS, crf, start, "SAMPLING_ERROR", failure);
+                throw failure;
+            }
+            boolean passes = sample.score().compareTo(target.minimumScore()) >= 0;
+            observer.attempted(new EncodingAttempt(Coverage.EXCERPTS, crf, encoder.preset(), elapsedSince(start),
+                    passes ? Outcome.PASSED : Outcome.REJECTED,
+                    passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
+                    Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(), Map.of()));
+            if (passes) {
                 return index;
             }
         }
@@ -126,35 +164,83 @@ public final class ConvertAv1 {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
-                                                  QualityTarget target, Consumer<Step> progress)
+                                                  QualityTarget target, Consumer<Step> progress, Observer observer)
             throws IOException, InterruptedException {
         int index = firstSetting;
         while (true) {
             int crf = CRF_SETTINGS.get(index);
             Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
             report(progress, Step.ENCODING);
-            encoder.encode(source, candidate, crf);
-            report(progress, Step.VERIFYING);
-            PublicationEvidence evidence = verifier.verify(source, candidate, staging.directory());
+            long start = System.nanoTime();
+            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging.directory(), crf,
+                    progress, observer, start);
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
+            var score = evidence.measurement().map(VmafMeasurement::score);
+            var rejection = decision == PublicationDecision.ELIGIBLE
+                    ? Optional.<String>empty() : Optional.of(decision.name());
+            observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, encoder.preset(), elapsedSince(start),
+                    rejection.isEmpty() ? Outcome.PASSED : Outcome.REJECTED, rejection, score, evidence.measurement(),
+                    OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
+                    evidence.mediaChecks()));
 
             if (decision == PublicationDecision.BELOW_QUALITY_TARGET && index + 1 < CRF_SETTINGS.size()) {
                 staging.discard(candidate);
                 index++;
                 continue;
             }
-            Optional<String> rejection = Optional.of(decision.name());
+            var result = new Av1ConversionResult(destination, target.points(), crf, score,
+                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false);
             if (decision == PublicationDecision.ELIGIBLE) {
                 report(progress, Step.PUBLISHING);
+                observer.beforePublication(staging, candidate, result);
                 staging.checkSource();
                 checkCancelled();
                 staging.publish(candidate);
-                rejection = Optional.empty();
             }
-            return new Av1ConversionResult(destination, target.points(), crf,
-                    evidence.measurement().map(VmafMeasurement::score), evidence.sourceBytes(), evidence.candidateBytes(),
-                    rejection, false);
+            return result;
         }
+    }
+
+    private PublicationEvidence encodeAndVerify(Path source, Path candidate, Path directory, int crf,
+                                                 Consumer<Step> progress, Observer observer, long start)
+            throws IOException, InterruptedException {
+        try {
+            encoder.encode(source, candidate, crf);
+        } catch (IOException | InterruptedException failure) {
+            observeFailure(observer, Coverage.FULL_FILE, crf, start, "ENCODING_ERROR", failure);
+            throw failure;
+        }
+        try {
+            report(progress, Step.VERIFYING);
+            return verifier.verify(source, candidate, directory);
+        } catch (IOException | InterruptedException failure) {
+            observeFailure(observer, Coverage.FULL_FILE, crf, start, "VERIFICATION_ERROR", failure);
+            throw failure;
+        }
+    }
+
+    private void observeFailure(Observer observer, Coverage scope, int crf, long start, String failureCode,
+                                Exception failure) throws IOException {
+        // A pending interrupt can close file channels during journal writes.
+        boolean interruptFlag = Thread.interrupted();
+        try {
+            boolean cancelled = interruptFlag || failure instanceof InterruptedException;
+            var outcome = cancelled ? Outcome.INTERRUPTED : Outcome.FAILED;
+            observer.attempted(new EncodingAttempt(scope, crf, encoder.preset(), elapsedSince(start), outcome,
+                    Optional.of(cancelled ? "INTERRUPTED" : failureCode), Optional.empty(), Optional.empty(),
+                    OptionalLong.empty(), OptionalLong.empty(), Map.of()));
+        } catch (IOException journalFailure) {
+            journalFailure.addSuppressed(failure);
+            throw journalFailure;
+        } finally {
+            if (interruptFlag) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static Duration elapsedSince(long start) {
+        return Duration.ofNanos(System.nanoTime() - start);
     }
 
     private static void report(Consumer<Step> progress, Step step) throws InterruptedException {

@@ -9,17 +9,26 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
 /** Encodes Matroska candidates with SVT-AV1 and checks settings on short excerpts. */
 public final class FfmpegAv1Encoder implements Av1Encoder {
+    private static final int PRESET = 8;
     private static final long SAMPLE_MILLIS = 3000;
     private static final Duration SAMPLE_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration ENCODE_TIMEOUT = Duration.ofHours(6);
 
     @Override
     public BigDecimal sampleScore(Path source, Duration sourceDuration, Path workDirectory, int crf)
+            throws IOException, InterruptedException {
+        return sample(source, sourceDuration, workDirectory, crf).score();
+    }
+
+    @Override
+    public Sample sample(Path source, Duration sourceDuration, Path workDirectory, int crf)
             throws IOException, InterruptedException {
         long sourceMillis = sourceDuration.toMillis();
         if (sourceMillis <= 0) {
@@ -38,7 +47,13 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             frameCount += report.frameCount();
             weightedScore = weightedScore.add(report.measurement().score().multiply(BigDecimal.valueOf(report.frameCount())));
         }
-        return weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
+        BigDecimal score = weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
+        return new Sample(score, Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount)));
+    }
+
+    @Override
+    public OptionalInt preset() {
+        return OptionalInt.of(PRESET);
     }
 
     private static VmafScorer.Report measureExcerpt(Path source, Path workDirectory, int crf, long start, long length)
@@ -77,7 +92,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
-                "-c:v", "libsvtav1", "-preset", "8", "-crf", Integer.toString(crf), "-svtav1-params", "lp=4",
+                "-c:v", "libsvtav1", "-preset", Integer.toString(PRESET), "-crf", Integer.toString(crf),
+                "-svtav1-params", "lp=4",
                 "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-c:a", "copy", "-f", "matroska", output.toString()),
                 timeout);
     }

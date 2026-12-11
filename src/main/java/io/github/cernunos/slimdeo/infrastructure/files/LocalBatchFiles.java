@@ -82,13 +82,19 @@ public final class LocalBatchFiles implements BatchFiles {
         try {
             BasicFileAttributes info = attributes(path);
             if (info.isRegularFile()) {
-                return Optional.of(new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey()), info.size(),
+                return Optional.of(new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey())
+                        .map(Object::toString), info.size(),
                         info.lastModifiedTime().toInstant(), info.creationTime().toInstant()));
             }
         } catch (NoSuchFileException missing) {
             return Optional.empty();
         }
         return Optional.empty();
+    }
+
+    @Override
+    public String sha256(Path file) throws IOException, InterruptedException {
+        return LocalConversionWorkspace.sha256OfRegularFile(file);
     }
 
     @Override

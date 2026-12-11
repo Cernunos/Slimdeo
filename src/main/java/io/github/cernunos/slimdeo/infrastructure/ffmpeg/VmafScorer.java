@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.OptionalLong;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -20,7 +21,14 @@ final class VmafScorer {
     private VmafScorer() {
     }
 
-    record Report(VmafMeasurement measurement, long frameCount) {
+    record Report(VmafMeasurement measurement) {
+        long frameCount() {
+            return measurement.frameCount().orElseThrow();
+        }
+    }
+
+    static VmafMeasurement observed(BigDecimal score, VmafMeasurement.Coverage coverage, long frameCount) {
+        return new VmafMeasurement("vmaf", MODEL_VERSION, score, coverage, OptionalLong.of(frameCount));
     }
 
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
@@ -81,7 +89,7 @@ final class VmafScorer {
             if (frameCount == 0 || mean == null) {
                 throw new IOException("The VMAF report is incomplete");
             }
-            return new Report(new VmafMeasurement("vmaf", MODEL_VERSION, mean, coverage), frameCount);
+            return new Report(observed(mean, coverage, frameCount));
         } catch (XMLStreamException | IllegalArgumentException error) {
             throw new IOException("The VMAF report could not be read", error);
         }

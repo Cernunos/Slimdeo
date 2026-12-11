@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.infrastructure.files;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.function.Function;
+import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
+import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
+import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.StoredBatch;
+import io.github.cernunos.slimdeo.application.StoredRow;
+import io.github.cernunos.slimdeo.application.StoredRow.Phase;
+
+/** Explicit, versioned encoding of the approved paths and their durable states. */
+final class BatchStateCodec {
+    static final int MAX_ROWS = 50_000;
+
+    private BatchStateCodec() {
+    }
+
+    record Snapshot(UUID generation, StoredBatch batch) {
+    }
+
+    static Properties encodeSnapshot(Snapshot snapshot) throws IOException {
+        var batch = snapshot.batch();
+        if (batch.plan().entries().size() > MAX_ROWS) {
+            throw new IOException("The batch exceeds the supported number of rows");
+        }
+        Properties data = newDocument();
+        put(data, "batch.id", batch.id());
+        put(data, "batch.generation", snapshot.generation());
+        put(data, "batch.target", batch.targetVmaf());
+        put(data, "batch.rows", batch.rows().size());
+        for (int index = 0; index < batch.rows().size(); index++) {
+            writeEntry(data, index + ".entry.", batch.plan().entries().get(index));
+            writeRow(data, index + ".row.", batch.rows().get(index));
+        }
+        return data;
+    }
+
+    static Snapshot decodeSnapshot(Properties data) throws IOException {
+        requireSchema(data);
+        try {
+            UUID id = UUID.fromString(required(data, "batch.id"));
+            UUID generation = UUID.fromString(required(data, "batch.generation"));
+            int target = integer(data, "batch.target");
+            int count = integer(data, "batch.rows");
+            if (count < 0 || count > MAX_ROWS) {
+                throw new IllegalArgumentException("Invalid row count");
+            }
+            var entries = new ArrayList<Entry>(count);
+            var rows = new ArrayList<StoredRow>(count);
+            for (int index = 0; index < count; index++) {
+                entries.add(readEntry(data, index + ".entry."));
+                rows.add(readRow(data, index + ".row."));
+            }
+            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows));
+        } catch (IllegalArgumentException | DateTimeException malformed) {
+            throw new IOException("Invalid batch snapshot", malformed);
+        }
+    }
+
+    static Properties encodeRow(UUID id, int index, StoredRow row) {
+        Properties data = newDocument();
+        put(data, "batch.id", id);
+        put(data, "row.index", index);
+        writeRow(data, "row.", row);
+        return data;
+    }
+
+    static StoredRow decodeRow(Properties data, UUID id, int index) throws IOException {
+        requireSchema(data);
+        try {
+            if (!id.equals(UUID.fromString(required(data, "batch.id"))) || index != integer(data, "row.index")) {
+                throw new IllegalArgumentException("The state does not belong to this row");
+            }
+            return readRow(data, "row.");
+        } catch (IllegalArgumentException malformed) {
+            throw new IOException("Invalid batch row", malformed);
+        }
+    }
+
+    private static void writeEntry(Properties data, String prefix, Entry entry) {
+        put(data, prefix + "source", entry.source());
+        putOptional(data, prefix + "outputRoot", entry.outputRoot());
+        putOptional(data, prefix + "destination", entry.destination());
+        putOptional(data, prefix + "problem", entry.problem());
+        entry.sourceIdentity().ifPresent(source -> {
+            put(data, prefix + "identity.path", source.canonicalPath());
+            putOptional(data, prefix + "identity.key", source.fileKey());
+            put(data, prefix + "identity.bytes", source.sizeBytes());
+            put(data, prefix + "identity.modified", source.lastModifiedAt());
+            put(data, prefix + "identity.created", source.createdAt());
+        });
+    }
+
+    private static Entry readEntry(Properties data, String prefix) {
+        var identity = optional(data, prefix + "identity.path", BatchStateCodec::approvedPath)
+                .map(path -> new FileIdentity(path, optional(data, prefix + "identity.key", Function.identity()),
+                        longValue(data, prefix + "identity.bytes"), Instant.parse(required(data, prefix + "identity.modified")),
+                        Instant.parse(required(data, prefix + "identity.created"))));
+        var root = optional(data, prefix + "outputRoot", BatchStateCodec::approvedPath);
+        var destination = optional(data, prefix + "destination", BatchStateCodec::approvedPath);
+        if (destination.isPresent()) {
+            Path output = destination.orElseThrow();
+            if (root.filter(path -> !path.equals(output) && output.startsWith(path)).isEmpty()) {
+                throw new IllegalArgumentException("The saved destination is outside its approved root");
+            }
+        }
+        return new Entry(approvedPath(required(data, prefix + "source")), identity, root, destination,
+                optional(data, prefix + "problem", Problem::valueOf));
+    }
+
+    private static void writeRow(Properties data, String prefix, StoredRow row) {
+        put(data, prefix + "phase", row.phase());
+        putOptional(data, prefix + "sourceSha256", row.sourceSha256());
+        putOptional(data, prefix + "outputSha256", row.outputSha256());
+        putOptional(data, prefix + "issue", row.issue());
+        row.result().ifPresent(result -> {
+            put(data, prefix + "result.path", result.destination());
+            put(data, prefix + "result.target", result.targetVmaf());
+            put(data, prefix + "result.crf", result.crf());
+            putOptional(data, prefix + "result.vmaf", result.vmafScore());
+            put(data, prefix + "result.sourceBytes", result.sourceBytes());
+            put(data, prefix + "result.candidateBytes", result.candidateBytes());
+            putOptional(data, prefix + "result.rejection", result.rejectionCode());
+            put(data, prefix + "result.cleanupWarning", result.cleanupWarning());
+        });
+    }
+
+    private static StoredRow readRow(Properties data, String prefix) {
+        var result = optional(data, prefix + "result.path", BatchStateCodec::approvedPath)
+                .map(path -> new Av1ConversionResult(path, integer(data, prefix + "result.target"),
+                        integer(data, prefix + "result.crf"), optional(data, prefix + "result.vmaf", BigDecimal::new),
+                        longValue(data, prefix + "result.sourceBytes"), longValue(data, prefix + "result.candidateBytes"),
+                        optional(data, prefix + "result.rejection", Function.identity()),
+                        booleanValue(data, prefix + "result.cleanupWarning")));
+        return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
+                optional(data, prefix + "sourceSha256", Function.identity()),
+                optional(data, prefix + "outputSha256", Function.identity()),
+                optional(data, prefix + "issue", Function.identity()));
+    }
+
+    static Properties newDocument() {
+        var properties = new Properties();
+        properties.setProperty("schema", "1");
+        return properties;
+    }
+
+    static void requireSchema(Properties properties) throws IOException {
+        if (!"1".equals(properties.getProperty("schema"))) {
+            throw new IOException("Unsupported Slimdeo state format");
+        }
+    }
+
+    static void put(Properties data, String name, Object value) {
+        data.setProperty(name, value.toString());
+    }
+
+    static void putOptional(Properties data, String name, Optional<?> value) {
+        value.ifPresent(item -> put(data, name, item));
+    }
+
+    private static String required(Properties data, String name) {
+        String value = data.getProperty(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("Missing state field: " + name);
+        }
+        return value;
+    }
+
+    private static <T> Optional<T> optional(Properties data, String name, Function<String, T> convert) {
+        return Optional.ofNullable(data.getProperty(name)).map(convert);
+    }
+
+    private static int integer(Properties data, String name) {
+        return Integer.parseInt(required(data, name));
+    }
+
+    private static long longValue(Properties data, String name) {
+        return Long.parseLong(required(data, name));
+    }
+
+    private static boolean booleanValue(Properties data, String name) {
+        return switch (required(data, name)) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("Invalid boolean field: " + name);
+        };
+    }
+
+    private static Path approvedPath(String value) {
+        Path path = Path.of(value);
+        if (!path.isAbsolute() || !path.equals(path.normalize())) {
+            throw new IllegalArgumentException("Expected an absolute normalized path");
+        }
+        return path;
+    }
+
+}

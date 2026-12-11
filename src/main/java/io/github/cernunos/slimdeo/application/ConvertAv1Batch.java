@@ -3,10 +3,13 @@
 package io.github.cernunos.slimdeo.application;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
@@ -42,6 +45,19 @@ public final class ConvertAv1Batch {
     private final ConvertAv1 converter;
     private final BatchFiles files;
 
+    interface Recording {
+        default void started(int index) throws IOException {
+        }
+
+        default ConvertAv1.Observer observe(int index, Path source, EncodingToolStatus tools)
+                throws IOException, InterruptedException {
+            return new ConvertAv1.Observer() { };
+        }
+
+        default void finished(Update update) throws IOException {
+        }
+    }
+
     public ConvertAv1Batch(ConvertAv1 converter, BatchFiles files) {
         this.converter = converter;
         this.files = files;
@@ -53,12 +69,21 @@ public final class ConvertAv1Batch {
 
     /** Reports progress synchronously. Interrupting the calling thread stops the batch after cleanup. */
     public void run(BatchPlan plan, int vmafTarget, Consumer<Update> updates) {
+        try {
+            run(plan, vmafTarget, index -> true, updates, new Recording() { });
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    void run(BatchPlan plan, int vmafTarget, IntPredicate eligible, Consumer<Update> updates, Recording recording)
+            throws IOException {
         QualityTarget.forPoints(vmafTarget);
-        boolean toolsChecked = false;
+        EncodingToolStatus tools = null;
         ConversionPreflightException toolFailure = null;
         for (int index = 0; index < plan.entries().size(); index++) {
             Entry entry = plan.entries().get(index);
-            if (!entry.ready()) {
+            if (!entry.ready() || !eligible.test(index)) {
                 continue;
             }
             if (Thread.currentThread().isInterrupted()) {
@@ -66,36 +91,45 @@ public final class ConvertAv1Batch {
                 continue;
             }
             if (toolFailure != null) {
-                updates.accept(Update.error(index, State.FAILED, toolFailure));
+                finish(Update.error(index, State.FAILED, toolFailure), updates, recording);
                 continue;
             }
+            recording.started(index);
             updates.accept(Update.step(index, ConvertAv1.Step.VALIDATING));
+            Update terminal;
             try {
-                if (!toolsChecked) {
+                if (tools == null) {
                     try {
-                        converter.validateTools();
+                        tools = converter.validateTools();
                     } catch (ConversionPreflightException failure) {
                         toolFailure = failure;
                         throw failure;
                     }
-                    toolsChecked = true;
                 }
-                var result = convert(entry, vmafTarget, index, updates);
-                updates.accept(Update.result(index, result));
+                terminal = Update.result(index, convert(entry, vmafTarget, index, updates, recording, tools));
+            } catch (BatchStoreException failure) {
+                throw failure;
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
-                updates.accept(Update.stopped(index, State.INTERRUPTED));
+                terminal = Update.stopped(index, State.INTERRUPTED);
             } catch (FileAlreadyExistsException conflict) {
-                updates.accept(Update.error(index, State.CONFLICT, conflict));
+                terminal = Update.error(index, State.CONFLICT, conflict);
             } catch (UnsupportedSourceException unsupported) {
-                updates.accept(Update.error(index, State.REJECTED, unsupported));
+                terminal = Update.error(index, State.REJECTED, unsupported);
             } catch (IOException failure) {
-                updates.accept(Update.error(index, State.FAILED, failure));
+                terminal = Update.error(index, State.FAILED, failure);
             }
+            finish(terminal, updates, recording);
         }
     }
 
-    private Av1ConversionResult convert(Entry entry, int vmafTarget, int index, Consumer<Update> updates)
+    private static void finish(Update update, Consumer<Update> updates, Recording recording) throws IOException {
+        recording.finished(update);
+        updates.accept(update);
+    }
+
+    private Av1ConversionResult convert(Entry entry, int vmafTarget, int index, Consumer<Update> updates,
+                                        Recording recording, EncodingToolStatus tools)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("Batch interrupted");
@@ -110,6 +144,6 @@ public final class ConvertAv1Batch {
             if (step != ConvertAv1.Step.VALIDATING) {
                 updates.accept(Update.step(index, step));
             }
-        });
+        }, recording.observe(index, source, tools));
     }
 }

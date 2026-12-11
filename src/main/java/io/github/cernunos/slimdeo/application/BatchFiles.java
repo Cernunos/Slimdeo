@@ -12,7 +12,7 @@ import java.util.Optional;
 public interface BatchFiles {
     List<String> VIDEO_EXTENSIONS = List.of("mkv", "mp4", "mov", "webm");
 
-    record FileIdentity(Path canonicalPath, Optional<Object> fileKey, long sizeBytes,
+    record FileIdentity(Path canonicalPath, Optional<String> fileKey, long sizeBytes,
                         Instant lastModifiedAt, Instant createdAt) {
     }
 
@@ -24,6 +24,9 @@ public interface BatchFiles {
     boolean isImportDirectory(Path input) throws IOException;
 
     Optional<FileIdentity> sourceIdentity(Path source) throws IOException;
+
+    /** Hashes a regular file without following a symbolic link. */
+    String sha256(Path file) throws IOException, InterruptedException;
 
     /** Checks a proposed path without creating any files or directories. */
     OutputStatus inspectOutput(Path root, Path destination) throws IOException;

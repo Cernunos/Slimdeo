@@ -4,18 +4,30 @@ package io.github.cernunos.slimdeo.application;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import io.github.cernunos.slimdeo.domain.Av1OutputNaming;
+import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
-                           boolean preserveStructure, String suffix, Set<Path> excludedSources) {
+                           boolean preserveStructure, String suffix, Set<Path> excludedSources,
+                           Optional<String> nameTemplate, int targetVmaf) {
     public static final String DEFAULT_SUFFIX = Av1OutputNaming.DEFAULT_SUFFIX;
+    public static final List<String> NAME_TOKENS = Av1OutputNaming.NAME_TOKENS;
 
     public BatchRequest {
         files = List.copyOf(files);
         folders = List.copyOf(folders);
         excludedSources = Set.copyOf(excludedSources);
+        Objects.requireNonNull(nameTemplate);
+        QualityTarget.forPoints(targetVmaf);
+    }
+
+    public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
+                        boolean preserveStructure, String suffix, Set<Path> excludedSources) {
+        this(files, folders, outputDirectory, preserveStructure, suffix, excludedSources,
+                Optional.empty(), QualityTarget.VMAF_95.points());
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,

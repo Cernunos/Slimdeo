@@ -12,11 +12,14 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -243,12 +246,161 @@ class ConvertAv1Test {
         assertTrue(fixture.closed);
     }
 
+    @Test
+    void reportsAllTrialsBeforeThePublicationCheck() throws Exception {
+        var fixture = new Fixture();
+        fixture.sampleScores.put(38, new BigDecimal("94.99999"));
+        fixture.evidence.add(evidence("94.96", 720, Coverage.FULL_FILE));
+        fixture.evidence.add(evidence("95.000001", 810, Coverage.FULL_FILE));
+        var attempts = new ArrayList<EncodingAttempt>();
+        var prepared = new ArrayList<Av1ConversionResult>();
+        var sourceHashes = new ArrayList<Optional<String>>();
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void sourceIdentified(Optional<String> sourceSha256) {
+                assertTrue(attempts.isEmpty());
+                sourceHashes.add(sourceSha256);
+            }
+
+            @Override
+            public void attempted(EncodingAttempt attempt) {
+                attempts.add(attempt);
+            }
+
+            @Override
+            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
+                                          Av1ConversionResult verifiedResult) {
+                assertSame(fixture, staging);
+                assertEquals(fixture.candidates.getLast(), candidate);
+                assertEquals(4, attempts.size());
+                assertNull(fixture.publishedCandidate);
+                assertFalse(fixture.sourceChecked);
+                prepared.add(verifiedResult);
+            }
+        };
+
+        var result = fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer);
+
+        assertEquals(List.of(Optional.of("00".repeat(32))), sourceHashes);
+        assertEquals(List.of(Coverage.EXCERPTS, Coverage.EXCERPTS, Coverage.FULL_FILE, Coverage.FULL_FILE),
+                attempts.stream().map(EncodingAttempt::scope).toList());
+        assertEquals(List.of(38, 32, 32, 26), attempts.stream().map(EncodingAttempt::crf).toList());
+        assertTrue(attempts.stream().allMatch(attempt -> attempt.preset().equals(OptionalInt.of(8))
+                && !attempt.elapsed().isNegative()));
+        assertEquals(List.of(Outcome.REJECTED, Outcome.PASSED, Outcome.REJECTED, Outcome.PASSED),
+                attempts.stream().map(EncodingAttempt::outcome).toList());
+        assertEquals(Optional.of(new BigDecimal("94.99999")), attempts.getFirst().vmafScore());
+        assertEquals(OptionalLong.empty(), attempts.getFirst().candidateBytes());
+        var rejected = attempts.get(2);
+        assertEquals(Optional.of("BELOW_QUALITY_TARGET"), rejected.outcomeCode());
+        assertEquals(OptionalLong.of(1_000), rejected.sourceBytes());
+        assertEquals(OptionalLong.of(720), rejected.candidateBytes());
+        assertEquals(CheckResult.PASSED, rejected.mediaChecks().get(MediaCheck.TIMELINE));
+        assertEquals(OptionalLong.of(50), rejected.measurement().orElseThrow().frameCount());
+        assertEquals(List.of(result), prepared);
+        assertTrue(fixture.sourceCheckedBeforePublication);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void stopsBeforePublicationWhenWritingTheProofFails() {
+        var fixture = new Fixture();
+        fixture.evidence.add(evidence("96", 800, Coverage.FULL_FILE));
+        var storageFailure = new IOException("Report cannot be stored");
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
+                                          Av1ConversionResult verifiedResult) throws IOException {
+                throw storageFailure;
+            }
+        };
+
+        var failure = assertThrows(IOException.class,
+                () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
+
+        assertSame(storageFailure, failure);
+        assertNull(fixture.publishedCandidate);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void rechecksTheSourceAfterPreparingPublicationAndDoesNotPublishAChangedInput() {
+        var fixture = new Fixture();
+        fixture.evidence.add(evidence("96", 800, Coverage.FULL_FILE));
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
+                                          Av1ConversionResult verifiedResult) {
+                fixture.sourceCheckFailure = new IOException("Source changed during preparation");
+            }
+        };
+
+        var failure = assertThrows(IOException.class,
+                () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
+
+        assertSame(fixture.sourceCheckFailure, failure);
+        assertNull(fixture.publishedCandidate);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void reportsAFullVerificationFailureWithoutInventingAQualityScore() {
+        var fixture = new Fixture();
+        fixture.verificationFailure = new IOException("Verifier unavailable");
+        var attempts = new ArrayList<EncodingAttempt>();
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void attempted(EncodingAttempt attempt) {
+                attempts.add(attempt);
+            }
+        };
+
+        var failure = assertThrows(IOException.class,
+                () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
+
+        assertSame(fixture.verificationFailure, failure);
+        assertEquals(2, attempts.size());
+        assertEquals(Coverage.FULL_FILE, attempts.getLast().scope());
+        assertEquals(Outcome.FAILED, attempts.getLast().outcome());
+        assertEquals(Optional.of("VERIFICATION_ERROR"), attempts.getLast().outcomeCode());
+        assertTrue(attempts.getLast().vmafScore().isEmpty());
+        assertNull(fixture.publishedCandidate);
+    }
+
+    @Test
+    void recordsTheInterruptedTrialWithAnAvailableJournalThread() {
+        var fixture = new Fixture();
+        fixture.interruptDuringSample = true;
+        var attempts = new ArrayList<EncodingAttempt>();
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void attempted(EncodingAttempt attempt) {
+                assertFalse(Thread.currentThread().isInterrupted());
+                attempts.add(attempt);
+            }
+        };
+
+        try {
+            assertThrows(InterruptedException.class,
+                    () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertEquals(1, attempts.size());
+        assertEquals(Outcome.INTERRUPTED, attempts.getFirst().outcome());
+        assertEquals(Optional.of("INTERRUPTED"), attempts.getFirst().outcomeCode());
+        assertTrue(attempts.getFirst().measurement().isEmpty());
+        assertNull(fixture.publishedCandidate);
+    }
+
     private static PublicationEvidence evidence(String score, long candidateBytes, Coverage coverage) {
         var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
         for (var check : MediaCheck.values()) {
             checks.put(check, CheckResult.PASSED);
         }
-        var measurement = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal(score), coverage);
+        var measurement = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal(score), coverage, OptionalLong.of(50));
         return new PublicationEvidence(1_000, candidateBytes, Optional.of(measurement), checks);
     }
 
@@ -266,7 +418,9 @@ class ConvertAv1Test {
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
+        private IOException sourceCheckFailure;
         private IOException cleanupFailure;
+        private boolean interruptDuringSample;
         private boolean sourceChecked;
         private boolean sourceCheckedBeforePublication;
         private boolean opened;
@@ -285,9 +439,19 @@ class ConvertAv1Test {
         }
 
         @Override
-        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf)
+                throws InterruptedException {
             sampledCrfs.add(crf);
+            if (interruptDuringSample) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedException("Sampling stopped");
+            }
             return sampleScores.getOrDefault(crf, defaultSampleScore);
+        }
+
+        @Override
+        public OptionalInt preset() {
+            return OptionalInt.of(8);
         }
 
         @Override
@@ -321,7 +485,15 @@ class ConvertAv1Test {
         }
 
         @Override
-        public void checkSource() {
+        public Optional<String> sourceSha256() {
+            return Optional.of("00".repeat(32));
+        }
+
+        @Override
+        public void checkSource() throws IOException {
+            if (sourceCheckFailure != null) {
+                throw sourceCheckFailure;
+            }
             sourceChecked = true;
         }
 

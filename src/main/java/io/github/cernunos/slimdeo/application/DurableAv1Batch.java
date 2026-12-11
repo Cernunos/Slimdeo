@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Consumer;
+import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
+import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.StoredRow.Phase;
+
+import static io.github.cernunos.slimdeo.application.StoredRow.EXISTS;
+import static io.github.cernunos.slimdeo.application.StoredRow.OTHER;
+import static io.github.cernunos.slimdeo.application.StoredRow.UNSUPPORTED;
+
+/** Restores an approved plan and reconciles each output with the durable publication record. */
+public final class DurableAv1Batch {
+    public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
+        public Snapshot {
+            updates = List.copyOf(updates);
+        }
+    }
+
+    private final ConvertAv1Batch converter;
+    private final BatchFiles files;
+    private final VideoInspector inspector;
+    private final BatchStore store;
+
+    public DurableAv1Batch(ConvertAv1Batch converter, BatchFiles files, VideoInspector inspector, BatchStore store) {
+        this.converter = converter;
+        this.files = files;
+        this.inspector = inspector;
+        this.store = store;
+    }
+
+    public List<Integer> supportedTargets() {
+        return converter.supportedTargets();
+    }
+
+    public Optional<Snapshot> restore() throws IOException, InterruptedException {
+        try (var locked = store.open()) {
+            var active = locked.load();
+            if (active.isEmpty()) {
+                return Optional.empty();
+            }
+            return Optional.of(snapshot(recover(locked, active.orElseThrow())));
+        }
+    }
+
+    public void start(BatchPlan plan, int vmafTarget, Consumer<Update> updates) throws IOException {
+        try (var locked = store.open()) {
+            if (locked.load().filter(StoredBatch::resumable).isPresent()) {
+                throw new BatchStoreException(Reason.UNFINISHED);
+            }
+            var batch = StoredBatch.start(plan, vmafTarget);
+            locked.replace(batch);
+            run(locked, batch, updates);
+        }
+    }
+
+    public void resume(UUID expectedBatchId, Consumer<Update> updates) throws IOException, InterruptedException {
+        try (var locked = store.open()) {
+            var batch = recover(locked, expected(locked, expectedBatchId));
+            run(locked, batch, updates);
+        }
+    }
+
+    public void discard(UUID expectedBatchId) throws IOException {
+        try (var locked = store.open()) {
+            expected(locked, expectedBatchId);
+            locked.discard();
+        }
+    }
+
+    public void export(Path destination) throws IOException {
+        try (var locked = store.open()) {
+            locked.export(destination);
+        }
+    }
+
+    public void purge() throws IOException {
+        try (var locked = store.open()) {
+            locked.purge();
+        }
+    }
+
+    private static StoredBatch expected(BatchStore.Locked locked, UUID expectedId) throws IOException {
+        return locked.load().filter(batch -> batch.id().equals(expectedId))
+                .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
+    }
+
+    private StoredBatch recover(BatchStore.Locked locked, StoredBatch batch) throws IOException, InterruptedException {
+        var rows = new ArrayList<>(batch.rows());
+        for (int index = 0; index < rows.size(); index++) {
+            var stored = rows.get(index);
+            var recovered = switch (stored.phase()) {
+                case RUNNING -> interrupted(stored);
+                case PREPARED -> reconcile(batch.plan().entries().get(index), stored);
+                default -> stored;
+            };
+            if (!stored.equals(recovered)) {
+                locked.saveRow(batch.id(), index, recovered);
+                rows.set(index, recovered);
+            }
+        }
+        return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows);
+    }
+
+    private StoredRow reconcile(BatchPlan.Entry entry, StoredRow prepared) throws IOException, InterruptedException {
+        Path destination = entry.destination().orElseThrow();
+        var status = files.inspectOutput(entry.outputRoot().orElseThrow(), destination);
+        if (status == OutputStatus.AVAILABLE) {
+            return interrupted(prepared);
+        }
+        if (status == OutputStatus.UNAVAILABLE) {
+            return prepared;
+        }
+        try {
+            if (files.sha256(destination).equals(prepared.outputSha256().orElseThrow())) {
+                return new StoredRow(Phase.PUBLISHED, prepared.result(), prepared.sourceSha256(),
+                        prepared.outputSha256(), Optional.empty());
+            }
+        } catch (NoSuchFileException removed) {
+            return interrupted(prepared);
+        } catch (IOException unreadableOrNotARegularFile) {
+            // An occupied name that cannot be authenticated must remain untouched.
+        }
+        return new StoredRow(Phase.CONFLICT, Optional.empty(), prepared.sourceSha256(), Optional.empty(),
+                Optional.of(EXISTS));
+    }
+
+    private static StoredRow interrupted(StoredRow row) {
+        return new StoredRow(Phase.INTERRUPTED, Optional.empty(), row.sourceSha256(), Optional.empty(), Optional.empty());
+    }
+
+    private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates) throws IOException {
+        var recording = new Recorder(locked, batch);
+        converter.run(batch.plan(), batch.targetVmaf(), index -> {
+            var phase = batch.rows().get(index).phase();
+            return phase == Phase.PENDING || phase == Phase.INTERRUPTED;
+        }, updates, recording);
+    }
+
+    private static Snapshot snapshot(StoredBatch batch) {
+        var updates = new ArrayList<Update>();
+        for (int index = 0; index < batch.rows().size(); index++) {
+            var row = batch.rows().get(index);
+            if (row.phase() == Phase.BLOCKED) {
+                continue;
+            }
+            State state = switch (row.phase()) {
+                case PENDING -> State.NOT_RUN;
+                case INTERRUPTED, PREPARED, RUNNING -> State.INTERRUPTED;
+                case PUBLISHED -> State.PUBLISHED;
+                case REJECTED -> State.REJECTED;
+                case CONFLICT -> State.CONFLICT;
+                case FAILED -> State.FAILED;
+                case BLOCKED -> throw new IllegalStateException("Blocked entries cannot have conversion updates");
+            };
+            Path destination = batch.plan().entries().get(index).destination().orElseThrow();
+            Optional<IOException> error = row.phase() == Phase.PREPARED
+                    ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
+                    : row.issue().map(code -> restoredError(code, destination));
+            updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
+                    error));
+        }
+        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable());
+    }
+
+    private static String issue(IOException error) {
+        return switch (error) {
+            case ConversionPreflightException preflight -> preflight.reason().name();
+            case UnsupportedSourceException unsupported -> UNSUPPORTED;
+            case FileAlreadyExistsException conflict -> EXISTS;
+            default -> OTHER;
+        };
+    }
+
+    private static IOException restoredError(String code, Path destination) {
+        return switch (code) {
+            case EXISTS -> new FileAlreadyExistsException(destination.toString());
+            case UNSUPPORTED -> new UnsupportedSourceException(null);
+            case OTHER -> new IOException();
+            default -> new ConversionPreflightException(ConversionPreflightException.Reason.valueOf(code));
+        };
+    }
+
+    private final class Recorder implements ConvertAv1Batch.Recording {
+        private final BatchStore.Locked locked;
+        private final UUID batchId;
+        private final int targetVmaf;
+        private final List<StoredRow> rows;
+
+        private Recorder(BatchStore.Locked locked, StoredBatch batch) {
+            this.locked = locked;
+            batchId = batch.id();
+            targetVmaf = batch.targetVmaf();
+            rows = new ArrayList<>(batch.rows());
+        }
+
+        @Override
+        public void started(int index) throws IOException {
+            update(index, new StoredRow(Phase.RUNNING, Optional.empty(), rows.get(index).sourceSha256(),
+                    Optional.empty(), Optional.empty()));
+        }
+
+        @Override
+        public ConvertAv1.Observer observe(int index, Path source, EncodingToolStatus tools) throws InterruptedException {
+            Optional<VideoInfo> profile = inspectSource(source);
+            return new ConvertAv1.Observer() {
+                @Override
+                public void sourceIdentified(Optional<String> sourceSha256) throws IOException {
+                    var previous = rows.get(index).sourceSha256();
+                    if (previous.isPresent() && !previous.equals(sourceSha256)) {
+                        throw new ConversionPreflightException(ConversionPreflightException.Reason.SOURCE_CHANGED);
+                    }
+                    update(index, new StoredRow(Phase.RUNNING, Optional.empty(), sourceSha256, Optional.empty(),
+                            Optional.empty()));
+                }
+
+                @Override
+                public void attempted(EncodingAttempt attempt) throws IOException {
+                    var row = rows.get(index);
+                    var recorded = new StoredAttempt(batchId, index, targetVmaf, Instant.now(), tools, row.sourceSha256(),
+                            profile, attempt);
+                    write(() -> locked.record(recorded));
+                }
+
+                @Override
+                public void beforePublication(ConversionWorkspace.Staging stage, Path candidate,
+                                              Av1ConversionResult verifiedResult) throws IOException, InterruptedException {
+                    String fingerprint = files.sha256(candidate);
+                    update(index, new StoredRow(Phase.PREPARED, Optional.of(verifiedResult), rows.get(index).sourceSha256(),
+                            Optional.of(fingerprint), Optional.empty()));
+                }
+            };
+        }
+
+        @Override
+        public void finished(Update update) throws IOException {
+            Phase phase = Phase.valueOf(update.state().name());
+            var previous = rows.get(update.index());
+            var outputHash = phase == Phase.PUBLISHED ? previous.outputSha256() : Optional.<String>empty();
+            var stored = new StoredRow(phase, update.result(), previous.sourceSha256(), outputHash,
+                    update.error().map(DurableAv1Batch::issue));
+            update(update.index(), stored);
+        }
+
+        private void update(int index, StoredRow row) throws IOException {
+            write(() -> locked.saveRow(batchId, index, row));
+            rows.set(index, row);
+        }
+    }
+
+    private Optional<VideoInfo> inspectSource(Path source) throws InterruptedException {
+        try {
+            return Optional.of(inspector.inspect(source));
+        } catch (IOException unavailable) {
+            // Encodability is established by the conversion verifier. Profiles are supplemental evidence.
+            return Optional.empty();
+        }
+    }
+
+    private static void write(StoreWrite write) throws IOException {
+        boolean interrupted = Thread.interrupted();
+        try {
+            write.perform();
+        } catch (BatchStoreException failure) {
+            throw failure;
+        } catch (IOException failure) {
+            throw new BatchStoreException(Reason.WRITE_FAILED, failure);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface StoreWrite {
+        void perform() throws IOException;
+    }
+}

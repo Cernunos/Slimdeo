@@ -25,6 +25,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Optional;
 
 public final class LocalConversionWorkspace implements ConversionWorkspace {
     @Override
@@ -210,6 +211,10 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         return new SourceFingerprint(before, HexFormat.of().formatHex(digest.digest()));
     }
 
+    static String sha256OfRegularFile(Path file) throws IOException, InterruptedException {
+        return fingerprint(file).sha256();
+    }
+
     private static MessageDigest sha256() {
         try {
             return MessageDigest.getInstance("SHA-256");
@@ -277,6 +282,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
     private record LocalStaging(Path requestedSource, Path sourceFile, SourceFingerprint sourceFingerprint,
                                 Path destination, Path directory, DirectoryIdentity directoryIdentity)
             implements Staging {
+        @Override
+        public Optional<String> sourceSha256() {
+            return Optional.of(sourceFingerprint.sha256());
+        }
+
         @Override
         public void checkSource() throws IOException, InterruptedException {
             if (!requestedSource.toRealPath().equals(sourceFile) || !fingerprint(sourceFile).equals(sourceFingerprint)) {

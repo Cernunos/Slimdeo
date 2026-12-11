@@ -11,6 +11,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
@@ -28,15 +30,24 @@ final class BatchSettings {
     private final Label outputPath = new Label();
     private final Button besideSource = new Button();
     private final TextField suffix = new TextField(BatchRequest.DEFAULT_SUFFIX);
+    private final CheckBox customName = new CheckBox();
+    private final TextField nameTemplate = new TextField("{nom}-{codec}-{cible}");
     private final VBox controls;
     private Optional<Path> outputDirectory = Optional.empty();
 
     BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable changed) {
         this.messages = messages;
-        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets));
+        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls());
         updateOutputPath();
         preserveStructure.selectedProperty().addListener((property, previous, next) -> changed.run());
         suffix.textProperty().addListener((property, previous, next) -> changed.run());
+        customName.selectedProperty().addListener((property, previous, next) -> changed.run());
+        nameTemplate.textProperty().addListener((property, previous, next) -> changed.run());
+        target.valueProperty().addListener((property, previous, next) -> {
+            if (customName.isSelected()) {
+                changed.run();
+            }
+        });
     }
 
     VBox control() {
@@ -53,6 +64,10 @@ final class BatchSettings {
 
     String suffix() {
         return suffix.getText();
+    }
+
+    Optional<String> nameTemplate() {
+        return customName.isSelected() ? Optional.of(nameTemplate.getText()) : Optional.empty();
     }
 
     int target() {
@@ -90,6 +105,7 @@ final class BatchSettings {
     private FlowPane recipeControls(List<Integer> targets) {
         target.getItems().setAll(targets);
         target.getSelectionModel().selectFirst();
+        target.setId("batch-target");
         var targetLabel = new Label(messages.text("conversion.target"));
         targetLabel.setLabelFor(target);
         var targetControl = new HBox(8, targetLabel, target);
@@ -97,14 +113,39 @@ final class BatchSettings {
 
         suffix.setId("batch-suffix");
         suffix.setPrefColumnCount(12);
+        suffix.disableProperty().bind(customName.selectedProperty());
         var suffixLabel = new Label(messages.text("batch.suffix"));
         suffixLabel.setLabelFor(suffix);
         var nameControl = new HBox(6, suffixLabel, suffix, new Label(".mkv"));
         nameControl.setAlignment(Pos.CENTER_LEFT);
 
         preserveStructure.setText(messages.text("batch.preserveStructure"));
-        var options = new FlowPane(18, 8, targetControl, nameControl, preserveStructure);
+        customName.setId("batch-name-template-toggle");
+        customName.setText(messages.text("batch.customName"));
+        var options = new FlowPane(18, 8, targetControl, nameControl, preserveStructure, customName);
         options.setAlignment(Pos.CENTER_LEFT);
+        return options;
+    }
+
+    private HBox templateControls() {
+        nameTemplate.setId("batch-name-template");
+        var label = new Label(messages.text("batch.nameTemplate"));
+        label.setLabelFor(nameTemplate);
+        var tokens = new MenuButton(messages.text("batch.insertToken"));
+        for (String token : BatchRequest.NAME_TOKENS) {
+            var description = messages.text("batch.token." + token.substring(1, token.length() - 1));
+            var item = new MenuItem(token + "  " + description);
+            item.setOnAction(event -> {
+                nameTemplate.replaceSelection(token);
+                nameTemplate.requestFocus();
+            });
+            tokens.getItems().add(item);
+        }
+        HBox.setHgrow(nameTemplate, Priority.ALWAYS);
+        var options = new HBox(8, label, nameTemplate, new Label(".mkv"), tokens);
+        options.setAlignment(Pos.CENTER_LEFT);
+        options.visibleProperty().bind(customName.selectedProperty());
+        options.managedProperty().bind(options.visibleProperty());
         return options;
     }
 

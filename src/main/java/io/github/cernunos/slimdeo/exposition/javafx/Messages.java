@@ -14,8 +14,11 @@ import java.util.ResourceBundle;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
@@ -98,6 +101,24 @@ final class Messages {
 
     String batchProblem(BatchPlan.Problem problem) {
         return text("batch.problem." + problem.name());
+    }
+
+    String savedBatchSummary(Snapshot snapshot) {
+        long published = snapshot.updates().stream().filter(update -> update.state() == State.PUBLISHED).count();
+        long completed = snapshot.updates().stream().filter(BatchRun::isComplete).count();
+        long ready = snapshot.plan().readyCount();
+        return format("batch.summary", published, completed - published, ready - completed,
+                snapshot.plan().entries().size() - ready);
+    }
+
+    String queueError(Throwable error) {
+        if (error instanceof BatchStoreException failure) {
+            return text("batch.error." + failure.reason().name());
+        }
+        if (error instanceof FileAlreadyExistsException) {
+            return text("batch.journal.exportExists");
+        }
+        return withDiagnostic(text("batch.error.unexpected"), error);
     }
 
     String batchUpdate(Update update) {

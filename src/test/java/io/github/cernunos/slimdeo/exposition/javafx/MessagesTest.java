@@ -6,16 +6,23 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchImportException;
+import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
@@ -109,6 +116,44 @@ class MessagesTest {
         assertEquals("Vérification de la vidéo entière…", french.batchUpdate(running));
         assertEquals("Cette destination existe déjà. Choisis un nouveau nom de fichier.", french.batchUpdate(conflict));
         assertEquals("Non lancée", french.batchUpdate(pending));
+    }
+
+    @Test
+    void restoredSummaryKeepsCompletedAndBlockedRowsSeparateFromThoseToResume() {
+        var root = Path.of("videos").toAbsolutePath();
+        var first = previewEntry(root, "first");
+        var second = previewEntry(root, "second");
+        var third = new BatchPlan.Entry(root.resolve("third.mkv"), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.of(Problem.SOURCE_UNAVAILABLE));
+        var completed = new Update(0, State.PUBLISHED, Optional.empty(), Optional.empty(), Optional.empty());
+        var interrupted = new Update(1, State.INTERRUPTED, Optional.empty(), Optional.empty(), Optional.empty());
+        var snapshot = new Snapshot(UUID.randomUUID(), new BatchPlan(List.of(first, second, third)), 97,
+                List.of(completed, interrupted), true);
+
+        assertEquals("Published 1  ·  Rejected or failed 0  ·  Incomplete 1  ·  Blocked in preview 1",
+                new Messages(Locale.ROOT).savedBatchSummary(snapshot));
+        assertEquals("Publiées 1  ·  Refusées ou en erreur 0  ·  Inachevées 1  ·  Bloquées dès l’aperçu 1",
+                new Messages(Locale.FRENCH).savedBatchSummary(snapshot));
+    }
+
+    private static BatchPlan.Entry previewEntry(Path root, String name) {
+        Path source = root.resolve(name + ".mkv");
+        var identity = new FileIdentity(source, Optional.empty(), 1000, Instant.EPOCH, Instant.EPOCH);
+        return new BatchPlan.Entry(source, Optional.of(identity), Optional.of(root),
+                Optional.of(root.resolve(name + "-av1.mkv")), Optional.empty());
+    }
+
+    @Test
+    void translatesEveryJournalFailureAndSuggestsANewNameForAnOccupiedExport() {
+        var english = new Messages(Locale.ROOT);
+        var french = new Messages(Locale.FRENCH);
+        for (var reason : BatchStoreException.Reason.values()) {
+            var failure = new BatchStoreException(reason);
+            assertFalse(english.queueError(failure).isBlank(), reason.name());
+            assertFalse(french.queueError(failure).isBlank(), reason.name());
+            assertNotEquals(english.queueError(failure), french.queueError(failure), reason.name());
+        }
+        assertTrue(french.queueError(new FileAlreadyExistsException("essais.csv")).contains("nouveau nom"));
     }
 
     @Test
