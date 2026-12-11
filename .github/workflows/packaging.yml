@@ -182,6 +182,14 @@ jobs:
           python -m unittest discover -s packaging/store -p 'test_*.py'
           python packaging/store/build.py --app-image target/beta-build/images/Slimdeo --name Cernunos.Slimdeo.Test --publisher 'CN=Slimdeo Packaging Test' --publisher-display-name 'Slimdeo Packaging Test' --version 1.0.0.0 --output target/store-validation/Slimdeo-test.msix
 
+      - name: Transfer the internal MSIX for Windows 11 qualification
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: internal-store-test-msix
+          path: target/store-validation/Slimdeo-test.msix
+          retention-days: 1
+          if-no-files-found: error
+
   windows-11:
     name: Windows 11 Arm (x64 emulation)
     needs: windows
@@ -201,3 +209,20 @@ jobs:
 
       - name: Install, open and uninstall the EXE on Windows 11
         run: python packaging/qualify.py --windows-arm-smoke --artifacts target/slimdeo-beta-windows
+
+      - name: Download the internal MSIX
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: internal-store-test-msix
+          path: target/store-validation
+
+      - name: Install, open and uninstall the MSIX on Windows 11
+        shell: powershell
+        run: .\packaging\store\qualify.ps1 -Package target/store-validation/Slimdeo-test.msix -Receipt target/store-validation/qualification-msix.txt
+
+      - name: Upload the MSIX qualification report
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: internal-store-msix-qualification
+          path: target/store-validation/qualification-msix.txt
+          if-no-files-found: error

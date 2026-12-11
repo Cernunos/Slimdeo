@@ -4,9 +4,20 @@ Desktop video compression with quality verification for Windows and Linux.
 
 Slimdeo aims to reduce file size while measuring the quality of the resulting video. It runs locally. Windows 11 and Ubuntu 24.04 are the first platforms targeted for installers.
 
+## Télécharger et installer
+
+Ouvre la [page des versions GitHub](https://github.com/Cernunos/Slimdeo/releases), choisis une version et télécharge le fichier correspondant à ton ordinateur dans **Assets**.
+
+| Système | Fichier à choisir | Installation |
+| --- | --- | --- |
+| Windows 11 x64 | `Slimdeo-<version>.exe` | Ouvre l’installateur depuis tes téléchargements, puis lance Slimdeo avec le raccourci du bureau. |
+| Ubuntu 24.04 amd64 | `slimdeo_<version>_amd64.deb` | Ouvre un terminal dans le dossier du fichier et lance `sudo apt install ./slimdeo_<version>_amd64.deb` avec le nom exact téléchargé. Lance ensuite Slimdeo depuis le menu des applications. |
+
+Java, FFmpeg et ffprobe sont inclus. Les versions bêta sont signalées sur leur page de téléchargement, avec leur périmètre de recette. [Confidentialité](docs/confidentialite.md) · [Signature Windows et Microsoft Store](docs/distribution-windows.md)
+
 ## Install a beta candidate
 
-The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) provides x64 candidates for Windows (`.exe`) and Ubuntu 24.04 (`.deb`). Both include Java, FFmpeg and ffprobe. The Windows candidates are unsigned test builds. The [Windows distribution guide](docs/distribution-windows.md) covers publisher identity and the Microsoft Store channel.
+Use [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) to download a published installer. The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) hosts build and qualification outputs. Both installers include Java, FFmpeg and ffprobe. The [Windows distribution guide](docs/distribution-windows.md) covers signature status, publisher identity and the Microsoft Store channel.
 
 - **Windows.** Run the installer for the current account and open Slimdeo from its desktop shortcut. Uninstall it through **Installed apps**.
 - **Ubuntu.** Open a terminal in the download folder and run `sudo apt install ./<downloaded-file>.deb`. Open Slimdeo from the application menu. Remove it with `sudo apt remove slimdeo` or `sudo apt purge slimdeo`.
