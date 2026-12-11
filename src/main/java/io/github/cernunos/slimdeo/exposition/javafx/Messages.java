@@ -10,9 +10,12 @@ import java.text.MessageFormat;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
@@ -23,6 +26,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
@@ -120,6 +124,42 @@ final class Messages {
         return text("batch.problem." + problem.name());
     }
 
+    String analysisSummary(List<Estimate> estimates) {
+        var analyses = estimates.stream().flatMap(estimate -> estimate.analysis().stream()).toList();
+        String summary = format("analysis.summary", analyses.size(), estimates.size() - analyses.size());
+        var sizes = analyses.stream().filter(Av1Analysis::reachesSampleTarget)
+                .flatMapToLong(analysis -> analysis.estimatedVideoBytes().stream())
+                .asDoubleStream().summaryStatistics();
+        return sizes.getCount() == 0 ? summary : summary + "\n"
+                + format("analysis.summarySize", fileSize(sizes.getSum()), sizes.getCount());
+    }
+
+    String analysisDetails(Estimate estimate, int target) {
+        if (estimate.error().isPresent()) {
+            return text("analysis.title") + "\n\n" + analysisError(estimate.error().orElseThrow());
+        }
+        Av1Analysis analysis = estimate.analysis().orElseThrow();
+        var lines = new ArrayList<>(List.of(
+                text("analysis.title"),
+                format("conversion.result.target", target),
+                format("analysis.score", formatScore(analysis.sampledVmaf(), 6)),
+                format("analysis.setting", analysis.crf()),
+                format("analysis.estimate", analysis.estimatedVideoBytes().isPresent()
+                        ? fileSize(analysis.estimatedVideoBytes().getAsLong()) : text("analysis.unavailable")),
+                format("analysis.sourceSize", fileSize(analysis.sourceBytes())),
+                text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
+                "", text("analysis.scope")));
+        appendStageCosts(lines, analysis.costs());
+        return String.join("\n", lines);
+    }
+
+    String analysisError(Throwable error) {
+        if (error instanceof ConversionPreflightException || error instanceof UnsupportedSourceException) {
+            return conversionError(error);
+        }
+        return withDiagnostic(text("analysis.error"), error);
+    }
+
     String audioMode(AudioMode mode) {
         return text("batch.audio." + mode.name());
     }
@@ -187,7 +227,32 @@ final class Messages {
         if (result.cleanupWarning()) {
             lines.add(text("conversion.result.cleanupWarning"));
         }
+        appendStageCosts(lines, result.costs());
         return String.join("\n", lines);
+    }
+
+    private void appendStageCosts(List<String> lines, List<StageCost> costs) {
+        if (costs.isEmpty()) {
+            return;
+        }
+        lines.add("");
+        lines.add(text("cost.heading"));
+        for (StageCost cost : costs) {
+            String step = text("cost.step." + cost.step().name());
+            String temporary = cost.observedTemporaryBytes().isPresent()
+                    ? fileSize(cost.observedTemporaryBytes().getAsLong()) : text("analysis.unavailable");
+            lines.add(format("cost.stepReport", step, formatDuration(cost.elapsed()), temporary));
+        }
+    }
+
+    private String fileSize(double bytes) {
+        int unit = 0;
+        double value = bytes;
+        while (value >= 1024 && unit < 6) {
+            value /= 1024;
+            unit++;
+        }
+        return format("size.value", value, text("size.unit." + unit));
     }
 
     String passageRange(PassageReport passage) {

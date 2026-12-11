@@ -15,6 +15,8 @@ import javafx.scene.input.KeyCombination;
 /** Provides desktop help and shortcuts that use the same commands as the visible controls. */
 final class DesktopHelp {
     private static final KeyCombination ADD_VIDEOS = new KeyCodeCombination(KeyCode.O, KeyCombination.SHORTCUT_DOWN);
+    private static final KeyCombination ANALYZE_BATCH = new KeyCodeCombination(KeyCode.A,
+            KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN);
     private static final KeyCombination START_OR_RESUME = new KeyCodeCombination(KeyCode.ENTER, KeyCombination.SHORTCUT_DOWN);
     private static final KeyCombination RESULTS = new KeyCodeCombination(KeyCode.F6);
     private static final KeyCombination COMPARE_PASSAGE = new KeyCodeCombination(KeyCode.P,
@@ -41,7 +43,7 @@ final class DesktopHelp {
         return menu;
     }
 
-    void installShortcuts(Scene scene, Button addFiles, BooleanSupplier canEditDraft, Button start, Button resume,
+    void installShortcuts(Scene scene, Button addFiles, BooleanSupplier canEditDraft, Button analyze, Button start, Button resume,
                           BatchTable results, Button compare) {
         var shortcuts = scene.getAccelerators();
         shortcuts.put(ADD_VIDEOS, () -> {
@@ -56,11 +58,13 @@ final class DesktopHelp {
                 resume.fire();
             }
         });
+        shortcuts.put(ANALYZE_BATCH, analyze::fire);
         shortcuts.put(RESULTS, results::focusResults);
         shortcuts.put(COMPARE_PASSAGE, compare::fire);
         shortcuts.put(QUALITY_HELP, this::showQuality);
 
         explainShortcut(addFiles, "batch.addFiles", ADD_VIDEOS);
+        explainShortcut(analyze, "analysis.help", ANALYZE_BATCH);
         explainShortcut(start, "batch.start", START_OR_RESUME);
         explainShortcut(resume, "batch.resume", START_OR_RESUME);
         explainShortcut(compare, "passage.compareHelp", COMPARE_PASSAGE);
@@ -84,6 +88,7 @@ final class DesktopHelp {
     private String keyboardHelp() {
         return String.join("\n",
                 explain("batch.addFiles", ADD_VIDEOS),
+                explain("analysis.run", ANALYZE_BATCH),
                 explain("help.run", START_OR_RESUME),
                 explain("help.results", RESULTS),
                 explain("passage.compare", COMPARE_PASSAGE),

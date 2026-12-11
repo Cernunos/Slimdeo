@@ -23,7 +23,8 @@ public final class SlimdeoApplication extends Application {
             report = DesktopReports.requireNew(report, options.stateDirectory());
         }
         var app = DesktopComponents.create(options.stateDirectory());
-        view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), options.locale());
+        view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
+                options.locale());
         view.show(window);
         if (report != null) {
             checkWindow(window, report, options.locale().getLanguage());

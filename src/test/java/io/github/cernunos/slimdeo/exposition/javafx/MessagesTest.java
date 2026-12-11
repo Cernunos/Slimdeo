@@ -11,9 +11,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchImportException;
@@ -27,6 +30,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,7 +43,7 @@ class MessagesTest {
     void frenchUsesTheFrenchCatalog() {
         var messages = new Messages(Locale.FRENCH);
 
-        assertEquals("Analyser une vidéo…", messages.text("action.chooseVideo"));
+        assertEquals("Inspecter une vidéo…", messages.text("action.chooseVideo"));
     }
 
     @Test
@@ -102,6 +106,58 @@ class MessagesTest {
         assertTrue(english.qualityHelp().contains("5th percentile"));
         assertTrue(english.qualityHelp().contains("smaller output"));
         assertNotEquals(french.text("conversion.targetHelp"), english.text("conversion.targetHelp"));
+    }
+
+    @Test
+    void reportsEstimatedVideoSizeAndObservedCostsWithTheRightScopeInBothLanguages() {
+        var estimate = new Estimate(0, Optional.of(new Av1Analysis(26, new BigDecimal("96.123"),
+                OptionalLong.of(1536 * 1024), 16 * 1024 * 1024, true, List.of(
+                        new StageCost(Step.VALIDATING, Duration.ofMillis(120), OptionalLong.empty()),
+                        new StageCost(Step.SAMPLING, Duration.ofMillis(2700), OptionalLong.of(2048))))),
+                Optional.empty());
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+
+        String report = french.analysisDetails(estimate, 95);
+        assertTrue(report.startsWith("Analyse sur extraits\n"));
+        assertTrue(report.contains("Score VMAF sur extraits  96,123 points"));
+        assertTrue(report.contains("Taille vidéo estimée hors audio  1,5 Mio"));
+        assertTrue(report.contains("Recherche sur extraits  ·  0:00:02,700  ·  Temporaires, maximum observé  2 Kio"));
+        assertTrue(report.contains("Indisponible"));
+        assertFalse(report.contains("Vidéo AV1 vérifiée enregistrée"));
+        assertTrue(english.analysisDetails(estimate, 95).contains("Estimated video size excluding audio  1.5 MiB"));
+    }
+
+    @Test
+    void totalsOnlyAvailableEstimatesAtTheExcerptTargetAndCountsErrors() {
+        var atTarget = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of());
+        var belowTarget = new Av1Analysis(14, new BigDecimal("90.85"), OptionalLong.of(8096), 8000, false, List.of());
+        var noSize = new Av1Analysis(26, new BigDecimal("95.20"), OptionalLong.empty(), 8000, true, List.of());
+        var error = new IOException("Example failed inspection");
+        var failure = new Estimate(3, Optional.empty(), Optional.of(error));
+        var english = new Messages(Locale.ROOT);
+        var estimates = List.of(new Estimate(0, Optional.of(atTarget), Optional.empty()),
+                new Estimate(1, Optional.of(belowTarget), Optional.empty()),
+                new Estimate(2, Optional.of(noSize), Optional.empty()), failure);
+
+        assertEquals("""
+                Excerpt analyses  3  ·  Errors  1
+                Estimate excluding audio  1 KiB  ·  At target  1""",
+                english.analysisSummary(estimates));
+        assertTrue(english.analysisDetails(estimates.get(1), 95).contains("falls below the target"));
+        assertTrue(english.analysisDetails(estimates.get(2), 95).contains("size excluding audio  Unavailable"));
+        assertTrue(english.analysisDetails(failure, 95).contains("The analysis failed.\n\nExample failed inspection"));
+    }
+
+    @Test
+    void showsTheActualCostsAlongsideFullVideoEvidenceWhenRecorded() {
+        var result = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 32, Optional.of(new BigDecimal("96.1")),
+                20000, 10000, Optional.empty(), false, Optional.empty(), Optional.empty(),
+                List.of(new StageCost(Step.VERIFYING, Duration.ofSeconds(2), OptionalLong.of(16384))));
+
+        String report = new Messages(Locale.ROOT).conversionResult(result);
+        assertTrue(report.contains("Full-video VMAF score  96.1 points"));
+        assertTrue(report.contains("Full-video verification  ·  0:00:02.000  ·  Maximum observed temporary size  16 KiB"));
     }
 
     @Test

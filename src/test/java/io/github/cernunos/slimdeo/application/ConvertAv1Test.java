@@ -297,7 +297,9 @@ class ConvertAv1Test {
         assertEquals(OptionalLong.of(720), rejected.candidateBytes());
         assertEquals(CheckResult.PASSED, rejected.mediaChecks().get(MediaCheck.TIMELINE));
         assertEquals(OptionalLong.of(50), rejected.measurement().orElseThrow().frameCount());
-        assertEquals(List.of(result), prepared);
+        var costsBeforePublication = result.costs().stream()
+                .filter(cost -> cost.step() != ConvertAv1.Step.PUBLISHING).toList();
+        assertEquals(List.of(result.withCosts(costsBeforePublication)), prepared);
         assertTrue(fixture.sourceCheckedBeforePublication);
         assertTrue(fixture.closed);
     }

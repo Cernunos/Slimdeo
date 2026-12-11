@@ -17,6 +17,7 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -121,6 +122,18 @@ final class BatchTable {
         updates.forEach(this::update);
         if (!updates.isEmpty() && !hasSelection() && !table.getItems().isEmpty()) {
             table.getSelectionModel().selectFirst();
+        }
+    }
+
+    void showEstimates(List<Estimate> estimates, int target) {
+        for (Estimate estimate : estimates) {
+            var row = table.getItems().get(estimate.index());
+            String analysis = messages.analysisDetails(estimate, target);
+            String conflict = row.entry.problem().map(messages::batchProblem).orElse("");
+            row.describe(conflict.isEmpty() ? analysis : analysis + "\n\n" + conflict);
+        }
+        if (!estimates.isEmpty() && !hasSelection()) {
+            table.getSelectionModel().select(estimates.getFirst().index());
         }
     }
 

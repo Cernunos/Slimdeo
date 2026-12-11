@@ -36,6 +36,14 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 2. Faire varier le contenu ou la chronologie d’une piste candidate. Vérifier le refus de publication. Vérifier le motif pour un profil HDR 10 bits hors du périmètre actuel.
 3. Vérifier le 5e centile et la fenêtre la plus faible avec une série connue et une mesure FFmpeg. Ouvrir le comparatif dans les deux langues. Contrôler que la même image est affichée des deux côtés et qu’un fichier modifié depuis la conversion empêche le comparatif.
 
+## Recette de l’analyse et des coûts
+
+1. Importer plusieurs vidéos, dont une entrée avec une destination déjà occupée et un doublon. Lancer **Analyser le lot**. Vérifier les scores sur extraits, l’estimation de taille de la vidéo seule et les coûts observés dans le détail des lignes. Vérifier les octets des fichiers source et l’absence de création ou de modification au chemin de destination. Relancer après modification d’un réglage et exercer l’annulation au clavier.
+2. Convertir depuis le même brouillon. Vérifier le VMAF sur toute la vidéo, le gain de taille et les protections usuelles. Recharger le lot et vérifier que les durées et tailles observées sont encore lisibles. Un ancien rapport peut ne pas contenir de coûts.
+3. Comparer avant et après sur les mêmes sources, cibles et outils. Relever les verdicts, tailles, scores, images décodées, appels média, durées et espace temporaire. Une mesure de place à intervalles de 250 ms donne un maximum observé des tailles logiques des fichiers temporaires. Un pic plus bref peut échapper aux relevés. Les durées de tentatives d’un même stade sont additionnées.
+
+[Mesures avant et après le lot 06](mesures-lot06.md)
+
 ## Construction des candidats bêta
 
 - **Windows.** Construire le `.exe` x64 avec JDK 25, `jpackage` et WiX. L’installateur cible le compte utilisateur et ajoute le raccourci Bureau. Le runner Windows Server 2025 x64 vérifie l’installation, la mise à jour et la désinstallation. Un second runner installe le même fichier sous Windows 11 Arm en émulation x64. La recette sur un PC Windows 11 x64 couvre également le raccourci et l’interface Applications installées.

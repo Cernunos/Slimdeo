@@ -22,4 +22,39 @@ public interface Av1Verifier {
             throws IOException, InterruptedException {
         return verify(source, candidate, workDirectory);
     }
+
+    /** Prepares one source for this conversion only. The caller owns source identity and workspace lifetime. */
+    default PreparedSource prepareSource(Path source, Path workDirectory, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        return inspectSource(source, workDirectory, audioMode);
+    }
+
+    /** Reuses an inspection only when the calling job has identified the source and tool versions. */
+    default PreparedSource prepareSource(Path source, Path workDirectory, AudioMode audioMode, boolean reuseInspections)
+            throws IOException, InterruptedException {
+        return reuseInspections ? prepareSource(source, workDirectory, audioMode)
+                : inspectSource(source, workDirectory, audioMode);
+    }
+
+    private PreparedSource inspectSource(Path source, Path workDirectory, AudioMode audioMode)
+            throws IOException, InterruptedException {
+        Duration duration = validateSource(source, workDirectory, audioMode);
+        return new PreparedSource() {
+            @Override
+            public Duration duration() {
+                return duration;
+            }
+
+            @Override
+            public PublicationEvidence verify(Path candidate) throws IOException, InterruptedException {
+                return Av1Verifier.this.verify(source, candidate, workDirectory, audioMode);
+            }
+        };
+    }
+
+    interface PreparedSource {
+        Duration duration();
+
+        PublicationEvidence verify(Path candidate) throws IOException, InterruptedException;
+    }
 }

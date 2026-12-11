@@ -5,6 +5,8 @@ package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.math.RoundingMode;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -12,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
@@ -32,6 +35,14 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     @Override
     public Sample sample(Path source, Duration sourceDuration, Path workDirectory, int crf)
             throws IOException, InterruptedException {
+        try (PreparedSamples samples = prepareSamples(source, sourceDuration, workDirectory)) {
+            return samples.measure(crf);
+        }
+    }
+
+    @Override
+    public PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory)
+            throws IOException, InterruptedException {
         long sourceMillis = sourceDuration.toMillis();
         if (sourceMillis <= 0) {
             throw new IOException("A positive source duration is required for sampling");
@@ -41,16 +52,24 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
                 : List.of(lastStart / 2);
-
-        long frameCount = 0;
-        BigDecimal weightedScore = BigDecimal.ZERO;
-        for (long start : sampleStarts) {
-            var report = measureExcerpt(source, workDirectory, crf, start, sampleMillis);
-            frameCount += report.frameCount();
-            weightedScore = weightedScore.add(report.measurement().score().multiply(BigDecimal.valueOf(report.frameCount())));
+        var directory = new SampleDirectory(Files.createTempDirectory(workDirectory.toAbsolutePath(),
+                "sample-references-"));
+        try {
+            var references = new ArrayList<Path>(sampleStarts.size());
+            for (long start : sampleStarts) {
+                Path reference = directory.path().resolve("reference-" + start + ".mkv");
+                extractReference(source, reference, start, sampleMillis);
+                references.add(reference);
+            }
+            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis);
+        } catch (IOException | InterruptedException | RuntimeException failure) {
+            try {
+                directory.close();
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
         }
-        BigDecimal score = weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
-        return new Sample(score, Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount)));
     }
 
     @Override
@@ -58,24 +77,65 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         return OptionalInt.of(PRESET);
     }
 
-    private static VmafScorer.Report measureExcerpt(Path source, Path workDirectory, int crf, long start, long length)
+    private static void extractReference(Path source, Path reference, long start, long length)
             throws IOException, InterruptedException {
-        Path excerptDirectory = Files.createTempDirectory(workDirectory, "excerpt-");
-        Path reference = excerptDirectory.resolve("reference.mkv");
-        Path compressed = excerptDirectory.resolve("encoded.mkv");
-        MediaCommands.run(excerptDirectory, List.of(
+        MediaCommands.run(reference.getParent(), List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-ss", seconds(start), "-noautorotate", "-i", source.toAbsolutePath().toString(),
                 "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough", "-f", "matroska", reference.toAbsolutePath().toString()),
                 SAMPLE_TIMEOUT);
-        encode(reference, compressed, crf, AudioMode.COPY, SAMPLE_TIMEOUT);
-        var report = VmafScorer.measure(reference, compressed, excerptDirectory, Coverage.EXCERPTS, SAMPLE_TIMEOUT);
-        Files.delete(compressed);
-        Files.delete(reference);
-        Files.delete(excerptDirectory);
-        return report;
+    }
+
+    private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
+                                      long sampleMillis) implements PreparedSamples {
+        @Override
+        public Sample measure(int crf) throws IOException, InterruptedException {
+            Path workDirectory = directory.path().getParent();
+            try (var attempt = new SampleDirectory(Files.createTempDirectory(workDirectory, "sample-encoded-"))) {
+                Path candidate = attempt.path().resolve("encoded.mkv");
+                long frameCount = 0;
+                BigDecimal weightedScore = BigDecimal.ZERO;
+                BigDecimal encodedBytes = BigDecimal.ZERO;
+                for (Path reference : references) {
+                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT);
+                    var report = VmafScorer.measure(reference, candidate, attempt.path(), Coverage.EXCERPTS,
+                            SAMPLE_TIMEOUT);
+                    frameCount += report.frameCount();
+                    weightedScore = weightedScore.add(report.measurement().score()
+                            .multiply(BigDecimal.valueOf(report.frameCount())));
+                    encodedBytes = encodedBytes.add(BigDecimal.valueOf(Files.size(candidate)));
+                    Files.delete(candidate);
+                }
+                BigDecimal score = weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
+                BigDecimal sizeEstimate = encodedBytes.multiply(BigDecimal.valueOf(sourceMillis))
+                        .divide(BigDecimal.valueOf(sampleMillis * references.size()), 0, RoundingMode.HALF_UP);
+                OptionalLong estimatedBytes = sizeEstimate.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
+                        ? OptionalLong.empty() : OptionalLong.of(sizeEstimate.longValueExact());
+                return new Sample(score, Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount)),
+                        estimatedBytes);
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            directory.close();
+        }
+    }
+
+    private record SampleDirectory(Path path) implements AutoCloseable {
+        @Override
+        public void close() throws IOException {
+            try (var files = Files.newDirectoryStream(path)) {
+                for (Path file : files) {
+                    Files.delete(file);
+                }
+            } catch (DirectoryIteratorException failure) {
+                throw failure.getCause();
+            }
+            Files.delete(path);
+        }
     }
 
     @Override

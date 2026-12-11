@@ -38,7 +38,8 @@ final class BatchSettings {
     private final VBox controls;
     private Optional<Path> outputDirectory = Optional.empty();
 
-    BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable changed) {
+    BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable changed,
+                  Runnable recipeChanged) {
         this.messages = messages;
         controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls());
         updateOutputPath();
@@ -49,8 +50,11 @@ final class BatchSettings {
         target.valueProperty().addListener((property, previous, next) -> {
             if (customName.isSelected()) {
                 changed.run();
+            } else {
+                recipeChanged.run();
             }
         });
+        audio.valueProperty().addListener((property, previous, next) -> recipeChanged.run());
     }
 
     VBox control() {

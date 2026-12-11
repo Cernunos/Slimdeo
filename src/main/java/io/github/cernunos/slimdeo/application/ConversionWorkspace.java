@@ -5,11 +5,17 @@ package io.github.cernunos.slimdeo.application;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 public interface ConversionWorkspace {
     Staging open(Path source, Path destination) throws IOException, InterruptedException;
 
-    interface Staging extends AutoCloseable {
+    /** Opens private scratch space for analysis without preparing or creating a destination. */
+    default SourceStaging openAnalysis(Path source) throws IOException, InterruptedException {
+        throw new IOException("This workspace does not support analysis without a destination");
+    }
+
+    interface SourceStaging extends AutoCloseable {
         Path directory();
 
         default Optional<String> sourceSha256() {
@@ -18,11 +24,22 @@ public interface ConversionWorkspace {
 
         void checkSource() throws IOException, InterruptedException;
 
-        void publish(Path candidate) throws IOException;
+        /** Checks for identity changes without reading the full source again, when supported. */
+        default void checkSourceIdentity() throws IOException, InterruptedException {
+        }
 
-        void discard(Path candidate) throws IOException;
+        /** A best-effort snapshot of logical file sizes in the private work directory. */
+        default OptionalLong temporaryBytes() {
+            return OptionalLong.empty();
+        }
 
         @Override
         void close() throws IOException;
+    }
+
+    interface Staging extends SourceStaging {
+        void publish(Path candidate) throws IOException;
+
+        void discard(Path candidate) throws IOException;
     }
 }

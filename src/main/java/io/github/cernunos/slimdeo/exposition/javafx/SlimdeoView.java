@@ -33,6 +33,8 @@ import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
+import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.BatchFiles;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
@@ -50,6 +52,7 @@ public final class SlimdeoView {
     private final EncodingToolsProbe toolsProbe;
     private final PlanAv1Batch planner;
     private final DurableAv1Batch batch;
+    private final AnalyzeAv1Batch analyzer;
     private final PassagePreview passagePreview;
     private final Messages messages;
     private final BatchTable rows;
@@ -65,6 +68,7 @@ public final class SlimdeoView {
     private final Button remove = new Button();
     private final Button clear = new Button();
     private final Button refresh = new Button();
+    private final Button analyze = new Button();
     private final Button start = new Button();
     private final Button cancel = new Button();
     private final Button resume = new Button();
@@ -82,19 +86,22 @@ public final class SlimdeoView {
     private Snapshot savedBatch;
     private Thread operation;
     private boolean runningBatch;
+    private boolean runningAnalysis;
+    private boolean showingAnalysis;
     private boolean queueAvailable;
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
-                       DurableAv1Batch batch, PassagePreview passagePreview, Locale locale) {
+                       DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale) {
         this.inspector = inspector;
         this.toolsProbe = toolsProbe;
         this.planner = planner;
         this.batch = batch;
+        this.analyzer = analyzer;
         this.passagePreview = passagePreview;
         messages = new Messages(locale);
         rows = new BatchTable(messages);
         settings = new BatchSettings(messages, batch.supportedTargets(),
-                () -> chooseFolder("batch.chooseOutput"), () -> schedulePreview(true));
+                () -> chooseFolder("batch.chooseOutput"), () -> schedulePreview(true), this::clearAnalysis);
     }
 
     public void show(Stage window) {
@@ -134,10 +141,10 @@ public final class SlimdeoView {
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
         scene.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
-        help.installShortcuts(scene, addFiles, this::canEditDraft, start, resume, rows, comparePassage);
+        help.installShortcuts(scene, addFiles, this::canEditDraft, analyze, start, resume, rows, comparePassage);
         window.setTitle(messages.text("app.title"));
         window.setMinWidth(760);
-        window.setMinHeight(620);
+        window.setMinHeight(660);
         window.setScene(scene);
         recursive.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
         window.show();
@@ -235,17 +242,21 @@ public final class SlimdeoView {
     private HBox runControls() {
         feedback.setId("batch-feedback");
         feedback.setWrapText(true);
+        feedback.setMinWidth(0);
+        feedback.setMinHeight(Region.USE_PREF_SIZE);
         feedback.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(feedback, Priority.ALWAYS);
         start.setId("batch-start");
         start.setText(messages.text("batch.start"));
         start.getStyleClass().add("primary-action");
         start.setOnAction(event -> startBatch());
+        analyze.setId("batch-analyze");
+        analyze.setText(messages.text("analysis.run"));
+        analyze.setOnAction(event -> analyzeBatch());
         cancel.setId("batch-cancel");
-        cancel.setText(messages.text("batch.cancel"));
         cancel.setOnAction(event -> {
             cancel.setDisable(true);
-            feedback.setText(messages.text("batch.cancelling"));
+            feedback.setText(messages.text(runningAnalysis ? "analysis.cancelling" : "batch.cancelling"));
             cancelOperation();
         });
         resume.setText(messages.text("batch.resume"));
@@ -255,7 +266,8 @@ public final class SlimdeoView {
         reload.setText(messages.text("batch.reload"));
         reload.setId("batch-reload");
         reload.setOnAction(event -> loadSavedBatch(""));
-        var controls = new HBox(10, feedback, cancel, reload, resume, start);
+        List.of(cancel, reload, resume, analyze, start).forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
+        var controls = new HBox(10, feedback, cancel, reload, resume, analyze, start);
         controls.setAlignment(Pos.CENTER_LEFT);
         return controls;
     }
@@ -337,6 +349,7 @@ public final class SlimdeoView {
         if (!canEditDraft()) {
             return;
         }
+        clearAnalysis();
         displayedPlan = null;
         stopPreview();
         if (clearProblem) {
@@ -402,9 +415,58 @@ public final class SlimdeoView {
         BatchPlan plan = displayedPlan;
         int target = settings.target();
         var audioMode = settings.audioMode();
+        showingAnalysis = false;
         displayedPlan = null;
         rows.showSaved(plan, List.of());
         runBatch(plan, List.of(), updates -> batch.start(plan, target, audioMode, updates));
+    }
+
+    private void analyzeBatch() {
+        BatchPlan plan = displayedPlan;
+        int target = settings.target();
+        var audioMode = settings.audioMode();
+        clearAnalysis();
+        runningAnalysis = true;
+        cancel.setDisable(false);
+        feedback.setText(messages.text("analysis.starting"));
+        importProblem.setText("");
+
+        var task = new Task<List<Estimate>>() {
+            @Override
+            protected List<Estimate> call() throws Exception {
+                return analyzer.analyze(plan, target, audioMode, index -> {
+                    Path source = plan.entries().get(index).source();
+                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
+                });
+            }
+        };
+        task.messageProperty().addListener((property, previous, message) -> {
+            if (runningAnalysis && !cancel.isDisabled() && !message.isBlank()) {
+                feedback.setText(message);
+            }
+        });
+        startOperation(task, estimates -> {
+            showingAnalysis = true;
+            rows.showEstimates(estimates, target);
+            feedback.setText(messages.analysisSummary(estimates));
+            rows.focusResults();
+        }, failure -> {
+            if (failure instanceof InterruptedException) {
+                feedback.setText(messages.text("analysis.cancelled"));
+                analyze.requestFocus();
+            } else {
+                feedback.setText(messages.batchPreview(plan));
+                importProblem.setText(messages.analysisError(failure));
+            }
+        });
+    }
+
+    private void clearAnalysis() {
+        if (showingAnalysis) {
+            showingAnalysis = false;
+            rows.show(displayedPlan);
+            feedback.setText(messages.batchPreview(displayedPlan));
+        }
     }
 
     private void resumeBatch() {
@@ -569,6 +631,7 @@ public final class SlimdeoView {
     private void finishOperation() {
         operation = null;
         runningBatch = false;
+        runningAnalysis = false;
         refreshActions();
     }
 
@@ -586,7 +649,11 @@ public final class SlimdeoView {
         start.setDisable(!canEditDraft() || displayedPlan == null
                 || displayedPlan.entries().stream().noneMatch(BatchPlan.Entry::ready));
         show(start, drafting && queueAvailable);
-        show(cancel, runningBatch);
+        analyze.setDisable(!canEditDraft() || displayedPlan == null
+                || displayedPlan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze));
+        show(analyze, drafting && queueAvailable && !runningAnalysis);
+        cancel.setText(messages.text(runningAnalysis ? "analysis.cancel" : "batch.cancel"));
+        show(cancel, runningBatch || runningAnalysis);
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);

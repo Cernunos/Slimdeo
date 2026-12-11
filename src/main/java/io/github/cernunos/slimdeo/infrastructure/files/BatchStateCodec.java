@@ -9,7 +9,9 @@ import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
@@ -19,7 +21,9 @@ import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
@@ -143,6 +147,11 @@ final class BatchStateCodec {
             put(data, prefix + "result.cleanupWarning", result.cleanupWarning());
             putOptional(data, prefix + "result.audioCodec", result.outputAudioCodec());
             result.passage().ifPresent(passage -> writePassage(data, prefix + "result.passage.", passage));
+            for (StageCost cost : result.costs()) {
+                String key = prefix + "result.cost." + cost.step().name();
+                put(data, key + ".elapsed", cost.elapsed());
+                cost.observedTemporaryBytes().ifPresent(size -> put(data, key + ".temporaryBytes", size));
+            }
         });
     }
 
@@ -154,11 +163,25 @@ final class BatchStateCodec {
                         optional(data, prefix + "result.rejection", Function.identity()),
                         booleanValue(data, prefix + "result.cleanupWarning"),
                         readPassage(data, prefix + "result.passage."),
-                        optional(data, prefix + "result.audioCodec", Function.identity())));
+                        optional(data, prefix + "result.audioCodec", Function.identity()),
+                        readCosts(data, prefix + "result.cost.")));
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
                 optional(data, prefix + "issue", Function.identity()));
+    }
+
+    private static List<StageCost> readCosts(Properties data, String prefix) {
+        var costs = new ArrayList<StageCost>();
+        for (Step step : Step.values()) {
+            String key = prefix + step.name();
+            optional(data, key + ".elapsed", Duration::parse).ifPresent(elapsed -> {
+                var size = optional(data, key + ".temporaryBytes", Long::parseLong);
+                costs.add(new StageCost(step, elapsed, size.isPresent() ? OptionalLong.of(size.orElseThrow())
+                        : OptionalLong.empty()));
+            });
+        }
+        return List.copyOf(costs);
     }
 
     private static void writePassage(Properties data, String prefix, PassageReport passage) {
