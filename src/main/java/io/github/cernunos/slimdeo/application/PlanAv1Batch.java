@@ -54,12 +54,19 @@ public final class PlanAv1Batch {
         var entries = new ArrayList<Entry>();
         var distinctPaths = new HashSet<Path>();
         var distinctKeys = new HashSet<String>();
+        var occurrences = new HashMap<Path, Integer>();
         boolean validSuffix = Av1OutputNaming.validSuffix(request.suffix());
         var template = request.nameTemplate().flatMap(Av1OutputNaming::template);
         for (Source source : sources) {
             checkCancelled();
             if (excluded.contains(source.path())) {
                 continue;
+            }
+            if (!request.excludedOccurrences().isEmpty()) {
+                int ordinal = occurrences.merge(source.path(), 1, Integer::sum);
+                if (request.excludedOccurrences().contains(new BatchRequest.InputOccurrence(source.path(), ordinal))) {
+                    continue;
+                }
             }
             Entry entry = preview(source, request, outputRoot, validSuffix, template, entries.size() + 1);
             if (entry.sourceIdentity().isPresent()) {

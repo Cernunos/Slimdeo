@@ -150,13 +150,270 @@ class LocalBatchStoreTest {
         try (var reader = Files.newBufferedReader(snapshot)) {
             data.load(reader);
         }
-        assertEquals("3", data.getProperty("schema"));
+        assertEquals("4", data.getProperty("schema"));
         data.remove("batch.lut.sha256");
         try (var writer = Files.newBufferedWriter(snapshot)) {
             data.store(writer, null);
         }
         try (var locked = store.open()) {
             assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class, locked::load).reason());
+        }
+    }
+
+    @Test
+    void migratesLegacyLutSnapshotsAndRowOverlaysWithStableIds() throws IOException {
+        var old = batch();
+        var lut = new VideoTreatment.Lut(directory.resolve("S-Log3 vers Rec.709.cube"), "a".repeat(64));
+        var treatment = new VideoTreatment(Optional.of(lut));
+        var approved = new StoredBatch(old.id(), old.targetVmaf(), old.plan(), old.rows(), AudioMode.FLAC, treatment);
+        var savedRow = verifiedRow(approved, Phase.PUBLISHED);
+        var store = new LocalBatchStore(state());
+        try (var locked = store.open()) {
+            locked.replace(approved);
+            locked.saveRow(approved.id(), 0, savedRow);
+        }
+
+        var snapshot = state().resolve("batch.properties");
+        var legacy = readProperties(snapshot);
+        legacy.setProperty("schema", "3");
+        legacy.remove("batch.applyLut");
+        for (int index = 0; index < approved.rows().size(); index++) {
+            legacy.remove(index + ".entry.id");
+        }
+        writeProperties(snapshot, legacy);
+        var overlay = rowFile(legacy.getProperty("batch.generation"));
+        var row = readProperties(overlay);
+        row.setProperty("schema", "2");
+        row.remove("row.id");
+        writeProperties(overlay, row);
+
+        List<UUID> identities;
+        try (var locked = store.open()) {
+            var migrated = locked.load().orElseThrow();
+            identities = migrated.rowIds();
+            assertEquals(StoredBatch.legacyRowIds(approved.id(), 2), identities);
+            assertEquals(treatment, migrated.videoTreatment());
+            assertEquals(AudioMode.FLAC, migrated.audioMode());
+            assertEquals(savedRow, migrated.rows().getFirst());
+        }
+        try (var locked = new LocalBatchStore(state()).open()) {
+            assertEquals(identities, locked.load().orElseThrow().rowIds());
+            locked.archiveActive(approved.id(), RECORDED_AT);
+        }
+        try (var locked = store.open()) {
+            var archived = locked.loadArchived(approved.id()).orElseThrow();
+            assertEquals(identities, archived.rowIds());
+            assertEquals(savedRow, archived.rows().getFirst());
+            assertEquals(treatment, archived.videoTreatment());
+        }
+    }
+
+    @Test
+    void rejectsAnOverlayThatNoLongerMatchesTheStoredRowIdentity() throws IOException {
+        var batch = batch();
+        var store = new LocalBatchStore(state());
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.saveRow(batch.id(), 0, verifiedRow(batch, Phase.PUBLISHED));
+        }
+        var overlay = rowFile(activeGeneration());
+        var data = readProperties(overlay);
+        data.setProperty("row.id", batch.rowIds().get(1).toString());
+        writeProperties(overlay, data);
+        try (var locked = store.open()) {
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class, locked::load).reason());
+        }
+    }
+
+    @Test
+    void retainsMultipleLotsAndTheirLineageBehindTheNewActiveLot() throws IOException {
+        var store = new LocalBatchStore(state());
+        var first = batch();
+        var second = batch();
+        second = new StoredBatch(second.id(), second.targetVmaf(), second.plan(), second.rows(), second.audioMode(),
+                second.videoTreatment(), List.of(UUID.randomUUID(), UUID.randomUUID()), Optional.of(first.id()));
+        var active = batch();
+        var published = verifiedRow(first, Phase.PUBLISHED);
+        try (var locked = store.open()) {
+            locked.replace(first);
+            locked.saveRow(first.id(), 0, published);
+            locked.archiveActive(first.id(), RECORDED_AT);
+            locked.replace(second);
+            locked.archiveActive(second.id(), RECORDED_AT.plusSeconds(5));
+            locked.replace(active);
+        }
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var history = locked.history();
+            assertEquals(List.of(second.id(), first.id()), history.stream().map(entry -> entry.id()).toList());
+            var recorded = history.getLast();
+            assertEquals(RECORDED_AT, recorded.archivedAt());
+            assertEquals(2, recorded.rowCount());
+            assertEquals(1, recorded.count(Phase.PUBLISHED));
+            assertEquals(1, recorded.count(Phase.BLOCKED));
+            assertEquals(List.of("forme secrète.mov", "indisponible.mkv"), recorded.sourceNames());
+            assertEquals(published, locked.loadArchived(first.id()).orElseThrow().rows().getFirst());
+            assertEquals(Optional.of(first.id()), locked.loadArchived(second.id()).orElseThrow().retryOf());
+            assertEquals(second.rowIds(), locked.loadArchived(second.id()).orElseThrow().rowIds());
+            assertEquals(active, locked.load().orElseThrow());
+        }
+    }
+
+    @Test
+    void resumesArchivingIfTheActiveReferenceSurvivesItsSavedIndex() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        byte[] activeBefore;
+        var activePath = state().resolve("batch.properties");
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.saveRow(batch.id(), 0, verifiedRow(batch, Phase.PREPARED));
+            activeBefore = Files.readAllBytes(activePath);
+            locked.archiveActive(batch.id(), RECORDED_AT);
+        }
+        // Simulate process termination after the archive commit, before the active reference was detached.
+        Files.write(activePath, activeBefore);
+        var published = verifiedRow(batch, Phase.PUBLISHED);
+        try (var locked = new LocalBatchStore(state()).open()) {
+            assertTrue(locked.history().isEmpty());
+            assertTrue(locked.loadArchived(batch.id()).isEmpty());
+            assertEquals(Reason.CHANGED, assertThrows(BatchStoreException.class,
+                    () -> locked.deleteArchived(batch.id())).reason());
+            locked.saveRow(batch.id(), 0, published);
+            locked.archiveActive(batch.id(), RECORDED_AT.plusSeconds(1));
+            assertEquals(1, locked.history().size());
+            assertEquals(published, locked.loadArchived(batch.id()).orElseThrow().rows().getFirst());
+            assertTrue(locked.load().isEmpty());
+        }
+    }
+
+    @Test
+    void keepsCurrentMediaAndJournalWhenRemovingOnlyOneReport() throws IOException {
+        var store = new LocalBatchStore(state());
+        var kept = batch();
+        var removed = batch();
+        var active = batch();
+        var source = active.plan().entries().getFirst().source();
+        var output = active.plan().entries().getFirst().destination().orElseThrow();
+        Files.createDirectories(source.getParent());
+        Files.createDirectories(output.getParent());
+        Files.writeString(source, "original");
+        Files.writeString(output, "published");
+        var export = directory.resolve("journal.csv");
+        try (var locked = store.open()) {
+            locked.replace(kept);
+            locked.saveRow(kept.id(), 0, verifiedRow(kept, Phase.PUBLISHED));
+            var keptOverlay = rowFile(activeGeneration());
+            locked.archiveActive(kept.id(), RECORDED_AT);
+            locked.replace(removed);
+            locked.saveRow(removed.id(), 0, verifiedRow(removed, Phase.PUBLISHED));
+            var removedOverlay = rowFile(activeGeneration());
+            locked.archiveActive(removed.id(), RECORDED_AT.plusSeconds(1));
+            locked.replace(active);
+            locked.record(attempt(active));
+            locked.export(export);
+            String exported = Files.readString(export);
+
+            locked.deleteArchived(removed.id());
+            locked.deleteArchived(removed.id());
+            assertFalse(Files.exists(removedOverlay));
+            assertTrue(Files.exists(keptOverlay));
+            assertEquals(List.of(kept.id()), locked.history().stream().map(entry -> entry.id()).toList());
+            assertEquals(active, locked.load().orElseThrow());
+            assertTrue(locked.loadArchived(removed.id()).isEmpty());
+            var secondExport = directory.resolve("journal-après-suppression.csv");
+            locked.export(secondExport);
+            assertEquals(exported, Files.readString(secondExport));
+
+            locked.purgeAttempts();
+            assertEquals(Reason.NO_ATTEMPTS, assertThrows(BatchStoreException.class,
+                    () -> locked.export(directory.resolve("journal-vide.csv"))).reason());
+            assertEquals(active, locked.load().orElseThrow());
+            assertTrue(locked.loadArchived(kept.id()).isPresent());
+            assertEquals("original", Files.readString(source));
+            assertEquals("published", Files.readString(output));
+            assertEquals(exported, Files.readString(export));
+
+            locked.purge();
+            assertTrue(locked.history().isEmpty());
+            assertTrue(locked.load().isEmpty());
+            assertFalse(Files.exists(keptOverlay));
+            assertEquals("original", Files.readString(source));
+            assertEquals("published", Files.readString(output));
+            assertEquals(exported, Files.readString(export));
+        }
+    }
+
+    @Test
+    void finishesThePreviouslyRequestedDeletionAfterReopening() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        Path overlay;
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.saveRow(batch.id(), 0, verifiedRow(batch, Phase.PUBLISHED));
+            overlay = rowFile(activeGeneration());
+            locked.archiveActive(batch.id(), RECORDED_AT);
+        }
+        var index = state().resolve("archive-" + batch.id() + ".properties");
+        var details = state().resolve("report-" + batch.id() + ".properties");
+        var data = readProperties(index);
+        data.setProperty("deleting", "true");
+        writeProperties(index, data);
+        try (var locked = store.open()) {
+            assertTrue(locked.loadArchived(batch.id()).isEmpty());
+            assertTrue(locked.history().isEmpty());
+            assertFalse(Files.exists(index));
+            assertFalse(Files.exists(details));
+            assertFalse(Files.exists(overlay));
+        }
+    }
+
+    @Test
+    void refusesToEraseAnotherReportsRowsAfterACorruptedDeletionMarker() throws IOException {
+        var store = new LocalBatchStore(state());
+        var kept = batch();
+        var removed = batch();
+        var finished = verifiedRow(kept, Phase.PUBLISHED);
+        String generation;
+        try (var locked = store.open()) {
+            locked.replace(kept);
+            locked.saveRow(kept.id(), 0, finished);
+            generation = activeGeneration();
+            locked.archiveActive(kept.id(), RECORDED_AT);
+            locked.replace(removed);
+            locked.archiveActive(removed.id(), RECORDED_AT.plusSeconds(1));
+        }
+        var index = state().resolve("archive-" + removed.id() + ".properties");
+        var data = readProperties(index);
+        data.setProperty("deleting", "true");
+        data.setProperty("generation", generation);
+        writeProperties(index, data);
+        try (var locked = store.open()) {
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class,
+                    () -> locked.deleteArchived(removed.id())).reason());
+            assertEquals(List.of(kept.id()), locked.history().stream().map(entry -> entry.id()).toList());
+            assertEquals(finished, locked.loadArchived(kept.id()).orElseThrow().rows().getFirst());
+            assertTrue(Files.exists(rowFile(generation)));
+        }
+    }
+
+    @Test
+    void canReadSavedReportsWhileTheCurrentLotIsUnreadable() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        var active = batch();
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.archiveActive(batch.id(), RECORDED_AT);
+            locked.replace(active);
+        }
+        Files.writeString(state().resolve("batch.properties"), "schema=unknown\n");
+        try (var locked = store.open()) {
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class, locked::load).reason());
+            assertEquals(batch.id(), locked.history().getFirst().id());
+            assertEquals(batch, locked.loadArchived(batch.id()).orElseThrow());
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class,
+                    () -> locked.deleteArchived(batch.id())).reason());
         }
     }
 
@@ -260,14 +517,14 @@ class LocalBatchStoreTest {
     }
 
     @Test
-    void retainsAttemptEvidenceAfterDiscardAndNeverReplacesACsvExport() throws IOException {
+    void retainsAttemptEvidenceAfterArchivingAndNeverReplacesACsvExport() throws IOException {
         var store = new LocalBatchStore(state());
         var batch = batch();
         Path export = directory.resolve("mesures.csv");
         try (var locked = store.open()) {
             locked.replace(batch);
             locked.record(attempt(batch));
-            locked.discard();
+            locked.archiveActive(batch.id(), RECORDED_AT);
             assertTrue(locked.load().isEmpty());
 
             locked.export(export);
@@ -373,7 +630,7 @@ class LocalBatchStoreTest {
     }
 
     @Test
-    void restoresComparableEvidenceAfterDiscardAndKeepsTheCsvContract() throws IOException {
+    void restoresComparableEvidenceAfterArchivingAndKeepsTheCsvContract() throws IOException {
         var store = new LocalBatchStore(state());
         var batch = batch();
         Path export = directory.resolve("essais.csv");
@@ -383,7 +640,7 @@ class LocalBatchStoreTest {
             locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
             locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(5), Coverage.FULL_FILE, Outcome.REJECTED,
                     "BELOW_QUALITY_TARGET", "96.999"));
-            locked.discard();
+            locked.archiveActive(batch.id(), RECORDED_AT.plusSeconds(10));
         }
 
         try (var locked = new LocalBatchStore(state()).open()) {
@@ -523,6 +780,28 @@ class LocalBatchStoreTest {
 
     private Path state() {
         return directory.resolve("état privé");
+    }
+
+    private String activeGeneration() throws IOException {
+        return readProperties(state().resolve("batch.properties")).getProperty("batch.generation");
+    }
+
+    private Path rowFile(String generation) {
+        return state().resolve("row-" + generation + "-0.properties");
+    }
+
+    private static Properties readProperties(Path path) throws IOException {
+        var properties = new Properties();
+        try (var reader = Files.newBufferedReader(path)) {
+            properties.load(reader);
+        }
+        return properties;
+    }
+
+    private static void writeProperties(Path path, Properties properties) throws IOException {
+        try (var writer = Files.newBufferedWriter(path)) {
+            properties.store(writer, null);
+        }
     }
 
     private StoredBatch batch() {

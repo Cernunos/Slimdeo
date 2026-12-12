@@ -76,6 +76,8 @@ Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérif
 
 Le verdict de la conversion et la présence de sa sortie ont des durées de vie différentes. Une publication enregistrée reste consultable avec ses mesures. À l’ouverture du lot, une observation indique si les mêmes octets sont encore accessibles au chemin approuvé. Le bilan compte le gain des seules sorties conformes à cette observation. L’utilisateur peut actualiser le lot après avoir reconnecté un disque ou remis la sortie à sa place.
 
+Une ligne enregistrée garde son identité quand le bilan est trié ou filtré. L’historique conserve le plan approuvé, les verdicts et la date d’archivage. Un rapport archivé se consulte en lecture seule. La relance crée un autre lot issu d’une sélection de lignes et d’un nouvel aperçu approuvé. Le lot issu de la relance conserve le lien vers le rapport d’origine. Un lot actif inachevé reste disponible jusqu’à sa reprise ou à son archivage explicite.
+
 ## Critères d’acceptation
 
 | Situation | Résultat attendu |
@@ -88,6 +90,8 @@ Le verdict de la conversion et la présence de sa sortie ont des durées de vie 
 | Source modifiée ou destination créée pendant le traitement | Abandon de la publication, sans modification de l’existant par l’application. |
 | Annulation avant publication ou manque d’espace | Aucune sortie finale et original intact. Nettoyage des temporaires créés par l’opération. |
 | Une sortie publiée est ensuite déplacée ou modifiée | Statut actualisé et verdict historique conservé. Le comparatif attend une sortie conforme et aucun réencodage de cette ligne ne se déclenche à la reprise. |
+| Une sélection est relancée avec un autre nom ou dossier | Aperçu et accord explicites, nouveau lot lié au rapport d’origine et mêmes contrôles de publication. |
+| Le rapport d’un lot précédent est supprimé | Seul le rapport choisi et ses enregistrements de ligne disparaissent. Les fichiers, le lot actif et le journal technique restent disponibles. |
 
 Tester les décisions avec des données simples, puis le parcours complet avec de petits médias synthétiques sur Windows 11 et Ubuntu. Vérifier les octets de l’original et de toute destination préexistante après les scénarios représentatifs.
 

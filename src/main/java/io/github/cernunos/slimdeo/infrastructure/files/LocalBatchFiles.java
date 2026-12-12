@@ -57,7 +57,7 @@ public final class LocalBatchFiles implements BatchFiles {
                 if (Thread.currentThread().isInterrupted()) {
                     return FileVisitResult.TERMINATE;
                 }
-                if (info.isRegularFile() && isVideo(path)) {
+                if (info.isRegularFile() && hasVideoExtension(path)) {
                     videos.add(path);
                 }
                 return FileVisitResult.CONTINUE;
@@ -276,7 +276,10 @@ public final class LocalBatchFiles implements BatchFiles {
                 && path.getFileName().toString().toLowerCase(Locale.ROOT).startsWith(".slimdeo-");
     }
 
-    private static boolean isVideo(Path path) {
+    static boolean hasVideoExtension(Path path) {
+        if (path.getFileName() == null) {
+            return false;
+        }
         String fileName = path.getFileName().toString();
         int dot = fileName.lastIndexOf('.');
         return dot >= 0 && VIDEO_EXTENSIONS.contains(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));

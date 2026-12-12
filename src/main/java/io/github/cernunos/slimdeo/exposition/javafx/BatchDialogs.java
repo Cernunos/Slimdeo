@@ -11,13 +11,13 @@ import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.TextArea;
 import javafx.stage.FileChooser;
-import javafx.stage.Stage;
+import javafx.stage.Window;
 
 final class BatchDialogs {
-    private final Stage owner;
+    private final Window owner;
     private final Messages messages;
 
-    BatchDialogs(Stage owner, Messages messages) {
+    BatchDialogs(Window owner, Messages messages) {
         this.owner = owner;
         this.messages = messages;
     }
@@ -38,19 +38,35 @@ final class BatchDialogs {
         return Optional.ofNullable(chooser.showSaveDialog(owner)).map(File::toPath);
     }
 
-    boolean confirmDiscard() {
-        return confirm("batch.discardTitle", "batch.discardBody", "batch.discard", "batch-discard-confirmation");
+    boolean confirmArchive() {
+        return confirm("batch.archive.title", messages.text("batch.archive.body"), "batch.archive.action",
+                "batch-archive-confirmation");
     }
 
     boolean confirmPurge() {
-        return confirm("batch.journal.purgeTitle", "batch.journal.purgeBody", "batch.journal.delete",
+        return confirm("batch.journal.purgeTitle", messages.text("batch.journal.purgeBody"), "batch.journal.delete",
                 "batch-purge-confirmation");
+    }
+
+    boolean confirmFullPurge() {
+        return confirm("batch.data.purgeTitle", messages.text("batch.data.purgeBody"), "batch.data.delete",
+                "batch-purge-all-confirmation");
+    }
+
+    boolean confirmDeleteHistory(String batchLabel) {
+        return confirm("batch.history.deleteTitle", messages.format("batch.history.deleteBody", batchLabel),
+                "batch.history.delete", "batch-history-delete-confirmation");
+    }
+
+    boolean confirmReplaceDraft() {
+        return confirm("batch.retry.replaceTitle", messages.text("batch.retry.replaceBody"),
+                "batch.retry.replaceAction", "batch-retry-draft-confirmation");
     }
 
     private boolean confirm(String title, String body, String action, String id) {
         var confirm = new ButtonType(messages.text(action), ButtonBar.ButtonData.OK_DONE);
         var cancel = new ButtonType(messages.text("batch.keep"), ButtonBar.ButtonData.CANCEL_CLOSE);
-        var dialog = new Alert(Alert.AlertType.CONFIRMATION, messages.text(body), confirm, cancel);
+        var dialog = new Alert(Alert.AlertType.CONFIRMATION, body, confirm, cancel);
         configure(dialog, title);
         dialog.getDialogPane().setId(id);
         ((Button) dialog.getDialogPane().lookupButton(confirm)).setDefaultButton(false);

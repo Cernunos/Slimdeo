@@ -21,6 +21,7 @@ import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalDesktopFiles;
 
 record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, BatchFiles files,
                          PlanAv1Batch planner, DurableAv1Batch batches, PassagePreview preview, AnalyzeAv1Batch analyzer) {
@@ -31,7 +32,8 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
         var files = new LocalBatchFiles();
         var inspector = new Ffprobe();
         var store = stateDirectory.map(LocalBatchStore::new).orElseGet(LocalBatchStore::new);
-        var batches = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, store);
+        var batches = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, store,
+                new LocalDesktopFiles());
         return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files), batches, new FfmpegPassagePreview(),
                 new AnalyzeAv1Batch(converter, files));
     }

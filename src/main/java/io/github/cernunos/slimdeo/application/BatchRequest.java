@@ -12,7 +12,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
                            boolean preserveStructure, String suffix, Set<Path> excludedSources,
-                           Optional<String> nameTemplate, int targetVmaf) {
+                           Optional<String> nameTemplate, int targetVmaf, Set<InputOccurrence> excludedOccurrences) {
     public static final String DEFAULT_SUFFIX = Av1OutputNaming.DEFAULT_SUFFIX;
     public static final List<String> NAME_TOKENS = Av1OutputNaming.NAME_TOKENS;
 
@@ -20,8 +20,16 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
         files = List.copyOf(files);
         folders = List.copyOf(folders);
         excludedSources = Set.copyOf(excludedSources);
+        excludedOccurrences = Set.copyOf(excludedOccurrences);
         Objects.requireNonNull(nameTemplate);
         QualityTarget.forPoints(targetVmaf);
+    }
+
+    public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
+                        boolean preserveStructure, String suffix, Set<Path> excludedSources,
+                        Optional<String> nameTemplate, int targetVmaf) {
+        this(files, folders, outputDirectory, preserveStructure, suffix, excludedSources, nameTemplate, targetVmaf,
+                Set.of());
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
@@ -36,5 +44,15 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
     }
 
     public record Folder(Path directory, boolean recursive) {
+    }
+
+    /** One appearance of an exact path in the ordered imports of a draft. */
+    public record InputOccurrence(Path source, int ordinal) {
+        public InputOccurrence {
+            source = source.toAbsolutePath().normalize();
+            if (ordinal < 1) {
+                throw new IllegalArgumentException("The import occurrence must be positive");
+            }
+        }
     }
 }

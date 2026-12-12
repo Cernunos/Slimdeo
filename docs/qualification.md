@@ -33,6 +33,7 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 4. Exporter le journal vers un nouveau CSV. Vérifier les versions, réglages, périmètres et mesures disponibles, ainsi que l’absence de chemins et d’empreintes. Tester le refus d’écraser un export. Purger les données locales et vérifier la conservation des médias et exports.
 5. Ouvrir **Réglages observés** avec un journal vide, puis avec des essais antérieurs et une conversion récente. Vérifier le message de couverture, les nombres de sources distinctes et le détail du réglage. Convertir une copie aux octets identiques et vérifier le décompte d’une seule source pour le même réglage. Sélectionner les trois cibles dans ce rapport sans modifier la cible du lot. Vérifier l’export et la purge après consultation.
 6. Après conversion, déplacer une sortie, remplacer une autre par un fichier de même taille et rendre un dossier de destination inaccessible. Actualiser le lot. Vérifier les statuts, le bilan du gain et les mesures historiques de chaque ligne. Remettre une sortie aux octets identiques et vérifier que le comparatif redevient disponible pour une conversion éligible.
+7. Créer plusieurs lots et retrouver leurs rapports après réouverture. Tester les actions par sélection après tri et filtre, la relance liée et l’effacement d’un seul rapport ou du journal. Vérifier la préservation des sources, des sorties et des exports. [Recette de l’historique](qualification-historique.md)
 
 ## Recette des formats et des passages
 

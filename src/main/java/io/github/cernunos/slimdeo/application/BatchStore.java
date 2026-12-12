@@ -4,6 +4,8 @@ package io.github.cernunos.slimdeo.application;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -13,6 +15,15 @@ public interface BatchStore {
 
     interface Locked extends AutoCloseable {
         Optional<StoredBatch> load() throws IOException;
+
+        List<BatchHistory.Entry> history() throws IOException;
+
+        Optional<StoredBatch> loadArchived(UUID id) throws IOException;
+
+        /** Records the current report before releasing the active slot. */
+        void archiveActive(UUID expectedId, Instant archivedAt) throws IOException;
+
+        void deleteArchived(UUID id) throws IOException;
 
         void replace(StoredBatch batch) throws IOException;
 
@@ -24,7 +35,7 @@ public interface BatchStore {
 
         void export(Path destination) throws IOException;
 
-        void discard() throws IOException;
+        void purgeAttempts() throws IOException;
 
         void purge() throws IOException;
 

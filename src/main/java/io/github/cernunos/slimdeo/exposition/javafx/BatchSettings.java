@@ -103,6 +103,18 @@ final class BatchSettings {
         lutName.setTooltip(path.map(Path::toString).map(Tooltip::new).orElse(null));
     }
 
+    void setRetrySettings(int targetVmaf, AudioMode audioMode, VideoTreatment treatment) {
+        outputDirectory = Optional.empty();
+        preserveStructure.setSelected(false);
+        updateOutputPath();
+        suffix.setText(BatchRequest.DEFAULT_SUFFIX + "-2");
+        customName.setSelected(false);
+        nameTemplate.setText("{nom}-{codec}-{cible}");
+        target.setValue(targetVmaf);
+        audio.setValue(audioMode);
+        setVideoTreatment(treatment);
+    }
+
     private HBox outputControls(Supplier<Optional<Path>> chooseOutput, Runnable changed) {
         var label = new Label(messages.text("batch.outputFolder"));
         outputPath.setMinWidth(0);
