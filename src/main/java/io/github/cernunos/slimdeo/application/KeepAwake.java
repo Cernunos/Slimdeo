@@ -25,19 +25,18 @@ public final class KeepAwake {
         if (!enabled) {
             return work.run();
         }
-        try (var request = acquire(reason).orElse(null)) {
-            checkInterrupted();
-            status.accept(request == null ? Status.UNAVAILABLE : Status.ACTIVE);
-            return work.run();
+        var operation = new OperationStatus(status);
+        try (var request = acquire(reason, operation::invalidate).orElse(null)) {
+            return operation.run(request != null, work);
         } finally {
-            status.accept(Status.INACTIVE);
+            operation.finish();
         }
     }
 
-    private Optional<SleepInhibitor.Request> acquire(String reason) throws InterruptedException {
+    private Optional<SleepInhibitor.Request> acquire(String reason, Runnable invalidated) throws InterruptedException {
         checkInterrupted();
         try {
-            return inhibitor.acquire(reason);
+            return inhibitor.acquire(reason, invalidated);
         } catch (RuntimeException | LinkageError unavailable) {
             return Optional.empty();
         }
@@ -46,6 +45,52 @@ public final class KeepAwake {
     private static void checkInterrupted() throws InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("The operation was interrupted");
+        }
+    }
+
+    /** Orders the worker's status updates and desktop callbacks for one operation. */
+    private static final class OperationStatus {
+        private final Consumer<Status> observer;
+        private Status current = Status.INACTIVE;
+        private boolean invalidated;
+        private boolean ending;
+
+        private OperationStatus(Consumer<Status> observer) {
+            this.observer = observer;
+        }
+
+        private <T> T run(boolean accepted, Work<T> work) throws Exception {
+            try {
+                checkInterrupted();
+                start(accepted);
+                return work.run();
+            } finally {
+                stopObserving();
+            }
+        }
+
+        private synchronized void start(boolean accepted) {
+            publish(accepted && !invalidated ? Status.ACTIVE : Status.UNAVAILABLE);
+        }
+
+        private synchronized void invalidate() {
+            invalidated = true;
+            if (!ending && current == Status.ACTIVE) {
+                publish(Status.UNAVAILABLE);
+            }
+        }
+
+        private synchronized void stopObserving() {
+            ending = true;
+        }
+
+        private synchronized void finish() {
+            publish(Status.INACTIVE);
+        }
+
+        private void publish(Status status) {
+            current = status;
+            observer.accept(status);
         }
     }
 }

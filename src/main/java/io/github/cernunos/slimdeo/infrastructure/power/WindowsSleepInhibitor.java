@@ -12,7 +12,9 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import io.github.cernunos.slimdeo.application.SleepInhibitor;
+import io.github.cernunos.slimdeo.infrastructure.power.WindowsPowerNotifications.Subscription;
 
 import static java.lang.foreign.MemoryLayout.PathElement.groupElement;
 import static java.lang.foreign.ValueLayout.ADDRESS;
@@ -32,18 +34,100 @@ public final class WindowsSleepInhibitor implements SleepInhibitor {
             MemoryLayout.unionLayout(ADDRESS, MemoryLayout.structLayout(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS))
                     .withName("reason"));
     private static final System.Logger LOG = System.getLogger(WindowsSleepInhibitor.class.getName());
+    private final Function<Runnable, Optional<Subscription>> subscribe;
+
+    public WindowsSleepInhibitor() {
+        this(WindowsPowerNotifications::subscribe);
+    }
+
+    WindowsSleepInhibitor(Function<Runnable, Optional<Subscription>> subscribe) {
+        this.subscribe = subscribe;
+    }
 
     @Override
     public Optional<Request> acquire(String reason) throws InterruptedException {
+        return acquire(reason, () -> { });
+    }
+
+    @Override
+    public Optional<Request> acquire(String reason, Runnable invalidated) throws InterruptedException {
+        checkInterrupted();
+        var api = Bindings.API.orElse(null);
+        if (api == null) {
+            return Optional.empty();
+        }
+        var state = new PowerRequestLifetime(invalidated);
+        var subscription = subscribe.apply(state::invalidate).orElse(null);
+        if (subscription == null) {
+            return Optional.empty();
+        }
+        var request = new ObservedRequest(state, subscription);
+        boolean transferred = false;
+        try {
+            checkInterrupted();
+            boolean accepted = state.start(api, reason);
+            checkInterrupted();
+            transferred = accepted;
+            return accepted ? Optional.of(request) : Optional.empty();
+        } finally {
+            if (!transferred) {
+                request.close();
+            }
+        }
+    }
+
+    private static void checkInterrupted() throws InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException("Sleep request cancelled");
         }
-        var acquired = Bindings.API.flatMap(api -> api.acquire(reason));
-        if (Thread.interrupted()) {
-            acquired.ifPresent(Request::close);
-            throw new InterruptedException("Sleep request cancelled");
+    }
+
+    private record ObservedRequest(PowerRequestLifetime state, Subscription subscription) implements Request {
+        @Override
+        public void close() {
+            try {
+                state.stop();
+            } finally {
+                subscription.close();
+            }
         }
-        return acquired;
+    }
+
+    private static final class PowerRequestLifetime {
+        private final Runnable invalidated;
+        private Request power;
+        private boolean stopped;
+
+        private PowerRequestLifetime(Runnable invalidated) {
+            this.invalidated = invalidated;
+        }
+
+        private synchronized boolean start(PowerApi api, String reason) {
+            if (stopped) {
+                return false;
+            }
+            power = api.acquire(reason).orElse(null);
+            return power != null;
+        }
+
+        private synchronized void invalidate() {
+            if (!stopped) {
+                try {
+                    invalidated.run();
+                } finally {
+                    stop();
+                }
+            }
+        }
+
+        private synchronized void stop() {
+            stopped = true;
+            if (power != null) {
+                var previous = power;
+                power = null;
+                previous.close();
+            }
+        }
     }
 
     private static final class Bindings {

@@ -7,8 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -45,6 +48,36 @@ class WindowsSleepInhibitorTest {
         assertPowerRequest(reason, false, "after close");
         request.close();
         assertPowerRequest(reason, false, "after repeated close");
+    }
+
+    @Test
+    void simulatedSuspendReleasesTheRealPowerRequestBeforeWorkEnds() throws Exception {
+        var notification = new AtomicReference<Runnable>();
+        var unsubscriptions = new AtomicInteger();
+        var invalidations = new AtomicInteger();
+        var inhibitor = new WindowsSleepInhibitor(listener -> {
+            notification.set(listener);
+            return Optional.of(unsubscriptions::incrementAndGet);
+        });
+        String reason = "Slimdeo simulated suspend " + UUID.randomUUID();
+        assertPowerRequest(reason, false, "before simulated suspend scenario");
+        try (var request = inhibitor.acquire(reason, invalidations::incrementAndGet).orElseThrow()) {
+            assertPowerRequest(reason, true, "working before simulated suspend");
+            notification.get().run();
+            assertPowerRequest(reason, false, "after simulated suspend during the same operation");
+            notification.get().run();
+            assertEquals(1, invalidations.get());
+        }
+        notification.get().run();
+        assertEquals(1, invalidations.get());
+        assertEquals(1, unsubscriptions.get());
+        assertPowerRequest(reason, false, "after operation close and late notification");
+    }
+
+    @Test
+    void leavesProtectionUnavailableWhenNotificationsCannotBeRegistered() throws Exception {
+        var inhibitor = new WindowsSleepInhibitor(listener -> Optional.empty());
+        assertTrue(inhibitor.acquire("Slimdeo without power notifications").isEmpty());
     }
 
     @Test
