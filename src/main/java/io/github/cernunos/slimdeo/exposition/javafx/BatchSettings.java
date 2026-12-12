@@ -44,23 +44,17 @@ final class BatchSettings {
     private VideoTreatment videoTreatment = VideoTreatment.PRESERVE;
 
     BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable chooseLut,
-                  Runnable changed, Runnable recipeChanged) {
+                  Runnable changed) {
         this.messages = messages;
         controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls(),
-                renderingControls(chooseLut, recipeChanged));
+                renderingControls(chooseLut, changed));
         updateOutputPath();
         preserveStructure.selectedProperty().addListener((property, previous, next) -> changed.run());
         suffix.textProperty().addListener((property, previous, next) -> changed.run());
         customName.selectedProperty().addListener((property, previous, next) -> changed.run());
         nameTemplate.textProperty().addListener((property, previous, next) -> changed.run());
-        target.valueProperty().addListener((property, previous, next) -> {
-            if (customName.isSelected()) {
-                changed.run();
-            } else {
-                recipeChanged.run();
-            }
-        });
-        audio.valueProperty().addListener((property, previous, next) -> recipeChanged.run());
+        target.valueProperty().addListener((property, previous, next) -> changed.run());
+        audio.valueProperty().addListener((property, previous, next) -> changed.run());
     }
 
     VBox control() {
@@ -205,13 +199,13 @@ final class BatchSettings {
         return control;
     }
 
-    private HBox renderingControls(Runnable chooseLut, Runnable recipeChanged) {
+    private HBox renderingControls(Runnable chooseLut, Runnable changed) {
         var original = new MenuItem(messages.text("batch.rendering.keep"));
         original.setId("batch-render-original");
         original.setOnAction(event -> {
             if (videoTreatment.lut().isPresent()) {
                 setVideoTreatment(VideoTreatment.PRESERVE);
-                recipeChanged.run();
+                changed.run();
             }
         });
         var apply = new MenuItem(messages.text("batch.rendering.chooseLut"));

@@ -9,3 +9,9 @@
 - Garde les tests ArchUnit dans le build. Lance le test ciblé, puis `./mvnw verify -Dmedia.integration=true -Dav1.integration=true` avec les outils vidéo qualifiés. Sous Windows, emploie `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`. Les tests d’intégration utilisent des médias synthétiques.
 - Préserve les fichiers originaux. Teste le refus d’écraser une destination existante, la qualité mesurée et le gain de taille dans les scénarios de conversion concernés. Toute future option de suppression de l’original est une préférence explicite et désactivée par défaut.
 - Qualifie les paquets en suivant [la recette Windows et Ubuntu](docs/qualification.md). Consigne les résultats observés et toute limite du périmètre testé.
+
+## Préparation du lot suivant
+
+À la fin de chaque lot, vérifie l’état de `main`, de la PR et de la feuille de route. Propose un prompt prêt à copier pour le prochain lot et explique la priorité retenue à partir des besoins et des résultats observés.
+
+Un bon prompt précise le dépôt et la révision de départ, le problème à résoudre, le parcours attendu, le périmètre et les critères d’acceptation. Il énonce les invariants de sûreté et de compatibilité, les cas limites à tester, les preuves à consigner et les livrables attendus. Il demande de distinguer les essais réalisés, leurs mesures et les limites de qualification. Termine le prompt par la même demande pour le lot qui le suivra, en rappelant ces critères.

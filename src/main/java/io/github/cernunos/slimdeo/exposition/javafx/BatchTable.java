@@ -37,6 +37,7 @@ import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -235,12 +236,18 @@ final class BatchTable {
         }
     }
 
-    void show(BatchPlan plan) {
+    void clear() {
         filter(Optional.empty());
-        show(plan, List.of(), List.of(), false);
+        show(new BatchPlan(List.of()), List.of(), List.of(), Optional.empty(), false);
     }
 
-    private void show(BatchPlan plan, List<Update> updates, List<UUID> ids, boolean saved) {
+    void show(BatchPlan plan, BatchRecipe defaultRecipe) {
+        filter(Optional.empty());
+        show(plan, List.of(), List.of(), Optional.of(defaultRecipe), false);
+    }
+
+    private void show(BatchPlan plan, List<Update> updates, List<UUID> ids, Optional<BatchRecipe> defaultRecipe,
+                      boolean saved) {
         showExecutionOrder(List.of());
         analysisStatus.setVisible(false);
         status.setText(messages.text(saved ? "batch.status" : "batch.destinationStatus"));
@@ -253,7 +260,7 @@ final class BatchTable {
         var newRows = new ArrayList<Row>(plan.entries().size());
         for (int index = 0; index < plan.entries().size(); index++) {
             var id = ids.isEmpty() ? Optional.<UUID>empty() : Optional.of(ids.get(index));
-            newRows.add(plannedRow(plan.entries().get(index), index, id, saved));
+            newRows.add(plannedRow(plan.entries().get(index), index, id, defaultRecipe, saved));
         }
         updates.forEach(update -> update(newRows.get(update.index()), update));
         waitingCount = newRows.stream().filter(Row::waiting).count();
@@ -288,12 +295,8 @@ final class BatchTable {
         row.outcome.set(BatchReport.outcome(update));
     }
 
-    void showSaved(BatchPlan plan, List<Update> updates) {
-        showSaved(plan, updates, List.of());
-    }
-
-    void showSaved(BatchPlan plan, List<Update> updates, List<UUID> ids) {
-        show(plan, updates, ids, true);
+    void showSaved(BatchPlan plan, List<Update> updates, List<UUID> ids, BatchRecipe defaultRecipe) {
+        show(plan, updates, ids, Optional.of(defaultRecipe), true);
     }
 
     boolean hasEstimates() {
@@ -323,8 +326,9 @@ final class BatchTable {
         details.setScrollLeft(0);
     }
 
-    private Row plannedRow(BatchPlan.Entry entry, int index, Optional<UUID> id, boolean saved) {
-        var row = new Row(entry, index, id);
+    private Row plannedRow(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> defaultRecipe,
+                           boolean saved) {
+        var row = new Row(entry, index, id, entry.recipeOverride().or(() -> defaultRecipe));
         if (saved && entry.ready()) {
             row.status.set(messages.text("batch.state.NOT_RUN"));
             row.describe("");
@@ -351,6 +355,7 @@ final class BatchTable {
         private final BatchPlan.Entry entry;
         private final int index;
         private final Optional<UUID> id;
+        private final Optional<BatchRecipe> recipe;
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper description = new ReadOnlyStringWrapper("");
@@ -359,10 +364,11 @@ final class BatchTable {
         private State state = State.NOT_RUN;
         private Optional<PassageReport> passage = Optional.empty();
 
-        private Row(BatchPlan.Entry entry, int index, Optional<UUID> id) {
+        private Row(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> recipe) {
             this.entry = entry;
             this.index = index;
             this.id = id;
+            this.recipe = recipe;
             outcome = new ReadOnlyObjectWrapper<>(entry.ready() ? Outcome.INCOMPLETE : Outcome.BLOCKED);
         }
 
@@ -387,8 +393,8 @@ final class BatchTable {
             if (entry.destination().isPresent()) {
                 paths += "\n" + messages.format("batch.detail.destination", destination());
             }
-            if (entry.recipeOverride().isPresent()) {
-                paths += "\n" + messages.rowRecipe(entry.recipeOverride().orElseThrow());
+            if (recipe.isPresent()) {
+                paths += "\n" + messages.rowRecipe(recipe.orElseThrow());
             }
             return description.isEmpty() ? paths : description + "\n\n" + paths;
         }

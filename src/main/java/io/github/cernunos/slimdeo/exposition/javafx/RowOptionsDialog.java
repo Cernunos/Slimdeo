@@ -5,164 +5,293 @@ package io.github.cernunos.slimdeo.exposition.javafx;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javafx.beans.binding.Bindings;
-import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.binding.BooleanBinding;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar.ButtonData;
 import javafx.scene.control.ButtonType;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
-import javafx.util.StringConverter;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.BatchFiles;
 import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.BatchRequest.RowOptions;
+import io.github.cernunos.slimdeo.application.RowOptionsEdit;
+import io.github.cernunos.slimdeo.application.RowOptionsEdit.FieldEdit;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 final class RowOptionsDialog {
-    record Edit(Optional<RowOptions> options) {
-    }
-
     private final Stage owner;
     private final Messages messages;
+    private final BatchFiles files;
 
-    RowOptionsDialog(Stage owner, Messages messages) {
+    RowOptionsDialog(Stage owner, Messages messages, BatchFiles files) {
         this.owner = owner;
         this.messages = messages;
+        this.files = files;
     }
 
-    Optional<Edit> show(int count, List<Integer> targets, RowOptions initial, VideoTreatment batchTreatment,
-                        String batchSuffix, boolean hasOverrides) {
-        var dialog = new Dialog<Edit>();
+    Optional<RowOptionsEdit> show(List<RowOptions> selection, List<Integer> targets, BatchRecipe batchRecipe,
+                                  Optional<Path> batchOutput, Optional<String> batchTemplate, String batchSuffix) {
+        var dialog = new Dialog<RowOptionsEdit>();
         dialog.initOwner(owner);
         dialog.setTitle(messages.text("batch.selection.edit"));
-        dialog.setHeaderText(messages.format("batch.selection.applyTo", count));
-        dialog.getDialogPane().setNodeOrientation(owner.getScene().getEffectiveNodeOrientation());
+        dialog.setHeaderText(messages.format("batch.selection.applyTo", selection.size()));
+        var pane = dialog.getDialogPane();
+        pane.setNodeOrientation(owner.getScene().getEffectiveNodeOrientation());
+
         var content = new GridPane();
-        content.setHgap(12);
-        content.setVgap(10);
+        content.setHgap(16);
+        content.setVgap(12);
         content.setPadding(new Insets(8));
+        var headingColumn = new ColumnConstraints();
+        headingColumn.setPercentWidth(42);
+        var controlColumn = new ColumnConstraints();
+        controlColumn.setPercentWidth(58);
+        controlColumn.setHgrow(Priority.ALWAYS);
+        content.getColumnConstraints().setAll(headingColumn, controlColumn);
+        pane.setPrefWidth(670);
+        pane.setContent(content);
 
-        var target = choice(targets, initial.recipe().targetVmaf(), Object::toString);
-        target.setId("batch-selection-target");
-        addRow(content, 0, "conversion.target", target);
-        var audio = choice(List.of(AudioMode.values()), initial.recipe().audioMode(), messages::audioMode);
-        audio.setId("batch-selection-audio");
-        addRow(content, 1, "batch.audio", audio);
+        var target = choice("batch-selection-target", targets, Object::toString);
+        addRow(content, 0, "conversion.target", currentRecipe(selection, RowOptions::targetVmaf,
+                batchRecipe.targetVmaf(), Object::toString), target, target);
 
-        var looks = new ArrayList<>(List.of(VideoTreatment.PRESERVE));
-        for (var treatment : List.of(batchTreatment, initial.recipe().videoTreatment())) {
-            if (!looks.contains(treatment)) {
-                looks.add(treatment);
-            }
+        var audio = choice("batch-selection-audio", List.of(AudioMode.values()), messages::audioMode);
+        addRow(content, 1, "batch.audio", currentRecipe(selection, RowOptions::audioMode,
+                batchRecipe.audioMode(), messages::audioMode), audio, audio);
+
+        var rendering = renderingRow(dialog, content, selection, batchRecipe.videoTreatment());
+        var folder = folderRow(dialog, content, selection, batchOutput);
+        var suffix = suffixRow(content, selection, batchTemplate, batchSuffix);
+
+        var apply = new ButtonType(messages.text("batch.selection.apply"), ButtonData.OK_DONE);
+        var cancel = new ButtonType(messages.text("batch.selection.cancel"), ButtonData.CANCEL_CLOSE);
+        pane.getButtonTypes().setAll(apply, cancel);
+        var untouched = Bindings.createBooleanBinding(
+                () -> List.of(target, audio, rendering.choice(), folder, suffix.choice()).stream()
+                        .allMatch(field -> field.getSelectionModel().getSelectedIndex() == 0),
+                target.valueProperty(), audio.valueProperty(), rendering.choice().valueProperty(),
+                folder.valueProperty(), suffix.choice().valueProperty());
+        pane.lookupButton(apply).disableProperty().bind(untouched.or(suffix.invalid()).or(rendering.busy()));
+        dialog.setOnShown(event -> target.requestFocus());
+        dialog.setResultConverter(action -> action == apply ? new RowOptionsEdit(
+                selectedEdit(target), selectedEdit(audio), selectedEdit(rendering.choice()), selectedEdit(folder),
+                selectedEdit(suffix.choice())) : null);
+        return dialog.showAndWait();
+    }
+
+    private RenderingControls renderingRow(Dialog<RowOptionsEdit> dialog, GridPane content,
+                                            List<RowOptions> selection, VideoTreatment inherited) {
+        var treatments = new ArrayList<>(selection.stream().flatMap(options -> options.videoTreatment().stream())
+                .distinct().toList());
+        if (!treatments.contains(VideoTreatment.PRESERVE)) {
+            treatments.addFirst(VideoTreatment.PRESERVE);
         }
-        var look = choice(looks, initial.recipe().videoTreatment(), this::lookLabel);
-        addRow(content, 2, "batch.rendering", look);
+        if (!treatments.contains(inherited)) {
+            treatments.add(inherited);
+        }
+        var lookLabels = lookLabels(treatments);
+        var look = choice("batch-selection-rendering", treatments, lookLabels);
+        String lookStatus = currentRecipe(selection, RowOptions::videoTreatment, inherited, lookLabels);
+        var lutBusy = new SimpleBooleanProperty();
+        var chooseLut = new Button(messages.text("batch.rendering.chooseLut"));
+        chooseLut.setAccessibleHelp(messages.text("batch.rendering.help"));
+        chooseLut.disableProperty().bind(lutBusy);
+        var lutProblem = new Label();
+        lutProblem.setWrapText(true);
+        lutProblem.managedProperty().bind(lutProblem.textProperty().isNotEmpty());
+        lutProblem.visibleProperty().bind(lutProblem.managedProperty());
+        chooseLut.setOnAction(event -> chooseLut(dialog, look, treatments, lutProblem, lutBusy));
+        addRow(content, 2, "batch.rendering", lookStatus, new VBox(4, look, chooseLut, lutProblem), look);
+        return new RenderingControls(look, lutBusy);
+    }
 
-        var folder = new SimpleObjectProperty<>(initial.outputDirectory());
-        var folderLabel = new Label();
-        folderLabel.setMaxWidth(325);
-        folderLabel.textProperty().bind(Bindings.createStringBinding(() -> folder.get().map(Path::toString)
-                .orElseGet(() -> messages.text("batch.selection.inheritFolder")), folder));
-        var path = new Tooltip();
-        path.textProperty().bind(folderLabel.textProperty());
-        folderLabel.setTooltip(path);
-        var choose = new Button(messages.text("batch.chooseOutput"));
-        choose.setId("batch-selection-output");
-        choose.accessibleHelpProperty().bind(folderLabel.textProperty());
-        choose.setOnAction(event -> {
+    private ChoiceBox<Choice<Path>> folderRow(Dialog<RowOptionsEdit> dialog, GridPane content,
+                                              List<RowOptions> selection, Optional<Path> batchOutput) {
+        var folder = this.<Path>choice("batch-selection-output-mode", List.of(), Path::toString);
+        var chooseFolder = new Button(messages.text("batch.chooseOutput"));
+        chooseFolder.setId("batch-selection-output");
+        chooseFolder.setOnAction(event -> {
             var chooser = new DirectoryChooser();
             chooser.setTitle(messages.text("batch.chooseOutput"));
             var directory = chooser.showDialog(dialog.getDialogPane().getScene().getWindow());
             if (directory != null) {
-                folder.set(Optional.of(directory.toPath()));
+                var path = directory.toPath().toAbsolutePath().normalize();
+                var custom = setting(path, path.toString());
+                folder.getItems().setAll(List.of(folder.getItems().get(0), folder.getItems().get(1), custom));
+                folder.setValue(custom);
             }
         });
-        var inheritFolder = new Button(messages.text("batch.selection.inheritFolder"));
-        inheritFolder.setOnAction(event -> folder.set(Optional.empty()));
-        var folderControls = new VBox(4, folderLabel, new HBox(6, choose, inheritFolder));
-        addRow(content, 3, "batch.outputFolder", folderControls).setLabelFor(choose);
+        String defaultFolder = batchOutput.map(Path::toString).orElseGet(() -> messages.text("batch.besideSource"));
+        addRow(content, 3, "batch.outputFolder", current(selection, RowOptions::outputDirectory, defaultFolder,
+                Path::toString), new VBox(4, folder, chooseFolder), folder);
+        return folder;
+    }
 
-        var customSuffix = new CheckBox(messages.text("batch.selection.customSuffix"));
-        customSuffix.setSelected(initial.suffix().isPresent());
-        var suffix = new TextField(initial.suffix().orElse(batchSuffix));
+    private SuffixControls suffixRow(GridPane content, List<RowOptions> selection, Optional<String> batchTemplate,
+                                     String batchSuffix) {
+        var suffix = new TextField(commonValue(selection, RowOptions::suffix).orElse(batchSuffix));
         suffix.setId("batch-selection-suffix");
-        suffix.disableProperty().bind(customSuffix.selectedProperty().not());
-        addRow(content, 4, "batch.suffix", new HBox(6, customSuffix, suffix)).setLabelFor(suffix);
-        var invalidSuffix = new Label(messages.text("batch.selection.invalidSuffix"));
+        suffix.setMinWidth(80);
+        suffix.setPrefColumnCount(12);
+        var suffixMode = this.<String>choice("batch-selection-suffix-mode", List.of(), Function.identity());
+        var customSuffix = new Choice<>(messages.text("batch.selection.customSuffix"),
+                () -> FieldEdit.set(suffix.getText()));
+        suffixMode.getItems().add(customSuffix);
+        suffix.disableProperty().bind(suffixMode.valueProperty().isNotEqualTo(customSuffix));
         var suffixInvalid = Bindings.createBooleanBinding(
-                () -> customSuffix.isSelected() && !BatchRequest.validSuffix(suffix.getText()),
-                customSuffix.selectedProperty(), suffix.textProperty());
+                () -> suffixMode.getValue() == customSuffix && !BatchRequest.validSuffix(suffix.getText()),
+                suffixMode.valueProperty(), suffix.textProperty());
+        var invalidSuffix = new Label(messages.text("batch.selection.invalidSuffix"));
+        invalidSuffix.setWrapText(true);
         invalidSuffix.visibleProperty().bind(suffixInvalid);
-        invalidSuffix.managedProperty().bind(invalidSuffix.visibleProperty());
+        invalidSuffix.managedProperty().bind(suffixInvalid);
         suffix.accessibleHelpProperty().bind(Bindings.when(suffixInvalid).then(invalidSuffix.getText()).otherwise(""));
-        content.add(invalidSuffix, 1, 5);
-        dialog.getDialogPane().setContent(content);
+        suffix.setAccessibleText(messages.text("batch.suffix"));
+        suffix.visibleProperty().bind(suffix.disableProperty().not());
+        suffix.managedProperty().bind(suffix.visibleProperty());
+        String defaultSuffix = batchTemplate.map(template -> messages.text("batch.nameTemplate") + " · " + template)
+                .orElse(batchSuffix);
+        addRow(content, 4, "batch.suffix", current(selection, RowOptions::suffix, defaultSuffix, Function.identity()),
+                new VBox(4, suffixMode, suffix, invalidSuffix), suffixMode);
+        return new SuffixControls(suffixMode, suffixInvalid);
+    }
 
-        var apply = new ButtonType(messages.text("batch.selection.apply"), ButtonData.OK_DONE);
-        var clear = new ButtonType(messages.text("batch.selection.inherit"), ButtonData.OTHER);
-        dialog.getDialogPane().getButtonTypes().add(apply);
-        if (hasOverrides) {
-            dialog.getDialogPane().getButtonTypes().add(clear);
-        }
-        var cancel = new ButtonType(messages.text("batch.selection.cancel"), ButtonData.CANCEL_CLOSE);
-        dialog.getDialogPane().getButtonTypes().add(cancel);
-        dialog.getDialogPane().lookupButton(apply).disableProperty().bind(suffixInvalid);
-        dialog.setResultConverter(action -> {
-            if (action == clear) {
-                return new Edit(Optional.empty());
-            }
-            if (action != apply) {
-                return null;
-            }
-            var recipe = new BatchRecipe(target.getValue(), audio.getValue(), look.getValue());
-            return new Edit(Optional.of(new RowOptions(recipe, folder.get(),
-                    customSuffix.isSelected() ? Optional.of(suffix.getText()) : Optional.empty())));
+    private void chooseLut(Dialog<RowOptionsEdit> dialog, ChoiceBox<Choice<VideoTreatment>> look,
+                           List<VideoTreatment> treatments, Label problem, SimpleBooleanProperty busy) {
+        var dialogWindow = dialog.getDialogPane().getScene().getWindow();
+        new BatchDialogs(dialogWindow, messages).chooseLut().ifPresent(path -> {
+            var task = new Task<VideoTreatment>() {
+                @Override
+                protected VideoTreatment call() throws Exception {
+                    return VideoTreatment.applyLut(path, files);
+                }
+            };
+            problem.setText("");
+            busy.set(true);
+            task.setOnSucceeded(event -> {
+                busy.set(false);
+                var treatment = task.getValue();
+                if (!treatments.contains(treatment)) {
+                    treatments.add(treatment);
+                }
+                var labels = lookLabels(treatments);
+                List<Choice<VideoTreatment>> choices = treatments.stream()
+                        .map(value -> setting(value, labels.apply(value))).toList();
+                var keep = look.getItems().get(0);
+                var inherit = look.getItems().get(1);
+                look.getItems().setAll(List.of(keep, inherit));
+                look.getItems().addAll(choices);
+                look.setValue(choices.get(treatments.indexOf(treatment)));
+            });
+            task.setOnFailed(event -> {
+                busy.set(false);
+                problem.setText(messages.lutError(task.getException()));
+            });
+            dialog.setOnHidden(event -> task.cancel(true));
+            Thread.ofVirtual().name("slimdeo-selection-lut").start(task);
         });
-        return dialog.showAndWait();
     }
 
-    private String lookLabel(VideoTreatment treatment) {
-        return treatment.lut().map(lut -> messages.format("batch.rendering.savedLut", lut.path().getFileName()))
-                .orElseGet(() -> messages.text("batch.rendering.savedOriginal"));
+    private Function<VideoTreatment, String> lookLabels(List<VideoTreatment> treatments) {
+        Map<Path, Long> counts = treatments.stream().flatMap(treatment -> treatment.lut().stream())
+                .collect(Collectors.groupingBy(lut -> lut.path().getFileName(), Collectors.counting()));
+        return treatment -> treatment.lut().map(lut -> {
+            Path name = lut.path().getFileName();
+            return messages.format("batch.rendering.savedLut",
+                    counts.getOrDefault(name, 0L) > 1 ? lut.path() : name);
+        }).orElseGet(() -> messages.text("batch.rendering.savedOriginal"));
     }
 
-    private Label addRow(GridPane content, int index, String key, Node field) {
+    private void addRow(GridPane content, int index, String key, String status, Node controls, Node focus) {
         var label = new Label(messages.text(key));
-        label.setLabelFor(field);
-        content.addRow(index, label, field);
-        return label;
+        label.setLabelFor(focus);
+        label.setWrapText(true);
+        var current = new Label(status);
+        current.setMinWidth(0);
+        var hint = new Tooltip(status);
+        hint.setWrapText(true);
+        hint.setMaxWidth(520);
+        current.setTooltip(hint);
+        focus.setAccessibleHelp(status);
+        content.addRow(index, new VBox(4, label, current), controls);
     }
 
-    private static <T> ChoiceBox<T> choice(List<T> values, T selected, Function<T, String> display) {
-        var box = new ChoiceBox<T>();
-        box.getItems().setAll(values);
-        box.setConverter(new StringConverter<>() {
-            @Override
-            public String toString(T value) {
-                return value == null ? "" : display.apply(value);
-            }
+    private <T> String current(List<RowOptions> selection, Function<RowOptions, Optional<T>> getter,
+                               String inherited, Function<T, String> display) {
+        var first = getter.apply(selection.getFirst());
+        if (selection.stream().anyMatch(value -> !getter.apply(value).equals(first))) {
+            return messages.text("batch.selection.mixed");
+        }
+        return first.map(value -> messages.format("batch.selection.current", display.apply(value)))
+                .orElseGet(() -> inherited.isBlank() ? messages.text("batch.selection.useBatch")
+                        : messages.format("batch.selection.currentInherited", inherited));
+    }
 
-            @Override
-            public T fromString(String value) {
-                throw new UnsupportedOperationException("This choice is selected from a list");
-            }
-        });
-        box.setValue(selected);
+    private <T> String currentRecipe(List<RowOptions> selection, Function<RowOptions, Optional<T>> getter,
+                                     T inherited, Function<T, String> display) {
+        var first = getter.apply(selection.getFirst());
+        if (selection.stream().anyMatch(value -> !getter.apply(value).equals(first))
+                && selection.stream().allMatch(value -> getter.apply(value).orElse(inherited).equals(inherited))) {
+            return messages.format("batch.selection.mixedInheritance", display.apply(inherited));
+        }
+        return current(selection, getter, display.apply(inherited), display);
+    }
+
+    private static <T> Optional<T> commonValue(List<RowOptions> selection, Function<RowOptions, Optional<T>> getter) {
+        var first = getter.apply(selection.getFirst());
+        return selection.stream().allMatch(value -> getter.apply(value).equals(first)) ? first : Optional.empty();
+    }
+
+    private <T> ChoiceBox<Choice<T>> choice(String id, List<T> values, Function<T, String> display) {
+        var box = new ChoiceBox<Choice<T>>();
+        box.setId(id);
+        box.getItems().add(new Choice<>(messages.text("batch.selection.keep"), FieldEdit::keep));
+        box.getItems().add(new Choice<>(messages.text("batch.selection.useBatch"), FieldEdit::inherit));
+        values.forEach(value -> box.getItems().add(setting(value, display.apply(value))));
+        box.getSelectionModel().selectFirst();
         box.setMaxWidth(Double.MAX_VALUE);
+        box.setMinWidth(0);
         return box;
+    }
+
+    private static <T> Choice<T> setting(T value, String label) {
+        return new Choice<>(label, () -> FieldEdit.set(value));
+    }
+
+    private static <T> FieldEdit<T> selectedEdit(ChoiceBox<Choice<T>> box) {
+        return box.getValue().edit().get();
+    }
+
+    private record RenderingControls(ChoiceBox<Choice<VideoTreatment>> choice, SimpleBooleanProperty busy) {
+    }
+
+    private record SuffixControls(ChoiceBox<Choice<String>> choice, BooleanBinding invalid) {
+    }
+
+    private record Choice<T>(String label, Supplier<FieldEdit<T>> edit) {
+        @Override public String toString() {
+            return label;
+        }
     }
 }

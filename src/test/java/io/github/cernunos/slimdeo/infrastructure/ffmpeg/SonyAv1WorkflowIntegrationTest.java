@@ -2,21 +2,33 @@
 
 package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
 
+import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRequest;
+import io.github.cernunos.slimdeo.application.BatchRunControl;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.RowOptionsEdit;
+import io.github.cernunos.slimdeo.application.RowOptionsEdit.FieldEdit;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
@@ -53,19 +65,7 @@ class SonyAv1WorkflowIntegrationTest {
         assertEquals(Optional.of("libaom-av1-422-v1"), recipe.id());
         assertEquals(6, recipe.preset().orElseThrow());
         String original = files.sha256(source);
-        Path cube = directory.resolve("LUT de recette.cube");
-        Files.writeString(cube, """
-                LUT_3D_SIZE 2
-                1 0 0
-                0 0 0
-                1 1 0
-                0 1 0
-                1 0 1
-                0 0 1
-                1 1 1
-                0 1 1
-                """);
-        var rendered = VideoTreatment.applyLut(cube, files);
+        var rendered = recipeLut(files);
 
         for (var treatment : List.of(VideoTreatment.PRESERVE, rendered)) {
             String suffix = treatment.lut().isPresent() ? "-rec709" : "-log";
@@ -119,6 +119,108 @@ class SonyAv1WorkflowIntegrationTest {
     }
 
     @Test
+    void analyzesAndResumesAnEditedBatchWithDifferentRecipes() throws Exception {
+        var files = new LocalBatchFiles();
+        var verifier = new FfmpegAv1Verifier();
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), verifier,
+                new LocalConversionWorkspace(), new FfmpegToolsProbe());
+        var rendered = recipeLut(files);
+        Path first = cameraLikeRecording("A caméra.mov", "352x288", 25, "2");
+        Path second = cameraLikeRecording("B caméra.mov", "352x288", 25, "1.28");
+        Path third = cameraLikeRecording("C caméra.mov", "352x288", 25, "0.96");
+        Path outputA = Files.createDirectory(directory.resolve("Premier dossier"));
+        Path outputB = Files.createDirectory(directory.resolve("Second dossier"));
+        Path occupied = Files.writeString(directory.resolve("C caméra-av1.mkv"), "previous export");
+        var originals = Map.of(first, files.sha256(first), second, files.sha256(second), third, files.sha256(third),
+                occupied, files.sha256(occupied), rendered.lut().orElseThrow().path(), rendered.lut().orElseThrow().sha256());
+        var recipeA = new BatchRecipe(99, AudioMode.FLAC, rendered);
+        var recipeB = new BatchRecipe(95, AudioMode.PCM, VideoTreatment.PRESERVE);
+        var defaults = new BatchRecipe(97, AudioMode.COPY, VideoTreatment.PRESERVE);
+        var options = new HashMap<>(Map.of(first, new BatchRequest.RowOptions(recipeA, Optional.of(outputA), Optional.empty()),
+                second, new BatchRequest.RowOptions(recipeB, Optional.of(outputB), Optional.empty())));
+        var edit = new RowOptionsEdit(FieldEdit.keep(), FieldEdit.keep(), FieldEdit.keep(), FieldEdit.keep(),
+                FieldEdit.set("-léger"));
+        assertTrue(edit.applyTo(options, List.of(first, second)));
+
+        var planner = new PlanAv1Batch(files);
+        var sources = List.of(first, second, third);
+        var preview = mixedPlan(planner, sources, defaults, options);
+        var firstOutput = outputA.resolve("A caméra-léger.mkv");
+        var secondOutput = outputB.resolve("B caméra-léger.mkv");
+        assertEquals(List.of(firstOutput, secondOutput, occupied.toRealPath()),
+                preview.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+        assertEquals(BatchPlan.Problem.DESTINATION_EXISTS, preview.entries().getLast().problem().orElseThrow());
+        assertEquals(List.of(recipeA, recipeB, defaults),
+                preview.entries().stream().map(entry -> entry.recipeOr(defaults)).toList());
+
+        var inheritAudio = new RowOptionsEdit(FieldEdit.keep(), FieldEdit.inherit(), FieldEdit.keep(), FieldEdit.keep(),
+                FieldEdit.keep());
+        assertTrue(inheritAudio.applyTo(options, List.of(first)));
+        var inherited = mixedPlan(planner, sources, defaults, options).entries().getFirst().recipeOr(defaults);
+        assertEquals(new BatchRecipe(99, AudioMode.COPY, rendered), inherited);
+        var approvedDefaults = new BatchRecipe(97, AudioMode.FLAC, VideoTreatment.PRESERVE);
+        var plan = mixedPlan(planner, sources, approvedDefaults, options);
+        assertEquals(List.of(recipeA, recipeB, approvedDefaults),
+                plan.entries().stream().map(entry -> entry.recipeOr(approvedDefaults)).toList());
+        var estimates = new AnalyzeAv1Batch(converter, files).analyze(plan, approvedDefaults.targetVmaf(),
+                approvedDefaults.audioMode(), approvedDefaults.videoTreatment(), index -> { });
+        assertEquals(List.of(99, 95, 97), estimates.stream().map(AnalyzeAv1Batch.Estimate::targetVmaf).toList());
+        assertTrue(estimates.stream().allMatch(estimate -> estimate.analysis().isPresent()), estimates::toString);
+        assertFalse(Files.exists(firstOutput));
+        assertFalse(Files.exists(secondOutput));
+
+        Path state = directory.resolve("state");
+        var control = new BatchRunControl(order -> { });
+        var terminalUpdates = new ArrayList<ConvertAv1Batch.Update>();
+        new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, new Ffprobe(), new LocalBatchStore(state))
+                .start(plan, approvedDefaults.targetVmaf(), approvedDefaults.audioMode(), approvedDefaults.videoTreatment(),
+                        update -> {
+                            if (update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                                control.finishAfterCurrent();
+                            }
+                            if (update.state() != State.RUNNING) {
+                                terminalUpdates.add(update);
+                            }
+                        }, control);
+        assertTrue(Files.isRegularFile(firstOutput), terminalUpdates::toString);
+        String firstOutputHash = files.sha256(firstOutput);
+        var reopenedConverter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(),
+                new LocalConversionWorkspace(), new FfmpegToolsProbe());
+        var reopened = new DurableAv1Batch(new ConvertAv1Batch(reopenedConverter, files), files, new Ffprobe(),
+                new LocalBatchStore(state));
+        var paused = reopened.restore().orElseThrow();
+        assertEquals(List.of(State.PUBLISHED, State.NOT_RUN),
+                paused.updates().stream().map(ConvertAv1Batch.Update::state).toList());
+        assertEquals(plan.entries(), paused.plan().entries());
+        assertTrue(paused.resumable());
+        assertFalse(Files.exists(secondOutput));
+        var resumed = new ArrayList<Integer>();
+        reopened.resume(paused.id(), update -> {
+            if (update.state() == State.PUBLISHED) {
+                resumed.add(update.index());
+            }
+        });
+        assertEquals(List.of(1), resumed);
+        var completed = reopened.restore().orElseThrow();
+        assertEquals(List.of(State.PUBLISHED, State.PUBLISHED),
+                completed.updates().stream().map(ConvertAv1Batch.Update::state).toList());
+        assertEquals(paused.rowIds(), completed.rowIds());
+        assertFalse(completed.resumable());
+        assertEquals(firstOutputHash, files.sha256(firstOutput));
+        assertVerifiedOutput(verifier, first, completed.updates().getFirst(), recipeA, "flac", 50);
+        assertVerifiedOutput(verifier, second, completed.updates().get(1), recipeB, "pcm_s24le", 32);
+        for (var entry : originals.entrySet()) {
+            assertEquals(entry.getValue(), files.sha256(entry.getKey()), entry.getKey().getFileName().toString());
+        }
+    }
+
+    private static BatchPlan mixedPlan(PlanAv1Batch planner, List<Path> sources, BatchRecipe defaults,
+                                       Map<Path, BatchRequest.RowOptions> options) throws Exception {
+        return planner.plan(new BatchRequest(sources, List.of(), Optional.empty(), false, "-av1", Set.of(),
+                Optional.empty(), defaults, Set.of(), options));
+    }
+
+    @Test
     void publishesUhdAtFiftyFramesPerSecondWithTheQualifiedProfile() throws Exception {
         Path source = cameraLikeRecording("3840x2160", 50, "0.16");
         Path destination = directory.resolve("Plan test caméra-av1.mkv");
@@ -146,8 +248,45 @@ class SonyAv1WorkflowIntegrationTest {
         }
     }
 
+    private void assertVerifiedOutput(FfmpegAv1Verifier verifier, Path source, ConvertAv1Batch.Update update,
+                                      BatchRecipe recipe, String audioCodec, long frames) throws Exception {
+        var result = update.result().orElseThrow();
+        assertEquals(recipe.targetVmaf(), result.targetVmaf());
+        assertTrue(result.candidateBytes() < result.sourceBytes());
+        assertEquals(Files.size(result.destination()), result.candidateBytes());
+        assertEquals(Optional.of(audioCodec), result.outputAudioCodec());
+        Path review = Files.createTempDirectory(directory, "verification-");
+        var proof = verifier.prepareSource(source, review, recipe.audioMode(), true, recipe.videoTreatment())
+                .verify(result.destination());
+        var measurement = proof.measurement().orElseThrow();
+        assertEquals(Coverage.FULL_FILE, measurement.coverage());
+        assertEquals(frames, measurement.frameCount().orElseThrow());
+        assertTrue(measurement.score().compareTo(BigDecimal.valueOf(recipe.targetVmaf())) >= 0);
+        assertEquals(0, result.vmafScore().orElseThrow().compareTo(measurement.score()));
+        assertEquals(Optional.of(audioCodec), proof.outputAudioCodec());
+    }
+
+    private VideoTreatment recipeLut(LocalBatchFiles files) throws Exception {
+        Path cube = Files.writeString(directory.resolve("LUT de recette.cube"), """
+                LUT_3D_SIZE 2
+                1 0 0
+                0 0 0
+                1 1 0
+                0 1 0
+                1 0 1
+                0 0 1
+                1 1 1
+                0 1 1
+                """);
+        return VideoTreatment.applyLut(cube, files);
+    }
+
     private Path cameraLikeRecording(String dimensions, int fps, String duration) throws Exception {
-        Path source = directory.resolve("Plan test caméra.mov");
+        return cameraLikeRecording("Plan test caméra.mov", dimensions, fps, duration);
+    }
+
+    private Path cameraLikeRecording(String filename, String dimensions, int fps, String duration) throws Exception {
+        Path source = directory.resolve(filename);
         MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
                 "-f", "lavfi", "-i", "testsrc2=size=" + dimensions + ":rate=" + fps + ",format=yuv422p10le",
                 "-f", "lavfi", "-i", "sine=frequency=450:sample_rate=48000", "-t", duration,

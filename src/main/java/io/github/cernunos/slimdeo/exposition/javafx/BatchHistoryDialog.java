@@ -39,6 +39,7 @@ import javafx.stage.Modality;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 import io.github.cernunos.slimdeo.application.BatchHistory.Entry;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
@@ -256,7 +257,8 @@ final class BatchHistoryDialog {
                 reportActions.resetFilter();
             }
             displayed = snapshot;
-            reportRows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds());
+            reportRows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds(),
+                    new BatchRecipe(snapshot.targetVmaf(), snapshot.audioMode(), snapshot.videoTreatment()));
             reportResults.show(BatchReport.from(snapshot));
             reportSettings.setText(messages.archivedBatchSettings(snapshot));
             origin.setVisible(snapshot.retryOf().isPresent());
