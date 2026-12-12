@@ -26,6 +26,7 @@ import io.github.cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
 /** Result actions follow the selected plan identities whenever the table is sorted or filtered. */
 final class BatchResultControls {
+    private final Messages messages;
     private final BatchTable rows;
     private final ChoiceBox<Optional<Outcome>> filter = new ChoiceBox<>();
     private final MenuButton actions = new MenuButton();
@@ -41,6 +42,7 @@ final class BatchResultControls {
     BatchResultControls(Messages messages, BatchTable rows, Consumer<UUID> openSource, Consumer<UUID> openOutput,
                         Consumer<UUID> showFolder, Consumer<List<UUID>> prepareRetry, Runnable comparePassage,
                         Consumer<Boolean> clipboardFeedback) {
+        this.messages = messages;
         this.rows = rows;
         var choices = new ArrayList<Optional<Outcome>>();
         choices.add(Optional.empty());
@@ -131,9 +133,12 @@ final class BatchResultControls {
                 || selected.stream().anyMatch(row -> !retryable(row.outcome())));
         actions.setDisable(source.isDisable() && retry.isDisable());
         filter.setDisable(busy);
+        var passage = rows.selectedPassage();
         compare.setVisible(!usesLut);
         compare.setManaged(!usesLut);
-        compare.setDisable(busy || usesLut || rows.selectedPassage().isEmpty());
+        compare.setDisable(busy || usesLut || passage.isEmpty());
+        compare.setAccessibleText(passage.map(selection -> compare.getText() + " " + messages.passageRange(selection.report()))
+                .orElse(compare.getText()));
     }
 
     private Optional<BatchTable.SelectedRow> primarySelection() {

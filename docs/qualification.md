@@ -69,6 +69,16 @@ Sur Debian 13 avec JavaFX 25.0.2 sous Xvfb et neuf processeurs logiques accessib
 7. Convertir une source H.264 4:2:2 10 bits avec libaom. Confirmer le profil AV1 Professional, le 4:2:2 et les 10 bits au décodage. Refaire la conversion avec une LUT 3D externe non neutre. Comparer la sortie à une référence traitée avec cette LUT et vérifier le rendu Rec.709. Contrôler l’empreinte de la LUT à la reprise et vérifier le refus de publier si elle a changé. Comparer les empreintes des fichiers source et des destinations préexistantes.
 8. Soumettre au vérificateur des candidats AV1 désaturés qui restent au-dessus de 99 VMAF. Vérifier le rejet indépendant de la couleur, le comptage des images et le motif affiché. Vérifier qu’un rapport de comparaison incomplet bloque la publication et que la reprise relit le motif et les mesures connues. [Recette de chrominance](qualification-chrominance.md)
 
+## Recette du diagnostic des passages courts
+
+1. Rejouer la mire documentée avec FFmpeg et ffprobe épinglés. Vérifier la cible, la moyenne, le 5e centile, l’intervalle le moins bien noté et les deux verdicts de la mire. Le comparatif du cas admissible doit ouvrir une image de la seconde floutée. Comparer les empreintes des fichiers protégés. [Reproduction de référence](qualite-video.md#ce-que-le-score-permet-de-conclure)
+2. Dans le bilan, sélectionner une sortie vérifiée et repérer le passage, son horodatage et le rôle de cette mesure. Ouvrir le comparatif au clavier. Répéter depuis l’historique après restauration d’un lot antérieur. Vérifier le retour du focus, le motif si une comparaison devient indisponible et le maintien du verdict enregistré.
+3. Sélectionner une estimation sur extraits, puis un résultat de conversion sur vidéo entière. Repérer le périmètre de chaque mesure et contrôler la disponibilité du passage et du comparatif. Vérifier le comportement sur une ancienne preuve qui ne contient pas les statistiques locales.
+4. Répéter à 760 × 660 en français et dans une langue aux libellés longs. Contrôler les noms accessibles, le focus et la lisibilité de l’horodatage. Lancer les tests des douze catalogues.
+5. Rejouer le banc sur les sources de réglage, puis sur les sources réservées avec les critères préalablement fixés. Conserver les effectifs par type de défaut, le coût des mesures et les limites de l’essai. [Corpus et critères](qualification-passages-courts.md)
+
+La recette graphique Linux sous Xvfb a ouvert le comparatif de la mire synthétique encodée par FFmpeg au clavier depuis le bilan actif et l’historique, à 760 × 660 en français, allemand et polonais. Elle a contrôlé l’intervalle dans le nom accessible, la fermeture avec Échap et le refus de comparer une sortie remplacée après l’ouverture du bilan. Les attributs JavaFX et le clavier ont été exercés. La lecture par un lecteur d’écran reste à qualifier.
+
 ## Recette de la progression
 
 Observer une conversion assez longue pour distinguer l’encodage et la comparaison VMAF. Contrôler que la barre affiche une activité pendant les contrôles sans mesure directe, puis un pourcentage d’images traitées pour la phase mesurée. Vérifier que le compteur reste un nombre de vidéos du lot. Annuler pendant l’encodage et contrôler l’original, l’absence de publication et le retrait des fichiers temporaires.

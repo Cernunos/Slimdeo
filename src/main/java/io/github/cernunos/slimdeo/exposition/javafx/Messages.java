@@ -567,10 +567,11 @@ final class Messages {
         var reportedPassage = !partial && reportedScore.isPresent() ? result.passage() : Optional.<PassageReport>empty();
         reportedPassage.ifPresent(passage -> {
             lines.add(format("conversion.result.percentile5", formatScore(passage.percentile5(), 2)));
-            String range = format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
-                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration())));
-            boolean belowTarget = passage.worstScore().compareTo(BigDecimal.valueOf(result.targetVmaf())) < 0;
-            lines.add(belowTarget ? format("conversion.result.passageReview", range) : range);
+            lines.add(format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
+                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration()))));
+            if (passage.worstScore().compareTo(BigDecimal.valueOf(result.targetVmaf())) < 0) {
+                lines.add(format("conversion.result.passageReview", result.targetVmaf()));
+            }
         });
         if (result.published() && reportedPassage.isEmpty()) {
             lines.add(text("conversion.result.passageUnavailable"));

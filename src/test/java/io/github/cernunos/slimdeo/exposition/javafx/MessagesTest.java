@@ -151,6 +151,8 @@ class MessagesTest {
         assertTrue(report.contains("Recherche sur extraits  ·  0:00:02,700  ·  Temporaires, maximum observé  2 Kio"));
         assertTrue(report.contains("Indisponible"));
         assertFalse(report.contains("Vidéo AV1 vérifiée enregistrée"));
+        assertFalse(report.contains("Passage le moins bien noté"));
+        assertFalse(report.contains("À examiner"));
         assertTrue(english.analysisDetails(estimate).contains("Estimated video size excluding audio  1.5 MiB"));
     }
 
@@ -558,8 +560,10 @@ class MessagesTest {
     @Test
     void distinguishesPartialEvidenceFromAnOlderReportWithUnavailableMeasurements() {
         var english = new Messages(Locale.ENGLISH);
+        var passage = new PassageReport(new BigDecimal("95.62"), new BigDecimal("25.61"), Duration.ofSeconds(11),
+                Duration.ofSeconds(1), 275, 25);
         var partial = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 20, Optional.of(new BigDecimal("97.12")),
-                2048, 1024, Optional.of("PARTIAL_VMAF_MEASUREMENT"), false);
+                2048, 1024, Optional.of("PARTIAL_VMAF_MEASUREMENT"), false, Optional.of(passage), Optional.empty());
         var older = new Av1ConversionResult(Path.of("old.mkv"), 95, 0, Optional.empty(),
                 2048, 0, Optional.empty(), false);
 
@@ -567,6 +571,8 @@ class MessagesTest {
         assertTrue(partialReport.startsWith("Output rejected because the quality measurement could not confirm the entire video."));
         assertTrue(partialReport.contains("VMAF without confirmed full-video coverage  97.12 points"));
         assertFalse(partialReport.contains("Full-video VMAF score  97.12"));
+        assertFalse(partialReport.contains("Lowest-rated passage"));
+        assertFalse(partialReport.contains("Consider reviewing this passage"));
         String olderReport = english.conversionResult(older);
         assertTrue(olderReport.startsWith("Slimdeo saved the video."));
         assertTrue(olderReport.contains("Original  2 KiB (2,048 bytes)  ·  Converted file  Unavailable"));
@@ -589,10 +595,12 @@ class MessagesTest {
 
         assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
         assertTrue(french.conversionResult(result).contains("Seuil des 5 % d’images les moins bien notées  95,62 points (5e percentile)"));
-        assertTrue(french.conversionResult(result).contains("96,45 points  ·  0:00:01,200 à 0:00:02,200"));
-        assertTrue(french.conversionResult(result).contains("À examiner, score sous la cible globale"));
+        assertTrue(french.conversionResult(result).contains("96,45 points VMAF  ·  0:00:01,200 à 0:00:02,200"));
+        assertTrue(french.conversionResult(result).contains("La moyenne de ce passage est sous la cible de 97 points."));
+        assertTrue(french.conversionResult(result).contains("La cible s’applique à la vidéo entière."));
         assertTrue(french.conversionResult(result).startsWith("Slimdeo a enregistré une vidéo plus légère qui atteint la cible VMAF."));
-        assertTrue(english.conversionResult(result).contains("Review suggested, score below the overall target"));
+        assertTrue(english.conversionResult(result).contains("Its average is below the target of 97 points."));
+        assertTrue(english.conversionResult(result).contains("The target applies to the whole video."));
         assertTrue(english.conversionResult(result).contains("Colour check  Passed · 150 frames compared"));
         assertTrue(english.conversionResult(result).contains("Cb 40.25 dB · Cr 40.5 dB · Required minimum 33 dB"));
         assertTrue(french.conversionResult(result).contains("Audio de sortie  PCM 24 bits"));

@@ -6,12 +6,15 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import io.github.cernunos.slimdeo.application.PassagePreview.Position;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationPolicy;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
@@ -19,6 +22,7 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
@@ -62,6 +66,16 @@ class Av1FidelityIntegrationTest {
         Duration middleOfBlur = Duration.ofMillis(11_500);
         assertTrue(passage.start().compareTo(middleOfBlur) <= 0, passage::toString);
         assertTrue(passage.start().plus(passage.duration()).compareTo(middleOfBlur) > 0, passage::toString);
+        if (decision == PublicationDecision.ELIGIBLE) {
+            var report = new PassageReport(passage.percentile5(), passage.worstScore(), passage.start(),
+                    passage.duration(), passage.firstFrame(), passage.frameCount());
+            byte[] candidateBefore = Files.readAllBytes(candidate);
+            var comparison = new FfmpegPassagePreview().compare(source, candidate, report, Position.MIDDLE);
+            assertTrue(comparison.offset().compareTo(Duration.ofSeconds(11)) >= 0);
+            assertTrue(comparison.offset().compareTo(Duration.ofSeconds(12)) < 0);
+            assertFalse(Arrays.equals(comparison.sourcePng(), comparison.outputPng()));
+            assertArrayEquals(candidateBefore, Files.readAllBytes(candidate));
+        }
         assertArrayEquals(original, Files.readAllBytes(source));
     }
 }
