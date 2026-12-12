@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Journal;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Observation;
+import io.github.cernunos.slimdeo.application.AttemptHistory.ProofPolicy;
 import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
 import io.github.cernunos.slimdeo.application.AttemptHistory.VideoProfile;
 import io.github.cernunos.slimdeo.application.AudioMode;
@@ -28,11 +29,11 @@ import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.application.StoredAttempt;
 import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
-import io.github.cernunos.slimdeo.domain.PublicationPolicy;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
@@ -47,7 +48,12 @@ final class LocalAttemptJournal {
     private static final Pattern SOURCE_HASH = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern RECIPE_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,95}");
     private static final int MAX_ATTEMPT_BYTES = 16 * 1024;
-    private static final String HISTORY_VERSION = "1";
+    private static final String HISTORICAL_VERSION = "1";
+    private static final String HISTORY_VERSION = "2";
+    private static final String EXPECTED_FRAMES = "expected_frames";
+    private static final String CHROMA_FRAMES = "chroma_frames";
+    private static final String MINIMUM_CB_PSNR = "chroma_minimum_cb_psnr";
+    private static final String MINIMUM_CR_PSNR = "chroma_minimum_cr_psnr";
     // Keep the CSV contract independent of the additional machine-local properties.
     private static final List<String> EXPORT_COLUMNS = List.of(
             "recorded_at", "batch_id", "row_index", "target_vmaf",
@@ -104,6 +110,12 @@ final class LocalAttemptJournal {
         putOptional(data, "vmaf_score", attempt.vmafScore());
         attempt.sourceBytes().ifPresent(value -> put(data, "measured_source_bytes", value));
         attempt.candidateBytes().ifPresent(value -> put(data, "candidate_bytes", value));
+        attempt.expectedFrameCount().ifPresent(value -> put(data, EXPECTED_FRAMES, value));
+        attempt.chroma().ifPresent(chroma -> {
+            put(data, CHROMA_FRAMES, chroma.frameCount());
+            put(data, MINIMUM_CB_PSNR, chroma.minimumCbPsnr());
+            put(data, MINIMUM_CR_PSNR, chroma.minimumCrPsnr());
+        });
         attempt.mediaChecks().forEach((check, result) -> put(data, check.name().toLowerCase(Locale.ROOT), result));
         attempt.measurement().ifPresent(measured -> {
             put(data, "vmaf_model", measured.modelName());
@@ -153,7 +165,12 @@ final class LocalAttemptJournal {
     }
 
     private static Optional<Observation> readObservation(Properties data) {
-        if (!HISTORY_VERSION.equals(data.getProperty("history_version"))
+        var policy = switch (data.getProperty("history_version", "")) {
+            case HISTORICAL_VERSION -> ProofPolicy.HISTORICAL;
+            case HISTORY_VERSION -> ProofPolicy.CHROMA_CHECKED;
+            default -> null;
+        };
+        if (policy == null
                 || !Coverage.FULL_FILE.name().equals(data.getProperty("scope"))
                 || !Coverage.FULL_FILE.name().equals(data.getProperty("vmaf_coverage"))
                 || !"false".equals(data.getProperty("lut_applied"))) {
@@ -165,9 +182,9 @@ final class LocalAttemptJournal {
             if (outcome != Outcome.PASSED && outcome != Outcome.REJECTED) {
                 return Optional.empty();
             }
-            var observation = measuredObservation(data);
+            var observation = measuredObservation(data, policy);
             var target = QualityTarget.forPoints(integer(data, "target_vmaf"));
-            var decision = PublicationPolicy.assess(target, observation.evidence());
+            var decision = policy.assess(target, observation.evidence());
             String recordedReason = data.getProperty("outcome_code", "");
             boolean consistent = decision == PublicationDecision.ELIGIBLE
                     ? outcome == Outcome.PASSED && recordedReason.isEmpty()
@@ -178,7 +195,7 @@ final class LocalAttemptJournal {
         }
     }
 
-    private static Observation measuredObservation(Properties data) {
+    private static Observation measuredObservation(Properties data, ProofPolicy policy) {
         String identity = required(data, "source_sha256");
         String recipe = required(data, "recipe_id");
         int crf = integer(data, "crf");
@@ -194,7 +211,8 @@ final class LocalAttemptJournal {
         String model = required(data, "vmaf_model");
         String version = required(data, "vmaf_model_version");
         var group = new RecipeGroup(profile, recipe, crf, preset, required(data, "ffmpeg_version"),
-                required(data, "ffprobe_version"), model, version, AudioMode.valueOf(required(data, "audio_mode")));
+                required(data, "ffprobe_version"), model, version, AudioMode.valueOf(required(data, "audio_mode")),
+                policy);
         var quality = new VmafMeasurement(model, version, new BigDecimal(required(data, "vmaf_score")),
                 Coverage.FULL_FILE, OptionalLong.of(longValue(data, "frames")));
         long source = longValue(data, "measured_source_bytes");
@@ -209,8 +227,25 @@ final class LocalAttemptJournal {
             }
             checks.put(check, result);
         }
-        var evidence = new PublicationEvidence(source, longValue(data, "candidate_bytes"), Optional.of(quality), checks);
+        boolean strict = policy == ProofPolicy.CHROMA_CHECKED;
+        var expectedFrames = strict && data.containsKey(EXPECTED_FRAMES)
+                ? OptionalLong.of(longValue(data, EXPECTED_FRAMES)) : OptionalLong.empty();
+        var chroma = strict ? readChroma(data) : Optional.<ChromaMeasurement>empty();
+        if (strict && (expectedFrames.isEmpty() || !expectedFrames.equals(quality.frameCount())
+                || chroma.filter(value -> value.frameCount() == expectedFrames.getAsLong()).isEmpty())) {
+            throw new IllegalArgumentException("The attempt lacks a complete chroma and VMAF measurement");
+        }
+        var evidence = new PublicationEvidence(source, longValue(data, "candidate_bytes"), Optional.of(quality), checks,
+                Optional.empty(), expectedFrames, chroma);
         return new Observation(identity, Instant.parse(required(data, "recorded_at")), group, evidence);
+    }
+
+    private static Optional<ChromaMeasurement> readChroma(Properties data) {
+        if (data.containsKey(CHROMA_FRAMES) || data.containsKey(MINIMUM_CB_PSNR) || data.containsKey(MINIMUM_CR_PSNR)) {
+            return Optional.of(new ChromaMeasurement(longValue(data, CHROMA_FRAMES),
+                    new BigDecimal(required(data, MINIMUM_CB_PSNR)), new BigDecimal(required(data, MINIMUM_CR_PSNR))));
+        }
+        return Optional.empty();
     }
 
     private static String value(Properties data, String name) {

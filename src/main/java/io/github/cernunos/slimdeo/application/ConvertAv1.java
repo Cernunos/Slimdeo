@@ -303,10 +303,13 @@ public final class ConvertAv1 {
             var score = evidence.measurement().map(VmafMeasurement::score);
             var rejection = eligible
                     ? Optional.<String>empty() : Optional.of(decision.name());
+            var chroma = evidence.chroma()
+                    .filter(measured -> evidence.expectedFrameCount().orElse(0) == measured.frameCount())
+                    .map(ChromaReport::from);
             var result = new Av1ConversionResult(destination, target.points(), crf, score,
                     evidence.sourceBytes(), evidence.candidateBytes(), rejection, false,
                     evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
-                    evidence.outputAudioCodec());
+                    evidence.outputAudioCodec(), List.of(), chroma);
             if (eligible) {
                 reportStage(progress, costs, Progress.stage(Step.PUBLISHING));
                 observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
@@ -318,9 +321,10 @@ public final class ConvertAv1 {
             observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
                     rejection.isEmpty() ? Outcome.PASSED : Outcome.REJECTED, rejection, score, evidence.measurement(),
                     OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
-                    evidence.mediaChecks(), recipe.encoding().id()));
+                    evidence.mediaChecks(), recipe.encoding().id(), evidence.expectedFrameCount(), evidence.chroma()));
 
-            if (decision == PublicationDecision.BELOW_QUALITY_TARGET && index + 1 < CRF_SETTINGS.size()) {
+            if ((decision == PublicationDecision.BELOW_QUALITY_TARGET
+                    || decision == PublicationDecision.CHROMA_BELOW_THRESHOLD) && index + 1 < CRF_SETTINGS.size()) {
                 staging.discard(candidate);
                 index++;
                 continue;

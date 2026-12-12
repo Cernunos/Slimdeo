@@ -15,6 +15,7 @@ import java.util.function.LongConsumer;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
 
 /** Runs the same VMAF model for excerpts and full verification. */
@@ -24,7 +25,7 @@ final class VmafScorer {
     private VmafScorer() {
     }
 
-    record Report(VmafMeasurement measurement) {
+    record Report(VmafMeasurement measurement, Optional<ChromaMeasurement> chroma) {
         long frameCount() {
             return measurement.frameCount().orElseThrow();
         }
@@ -77,9 +78,12 @@ final class VmafScorer {
         // compared with the reference frame at the same index, regardless of muxer rounding.
         String referenceFilters = normalizeReference.isEmpty() ? "" : normalizeReference + ",";
         int vmafThreads = limitParallelism ? 2 : 4;
+        // Measure the native chroma planes on those same aligned frames and the same LUT reference.
+        String chromaFeature = framePeriod.isPresent() && coverage == VmafMeasurement.Coverage.FULL_FILE
+                ? ":feature=name=psnr" : "";
         String filter = "[0:v]settb=1/25,setpts=N[dist];"
                 + "[1:v]" + referenceFilters + "settb=1/25,setpts=N[ref];"
-                + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION
+                + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION + chromaFeature
                 + ":n_subsample=1:shortest=1:repeatlast=0:n_threads=" + vmafThreads
                 + ":log_fmt=xml:log_path=" + log.getFileName();
         var command = new ArrayList<>(List.of(
@@ -111,6 +115,7 @@ final class VmafScorer {
             throws IOException, InterruptedException {
         var accumulator = framePeriod.filter(period -> coverage == VmafMeasurement.Coverage.FULL_FILE)
                 .map(VmafPassageAccumulator::new);
+        var chroma = coverage == VmafMeasurement.Coverage.FULL_FILE ? new ChromaMinima() : null;
         var factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -133,6 +138,10 @@ final class VmafScorer {
                         }
                         BigDecimal score = readScore(reader.getAttributeValue(null, "vmaf"));
                         accumulator.ifPresent(window -> window.add(score));
+                        if (chroma != null) {
+                            chroma.add(reader.getAttributeValue(null, "psnr_cb"),
+                                    reader.getAttributeValue(null, "psnr_cr"));
+                        }
                         frameCount++;
                     } else if (reader.getLocalName().equals("metric")
                             && "vmaf".equals(reader.getAttributeValue(null, "name"))) {
@@ -149,9 +158,36 @@ final class VmafScorer {
                 throw new IOException("The VMAF report is incomplete");
             }
             return new Report(new VmafMeasurement("vmaf", MODEL_VERSION, mean, coverage, OptionalLong.of(frameCount),
-                    accumulator.map(VmafPassageAccumulator::result)));
+                    accumulator.map(VmafPassageAccumulator::result)),
+                    chroma == null ? Optional.empty() : chroma.completeMeasurement(frameCount));
         } catch (XMLStreamException | IllegalArgumentException | ArithmeticException error) {
             throw new IOException("The VMAF report could not be read", error);
+        }
+    }
+
+    private static final class ChromaMinima {
+        private boolean usable = true;
+        private long frames;
+        private BigDecimal minimumCb = BigDecimal.valueOf(100);
+        private BigDecimal minimumCr = BigDecimal.valueOf(100);
+
+        void add(String cb, String cr) {
+            if (!usable) {
+                return;
+            }
+            try {
+                minimumCb = minimumCb.min(readScore(cb));
+                minimumCr = minimumCr.min(readScore(cr));
+                frames++;
+            } catch (IOException | IllegalArgumentException invalidChroma) {
+                // The independent VMAF score remains reportable. Chroma requires both planes on every frame.
+                usable = false;
+            }
+        }
+
+        Optional<ChromaMeasurement> completeMeasurement(long frameCount) {
+            return usable && frames == frameCount && frames > 0
+                    ? Optional.of(new ChromaMeasurement(frames, minimumCb, minimumCr)) : Optional.empty();
         }
     }
 

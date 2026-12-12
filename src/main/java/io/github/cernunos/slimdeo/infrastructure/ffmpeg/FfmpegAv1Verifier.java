@@ -225,15 +225,13 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         var report = VmafScorer.measureFullVideo(source, candidate, workDirectory, MEDIA_TIMEOUT, framePeriod,
                 FfmpegPictureFormat.from(originalVideo), alignment.frames(), progress, lut);
-        if (report.frameCount() != alignment.frames()) {
-            return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
-        }
         var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
         for (MediaCheck check : MediaCheck.values()) {
             checks.put(check, CheckResult.PASSED);
         }
         return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(report.measurement()), checks,
-                converted.audio().map(track -> track.field("codec_name")));
+                converted.audio().map(track -> track.field("codec_name")), OptionalLong.of(alignment.frames()),
+                report.chroma());
     }
 
     private static PublicationEvidence rejected(long sourceBytes, long candidateBytes, MediaCheck reason) {

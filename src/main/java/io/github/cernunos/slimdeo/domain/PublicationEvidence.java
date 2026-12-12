@@ -5,13 +5,20 @@ package io.github.cernunos.slimdeo.domain;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /** Observations about a source and its assembled candidate, before any file is published. */
 public record PublicationEvidence(long sourceBytes, long candidateBytes, Optional<VmafMeasurement> measurement,
-                                  Map<MediaCheck, CheckResult> mediaChecks, Optional<String> outputAudioCodec) {
+                                  Map<MediaCheck, CheckResult> mediaChecks, Optional<String> outputAudioCodec,
+                                  OptionalLong expectedFrameCount, Optional<ChromaMeasurement> chroma) {
     public PublicationEvidence(long sourceBytes, long candidateBytes, Optional<VmafMeasurement> measurement,
                                Map<MediaCheck, CheckResult> mediaChecks) {
         this(sourceBytes, candidateBytes, measurement, mediaChecks, Optional.empty());
+    }
+
+    public PublicationEvidence(long sourceBytes, long candidateBytes, Optional<VmafMeasurement> measurement,
+                               Map<MediaCheck, CheckResult> mediaChecks, Optional<String> outputAudioCodec) {
+        this(sourceBytes, candidateBytes, measurement, mediaChecks, outputAudioCodec, OptionalLong.empty(), Optional.empty());
     }
 
     public enum MediaCheck {
@@ -34,6 +41,11 @@ public record PublicationEvidence(long sourceBytes, long candidateBytes, Optiona
         }
         Objects.requireNonNull(measurement, "measurement");
         Objects.requireNonNull(outputAudioCodec, "outputAudioCodec");
+        Objects.requireNonNull(expectedFrameCount, "expectedFrameCount");
+        Objects.requireNonNull(chroma, "chroma");
+        if (expectedFrameCount.isPresent() && expectedFrameCount.getAsLong() <= 0) {
+            throw new IllegalArgumentException("The expected frame count must be positive");
+        }
         mediaChecks = Map.copyOf(mediaChecks);
     }
 }

@@ -42,6 +42,7 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 5. Convertir des sources SDR 4:2:0 en pleine plage et en 10 bits, dont un échantillon 3840 × 2160 à 50 images/s. Vérifier les plans des extraits, la profondeur et la plage de l’AV1 décodé, puis le compte d’images comparées sur le fichier entier. Un changement de profondeur ou de plage doit bloquer la publication. La recette du paquet convertit aussi une source FFV1 10 bits en pleine plage avec les outils embarqués.
 6. Convertir un HEVC/AAC en MP4 et des VP9/Opus et VP9/Vorbis en WebM. Vérifier le gain de taille, la qualité intégrale, la piste audio attendue et l’empreinte des originaux.
 7. Convertir une source H.264 4:2:2 10 bits avec libaom. Confirmer le profil AV1 Professional, le 4:2:2 et les 10 bits au décodage. Refaire la conversion avec une LUT 3D externe non neutre. Comparer la sortie à une référence traitée avec cette LUT et vérifier le rendu Rec.709. Contrôler l’empreinte de la LUT à la reprise et vérifier le refus de publier si elle a changé. Comparer les empreintes des fichiers source et des destinations préexistantes.
+8. Soumettre au vérificateur des candidats AV1 désaturés qui restent au-dessus de 99 VMAF. Vérifier le rejet indépendant de la couleur, le comptage des images et le motif affiché. Vérifier qu’un rapport de comparaison incomplet bloque la publication et que la reprise relit le motif et les mesures connues. [Recette de chrominance](qualification-chrominance.md)
 
 ## Recette de la progression
 

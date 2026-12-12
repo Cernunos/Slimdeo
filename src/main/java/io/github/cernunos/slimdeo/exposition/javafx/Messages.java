@@ -261,6 +261,10 @@ final class Messages {
         return format("history.settingCell", encoder, group.crf());
     }
 
+    String observedProofPolicy(RecipeGroup group) {
+        return text("history.proof." + group.proofPolicy().name());
+    }
+
     String observedGain(BigDecimal percentage) {
         var format = NumberFormat.getPercentInstance(locale);
         format.setMaximumFractionDigits(2);
@@ -274,6 +278,7 @@ final class Messages {
                 format("report.colorTags", declared(source.primaries()), declared(source.transfer()),
                         declared(source.matrix()), declared(source.range())),
                 format("history.detail.recipe", group.recipeId(), group.preset(), audioMode(group.audioMode())),
+                text("history.detail.proof." + group.proofPolicy().name()),
                 format("history.detail.tools", group.ffmpegVersion(), group.ffprobeVersion(),
                         group.modelName(), group.modelVersion()));
     }
@@ -407,6 +412,12 @@ final class Messages {
             lines.add(sizeSaving(result.sourceBytes(), result.candidateBytes()));
         }
         appendQualityEvidence(lines, result, score, rejection);
+        result.chroma().ifPresent(report -> {
+            String status = text(report.meetsMinimum() ? "conversion.result.chromaPassed" : "conversion.result.chromaBelow");
+            lines.add(format("conversion.result.chromaCoverage", report.frameCount(), status));
+            lines.add(format("conversion.result.chromaPsnr", formatScore(report.minimumCbPsnr(), 6),
+                    formatScore(report.minimumCrPsnr(), 6), formatScore(report.minimumRequiredPsnr(), 2)));
+        });
         result.outputAudioCodec().ifPresent(codec -> lines.add(format("conversion.result.audioCodec", audioCodec(codec))));
         if (result.crf() > 0) {
             lines.add(format("conversion.result.crf", result.crf()));

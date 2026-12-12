@@ -16,7 +16,10 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
+import io.github.cernunos.slimdeo.application.AttemptHistory.ProofPolicy;
+import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
+import io.github.cernunos.slimdeo.application.AttemptHistory.VideoProfile;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
@@ -24,6 +27,7 @@ import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
+import io.github.cernunos.slimdeo.application.ChromaReport;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
@@ -120,8 +124,10 @@ class MessagesTest {
         assertTrue(french.qualityHelp().contains("points"));
         assertTrue(french.qualityHelp().contains("vidéo entière"));
         assertTrue(french.qualityHelp().contains("fenêtre d’environ une seconde"));
+        assertTrue(french.qualityHelp().contains("contrôle séparément les écarts de couleur"));
         assertTrue(french.qualityHelp().contains("comparaison pixel à pixel"));
         assertTrue(english.qualityHelp().contains("5th percentile"));
+        assertTrue(english.qualityHelp().contains("checks differences in image colour"));
         assertTrue(english.qualityHelp().contains("smaller output"));
         assertNotEquals(french.text("conversion.targetHelp"), english.text("conversion.targetHelp"));
     }
@@ -415,6 +421,56 @@ class MessagesTest {
     }
 
     @Test
+    void distinguishesObservationGroupsByTheirChecksInBothLanguages() {
+        var source = new VideoProfile("h264", 320, 180, "yuv420p", "High", "25", "bt709", "bt709", "bt709", "tv");
+        var historical = new RecipeGroup(source, "svt-av1-v1", 38, 8, "8.1.4", "8.1.4", "vmaf", "v0.6.1",
+                AudioMode.AUTO, ProofPolicy.HISTORICAL);
+        var current = new RecipeGroup(source, "svt-av1-v1", 38, 8, "8.1.4", "8.1.4", "vmaf", "v0.6.1",
+                AudioMode.AUTO, ProofPolicy.CHROMA_CHECKED);
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+
+        assertEquals("Historiques", french.observedProofPolicy(historical));
+        assertEquals("Avec couleur", french.observedProofPolicy(current));
+        assertEquals("Historical", english.observedProofPolicy(historical));
+        assertEquals("With colour", english.observedProofPolicy(current));
+        assertTrue(french.observedDetails(historical).contains("Contrôles historiques  VMAF intégral"));
+        assertTrue(english.observedDetails(current).contains("Also measures differences in image colour"));
+    }
+
+    @Test
+    void distinguishesMissingAndInsufficientColourEvidenceFromChangedColourTags() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        var score = Optional.of(BigDecimal.valueOf(99));
+        var missing = new Av1ConversionResult(Path.of("candidate.mkv"), 97, 14, score,
+                2048, 1024, Optional.of("CHROMA_NOT_VERIFIED"), false);
+        var colour = new ChromaReport(125, new BigDecimal("45.25"), new BigDecimal("19.999999"),
+                BigDecimal.valueOf(20));
+        var below = new Av1ConversionResult(Path.of("candidate.mkv"), 97, 14, score,
+                2048, 1024, Optional.of("CHROMA_BELOW_THRESHOLD"), false, Optional.empty(), Optional.empty(),
+                List.of(), Optional.of(colour));
+        var tagsChanged = new Av1ConversionResult(Path.of("candidate.mkv"), 97, 14, Optional.empty(),
+                2048, 1024, Optional.of("COLOR_CHANGED"), false);
+
+        assertEquals("La sortie a été refusée, car les couleurs des images n’ont pas pu être comparées sur toute la vidéo.",
+                french.conversionResult(missing).lines().findFirst().orElseThrow());
+        assertEquals("Output rejected because image colours could not be compared over the entire video.",
+                english.conversionResult(missing).lines().findFirst().orElseThrow());
+        assertEquals("La sortie a été refusée, car les écarts de couleur entre la référence et la sortie dépassent la limite admise.",
+                french.conversionResult(below).lines().findFirst().orElseThrow());
+        assertEquals("Output rejected because differences in image colour exceeded the allowed limit.",
+                english.conversionResult(below).lines().findFirst().orElseThrow());
+        assertTrue(french.conversionResult(below).contains("Score VMAF sur toute la vidéo  99 points"));
+        assertTrue(french.conversionResult(below).contains(
+                "Contrôle des couleurs  Écarts supérieurs à la limite · 125 images comparées"));
+        assertTrue(french.conversionResult(below).contains("Cb 45,25 dB · Cr 19,999999 dB · Minimum requis 20 dB"));
+        assertFalse(french.conversionResult(missing).contains("Contrôle des couleurs  Réussi"));
+        assertEquals("La sortie a été refusée, car les informations de couleur ont changé.",
+                french.conversionResult(tagsChanged).lines().findFirst().orElseThrow());
+    }
+
+    @Test
     void distinguishesEqualAndLargerFilesWithoutClaimingSavings() {
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ENGLISH);
@@ -444,12 +500,14 @@ class MessagesTest {
                 2048, 0, Optional.empty(), false);
 
         String partialReport = english.conversionResult(partial);
-        assertTrue(partialReport.contains("VMAF measured on part of the video  97.12 points"));
+        assertTrue(partialReport.startsWith("Output rejected because the quality measurement could not confirm the entire video."));
+        assertTrue(partialReport.contains("VMAF without confirmed full-video coverage  97.12 points"));
         assertFalse(partialReport.contains("Full-video VMAF score  97.12"));
         String olderReport = english.conversionResult(older);
         assertTrue(olderReport.startsWith("Slimdeo saved the video."));
         assertTrue(olderReport.contains("Original  2 KiB (2,048 bytes)  ·  Converted file  Unavailable"));
         assertTrue(olderReport.contains("Full-video VMAF score  Unavailable"));
+        assertFalse(olderReport.contains("Colour check"));
         assertFalse(olderReport.contains("File size saved"));
         assertFalse(olderReport.contains("CRF 0"));
     }
@@ -460,9 +518,10 @@ class MessagesTest {
         var english = new Messages(Locale.ROOT);
         var passage = new PassageReport(new BigDecimal("95.62"), new BigDecimal("96.452"), Duration.ofMillis(1200),
                 Duration.ofSeconds(1), 30, 25);
+        var colour = new ChromaReport(150, new BigDecimal("40.25"), new BigDecimal("40.5"), BigDecimal.valueOf(33));
         var result = new Av1ConversionResult(Path.of("conversion.mkv"), 97, 14,
                 Optional.of(new BigDecimal("98.712")), 2000, 1000, Optional.empty(), false, Optional.of(passage),
-                Optional.of("pcm_s24le"));
+                Optional.of("pcm_s24le"), List.of(), Optional.of(colour));
 
         assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
         assertTrue(french.conversionResult(result).contains("Seuil des 5 % d’images les moins bien notées  95,62 points (5e percentile)"));
@@ -470,6 +529,8 @@ class MessagesTest {
         assertTrue(french.conversionResult(result).contains("À examiner, score sous la cible globale"));
         assertTrue(french.conversionResult(result).startsWith("Slimdeo a enregistré une vidéo plus légère qui atteint la cible VMAF."));
         assertTrue(english.conversionResult(result).contains("Review suggested, score below the overall target"));
+        assertTrue(english.conversionResult(result).contains("Colour check  Passed · 150 frames compared"));
+        assertTrue(english.conversionResult(result).contains("Cb 40.25 dB · Cr 40.5 dB · Required minimum 33 dB"));
         assertTrue(french.conversionResult(result).contains("Audio de sortie  PCM 24 bits"));
         assertTrue(english.conversionResult(result).contains("Output audio  24-bit PCM"));
         assertEquals("Passage from 0:00:01.200 to 0:00:02.200", english.passageRange(passage));

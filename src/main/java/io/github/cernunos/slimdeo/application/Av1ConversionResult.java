@@ -11,7 +11,7 @@ import java.util.Optional;
 public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
                                   long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
                                   boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec,
-                                  List<StageCost> costs) {
+                                  List<StageCost> costs, Optional<ChromaReport> chroma) {
     public Av1ConversionResult {
         costs = List.copyOf(costs);
     }
@@ -30,17 +30,25 @@ public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Opt
                 passage, outputAudioCodec, List.of());
     }
 
+    public Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
+                               long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
+                               boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec,
+                               List<StageCost> costs) {
+        this(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes, rejectionCode, cleanupWarning,
+                passage, outputAudioCodec, costs, Optional.empty());
+    }
+
     public boolean published() {
         return rejectionCode.isEmpty();
     }
 
     Av1ConversionResult withCleanupWarning() {
         return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
-                rejectionCode, true, passage, outputAudioCodec, costs);
+                rejectionCode, true, passage, outputAudioCodec, costs, chroma);
     }
 
     Av1ConversionResult withCosts(List<StageCost> measuredCosts) {
         return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
-                rejectionCode, cleanupWarning, passage, outputAudioCodec, measuredCosts);
+                rejectionCode, cleanupWarning, passage, outputAudioCodec, measuredCosts, chroma);
     }
 }

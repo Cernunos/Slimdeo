@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.cernunos.slimdeo.application.AttemptHistory.ProofPolicy;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
@@ -31,6 +32,7 @@ import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
+import io.github.cernunos.slimdeo.application.ChromaReport;
 import io.github.cernunos.slimdeo.application.EncodingAttempt;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
@@ -41,6 +43,7 @@ import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
@@ -94,8 +97,9 @@ class LocalBatchStoreTest {
         var published = basic.result().orElseThrow();
         var evidence = new PassageReport(new BigDecimal("95.43"), new BigDecimal("96.092"),
                 Duration.ofMillis(120), Duration.ofSeconds(1), 3, 25);
+        var chroma = new ChromaReport(80, new BigDecimal("43.37"), new BigDecimal("39.08"), new BigDecimal("20"));
         var reported = new Av1ConversionResult(published.destination(), 97, 38, published.vmafScore(), 5000, 3400,
-                Optional.empty(), false, Optional.of(evidence), Optional.of("flac"));
+                Optional.empty(), false, Optional.of(evidence), Optional.of("flac"), List.of(), Optional.of(chroma));
         try (var locked = codec.open()) {
             locked.replace(batch);
             locked.saveRow(batch.id(), 0, new StoredRow(Phase.PUBLISHED, Optional.of(reported), basic.sourceSha256(),
@@ -389,20 +393,87 @@ class LocalBatchStoreTest {
             assertEquals("8.1.4", accepted.group().ffmpegVersion());
             assertEquals("vmaf_v0.6.1", accepted.group().modelVersion());
             assertEquals(AudioMode.COPY, accepted.group().audioMode());
+            assertEquals(ProofPolicy.CHROMA_CHECKED, accepted.group().proofPolicy());
             assertEquals("High", accepted.group().source().profile());
             assertEquals("25", accepted.group().source().frameRate());
             assertEquals("bt709", accepted.group().source().matrix());
             assertEquals(5000, accepted.evidence().sourceBytes());
             assertEquals(3400, accepted.evidence().candidateBytes());
             assertEquals(80, accepted.evidence().measurement().orElseThrow().frameCount().orElseThrow());
+            assertEquals(OptionalLong.of(80), accepted.evidence().expectedFrameCount());
+            assertEquals(Optional.of(chromaEvidence()), accepted.evidence().chroma());
             assertEquals(new BigDecimal("96.999"), rejected.evidence().measurement().orElseThrow().score());
             assertEquals(history, locked.readAttemptHistory());
             locked.export(export);
             String csv = Files.readString(export);
             assertEquals(4, csv.lines().count(), "The export retains both new attempts and the legacy one");
             assertFalse(csv.contains("recipe_id"));
+            assertFalse(csv.contains("expected_frames"));
+            assertFalse(csv.contains("chroma_minimum_cb_psnr"));
             assertFalse(csv.contains("svt-av1-420-lp4-v1"));
             assertFalse(csv.contains(SOURCE_HASH));
+        }
+    }
+
+    @Test
+    void retainsHistoricalAttemptsAndReadsNewChromaRefusalsUnderTheirOwnPolicy() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        Path export = directory.resolve("quality.csv");
+        var lowChroma = new ChromaMeasurement(80, new BigDecimal("19.75"), new BigDecimal("41"));
+
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
+            Path historical;
+            try (var files = Files.list(state())) {
+                historical = files.filter(path -> path.getFileName().toString().startsWith("attempt-"))
+                        .findFirst().orElseThrow();
+            }
+            var old = new Properties();
+            try (var reader = Files.newBufferedReader(historical)) {
+                old.load(reader);
+            }
+            old.setProperty("history_version", "1");
+            old.remove("expected_frames");
+            old.remove("chroma_frames");
+            old.remove("chroma_minimum_cb_psnr");
+            old.remove("chroma_minimum_cr_psnr");
+            try (var writer = Files.newBufferedWriter(historical)) {
+                old.store(writer, null);
+            }
+
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(1), Coverage.FULL_FILE,
+                    Outcome.REJECTED, "CHROMA_BELOW_THRESHOLD", "98.51", OptionalLong.of(80), Optional.of(lowChroma)));
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(2), Coverage.FULL_FILE,
+                    Outcome.REJECTED, "CHROMA_NOT_VERIFIED", "98.51", OptionalLong.of(80), Optional.empty()));
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(3), Coverage.FULL_FILE,
+                    Outcome.REJECTED, "PARTIAL_VMAF_MEASUREMENT", "98.51", OptionalLong.of(81),
+                    Optional.of(new ChromaMeasurement(81, new BigDecimal("41"), new BigDecimal("39")))));
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(4), Coverage.FULL_FILE,
+                    Outcome.REJECTED, "CHROMA_NOT_VERIFIED", "98.51", OptionalLong.of(80),
+                    Optional.of(new ChromaMeasurement(79, new BigDecimal("41"), new BigDecimal("39")))));
+        }
+
+        try (var locked = store.open()) {
+            var history = locked.readAttemptHistory();
+            assertEquals(3, history.ignoredAttempts());
+            assertEquals(2, history.observations().size());
+            var historical = history.observations().getFirst();
+            var latest = history.observations().getLast();
+            assertEquals(ProofPolicy.HISTORICAL, historical.group().proofPolicy());
+            assertTrue(historical.evidence().expectedFrameCount().isEmpty());
+            assertTrue(historical.evidence().chroma().isEmpty());
+            assertEquals(ProofPolicy.CHROMA_CHECKED, latest.group().proofPolicy());
+            assertEquals(OptionalLong.of(80), latest.evidence().expectedFrameCount());
+            assertEquals(Optional.of(lowChroma), latest.evidence().chroma());
+            locked.export(export);
+            String csv = Files.readString(export);
+            assertEquals(6, csv.lines().count());
+            assertTrue(csv.contains("\"CHROMA_BELOW_THRESHOLD\""));
+            assertTrue(csv.contains("\"CHROMA_NOT_VERIFIED\""));
+            assertTrue(csv.contains("\"PARTIAL_VMAF_MEASUREMENT\""));
+            assertFalse(csv.contains("expected_frames"));
         }
     }
 
@@ -488,6 +559,17 @@ class LocalBatchStoreTest {
 
     private static StoredAttempt observedAttempt(StoredBatch batch, Instant date, Coverage scope, Outcome outcome,
                                                   String reason, String scoreText) {
+        return observedAttempt(batch, date, scope, outcome, reason, scoreText, OptionalLong.of(80),
+                Optional.of(chromaEvidence()));
+    }
+
+    private static ChromaMeasurement chromaEvidence() {
+        return new ChromaMeasurement(80, new BigDecimal("41.25"), new BigDecimal("39.50"));
+    }
+
+    private static StoredAttempt observedAttempt(StoredBatch batch, Instant date, Coverage scope, Outcome outcome,
+                                                  String reason, String scoreText, OptionalLong expectedFrameCount,
+                                                  Optional<ChromaMeasurement> chroma) {
         var tools = new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         var details = new VideoInfo.Details("High", Optional.of(new BigDecimal("25.000")), "progressive",
                 "bt709", "bt709", "bt709", "tv", List.of(), List.of(), 0);
@@ -500,7 +582,8 @@ class LocalBatchStoreTest {
                 OptionalLong.of(5000), OptionalLong.of(3400),
                 Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
                         MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
-                        MediaCheck.TRACKS, CheckResult.PASSED), Optional.of("svt-av1-420-lp4-v1"));
+                        MediaCheck.TRACKS, CheckResult.PASSED), Optional.of("svt-av1-420-lp4-v1"),
+                expectedFrameCount, chroma);
         return new StoredAttempt(batch.id(), 0, batch.targetVmaf(), date, tools, Optional.of(SOURCE_HASH),
                 Optional.of(source), attempt, batch.audioMode(), batch.videoTreatment().lut().isPresent());
     }

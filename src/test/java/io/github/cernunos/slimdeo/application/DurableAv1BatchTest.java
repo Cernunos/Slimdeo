@@ -23,6 +23,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.domain.PassageQuality;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -62,6 +63,9 @@ class DurableAv1BatchTest {
         var result = report.updates().getFirst().result().orElseThrow();
         assertEquals(97, result.targetVmaf());
         assertEquals(new BigDecimal("98.5"), result.vmafScore().orElseThrow());
+        var chroma = result.chroma().orElseThrow();
+        assertEquals(50, chroma.frameCount());
+        assertTrue(chroma.meetsMinimum());
         assertEquals("verified", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
         assertTrue(result.candidateBytes() < result.sourceBytes());
@@ -461,7 +465,9 @@ class DurableAv1BatchTest {
                     Duration.ofSeconds(1), 0, 25);
             var measure = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal("98.5"), Coverage.FULL_FILE,
                     OptionalLong.of(50), Optional.of(passage));
-            return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measure), checks);
+            var chroma = new ChromaMeasurement(50, BigDecimal.valueOf(42), BigDecimal.valueOf(42));
+            return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measure), checks,
+                    Optional.empty(), OptionalLong.of(50), Optional.of(chroma));
         }
     }
 
