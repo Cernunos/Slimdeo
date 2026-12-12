@@ -13,7 +13,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AudioMode;
@@ -21,6 +23,7 @@ import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
@@ -31,6 +34,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.StageCost;
+import io.github.cernunos.slimdeo.application.VideoTreatment;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationPolicy;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
@@ -126,8 +130,10 @@ class Av1ConversionIntegrationTest {
         var files = new LocalBatchFiles();
         var planner = new PlanAv1Batch(files);
         var analyzer = new AnalyzeAv1Batch(conversion(new FfmpegAv1Encoder()), files);
+        var stricterRecipe = new BatchRecipe(99, AudioMode.COPY, VideoTreatment.PRESERVE);
         var plan = planner.plan(new BatchRequest(List.of(source, blocked, source), List.of(), Optional.empty(),
-                false, "-av1"));
+                false, "-av1", Set.of(), Optional.empty(), 95, Set.of(),
+                Map.of(blocked, new BatchRequest.RowOptions(stricterRecipe))));
 
         assertEquals(1, plan.readyCount());
         assertEquals(Problem.DESTINATION_EXISTS, plan.entries().get(1).problem().orElseThrow());
@@ -137,6 +143,7 @@ class Av1ConversionIntegrationTest {
 
         assertEquals(List.of(0, 1), visited);
         assertEquals(visited, estimates.stream().map(AnalyzeAv1Batch.Estimate::index).toList());
+        assertEquals(List.of(95, 99), estimates.stream().map(AnalyzeAv1Batch.Estimate::targetVmaf).toList());
         var analysis = estimates.getFirst().analysis().orElseThrow();
         assertEquals(sourceBytes.length, analysis.sourceBytes());
         assertTrue(analysis.reachesSampleTarget());

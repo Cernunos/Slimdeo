@@ -81,6 +81,8 @@ final class RowOptionsDialog {
         path.textProperty().bind(folderLabel.textProperty());
         folderLabel.setTooltip(path);
         var choose = new Button(messages.text("batch.chooseOutput"));
+        choose.setId("batch-selection-output");
+        choose.accessibleHelpProperty().bind(folderLabel.textProperty());
         choose.setOnAction(event -> {
             var chooser = new DirectoryChooser();
             chooser.setTitle(messages.text("batch.chooseOutput"));
@@ -92,19 +94,21 @@ final class RowOptionsDialog {
         var inheritFolder = new Button(messages.text("batch.selection.inheritFolder"));
         inheritFolder.setOnAction(event -> folder.set(Optional.empty()));
         var folderControls = new VBox(4, folderLabel, new HBox(6, choose, inheritFolder));
-        addRow(content, 3, "batch.outputFolder", folderControls);
+        addRow(content, 3, "batch.outputFolder", folderControls).setLabelFor(choose);
 
         var customSuffix = new CheckBox(messages.text("batch.selection.customSuffix"));
         customSuffix.setSelected(initial.suffix().isPresent());
         var suffix = new TextField(initial.suffix().orElse(batchSuffix));
+        suffix.setId("batch-selection-suffix");
         suffix.disableProperty().bind(customSuffix.selectedProperty().not());
-        addRow(content, 4, "batch.suffix", new HBox(6, customSuffix, suffix));
+        addRow(content, 4, "batch.suffix", new HBox(6, customSuffix, suffix)).setLabelFor(suffix);
         var invalidSuffix = new Label(messages.text("batch.selection.invalidSuffix"));
         var suffixInvalid = Bindings.createBooleanBinding(
                 () -> customSuffix.isSelected() && !BatchRequest.validSuffix(suffix.getText()),
                 customSuffix.selectedProperty(), suffix.textProperty());
         invalidSuffix.visibleProperty().bind(suffixInvalid);
         invalidSuffix.managedProperty().bind(invalidSuffix.visibleProperty());
+        suffix.accessibleHelpProperty().bind(Bindings.when(suffixInvalid).then(invalidSuffix.getText()).otherwise(""));
         content.add(invalidSuffix, 1, 5);
         dialog.getDialogPane().setContent(content);
 
@@ -136,10 +140,11 @@ final class RowOptionsDialog {
                 .orElseGet(() -> messages.text("batch.rendering.savedOriginal"));
     }
 
-    private void addRow(GridPane content, int index, String key, Node field) {
+    private Label addRow(GridPane content, int index, String key, Node field) {
         var label = new Label(messages.text(key));
         label.setLabelFor(field);
         content.addRow(index, label, field);
+        return label;
     }
 
     private static <T> ChoiceBox<T> choice(List<T> values, T selected, Function<T, String> display) {

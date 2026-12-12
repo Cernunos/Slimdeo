@@ -235,13 +235,13 @@ final class Messages {
                 ? AnalysisStatus.TARGET_MET : AnalysisStatus.BELOW_TARGET;
     }
 
-    String analysisDetails(Estimate estimate, int target) {
+    String analysisDetails(Estimate estimate) {
         if (estimate.error().isPresent()) {
             return analysisError(estimate.error().orElseThrow()) + "\n\n" + text("analysis.unmeasured");
         }
         Av1Analysis analysis = estimate.analysis().orElseThrow();
         String score = format("analysis.score", formatScore(analysis.sampledVmaf(), 6));
-        String threshold = format("conversion.result.target", target);
+        String threshold = format("conversion.result.target", estimate.targetVmaf());
         var lines = new ArrayList<>(List.of(
                 text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
                 score + "  ·  " + threshold,

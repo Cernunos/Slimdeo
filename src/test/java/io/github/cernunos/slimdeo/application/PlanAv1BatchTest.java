@@ -266,24 +266,22 @@ class PlanAv1BatchTest {
     }
 
     @Test
-    void excludesSeparateOutputDirectoriesWithoutExcludingASourceBesideItsOutput() throws Exception {
+    void changingOneDestinationKeepsOtherSourcesInThatDirectory() throws Exception {
         Path first = createFile("collection/originaux/film.mkv");
         Path second = createFile("collection/souvenirs/vidéo.mp4");
         Path sharedOutput = createFile("collection/export commun/résultat.mkv").getParent();
-        Path otherOutput = createFile("collection/export perso/résultat.mkv").getParent();
+        Path selectedOutput = second.getParent();
         var recipe = new BatchRecipe(97, AudioMode.FLAC, VideoTreatment.PRESERVE);
-        var options = Map.of(first, new BatchRequest.RowOptions(recipe, Optional.of(otherOutput), Optional.empty()),
-                second, new BatchRequest.RowOptions(recipe, Optional.of(second.getParent()), Optional.empty()));
+        var options = Map.of(first, new BatchRequest.RowOptions(recipe, Optional.of(selectedOutput), Optional.empty()));
 
         var result = planner.plan(new BatchRequest(List.of(), List.of(new Folder(files.resolve("collection"), true)),
                 Optional.of(sharedOutput), false, "-av1", Set.of(), Optional.empty(), 95, Set.of(), options),
                 ignored -> {});
 
-        assertEquals(List.of(first, second), result.plan().entries().stream().map(Entry::source).toList());
-        assertEquals(Set.of(new ScanIssue(sharedOutput, ScanIssue.Reason.OUTPUT_DIRECTORY),
-                new ScanIssue(otherOutput, ScanIssue.Reason.OUTPUT_DIRECTORY)), Set.copyOf(result.issues()));
-        assertEquals(otherOutput.resolve("film-av1.mkv"), result.plan().entries().getFirst().destination().orElseThrow());
-        assertEquals(second.getParent().resolve("vidéo-av1.mkv"),
+        assertEquals(List.of(first, second), result.plan().entries().stream().filter(Entry::ready).map(Entry::source).toList());
+        assertEquals(List.of(new ScanIssue(sharedOutput, ScanIssue.Reason.OUTPUT_DIRECTORY)), result.issues());
+        assertEquals(selectedOutput.resolve("film-av1.mkv"), result.plan().entries().getFirst().destination().orElseThrow());
+        assertEquals(sharedOutput.resolve("vidéo-av1.mkv"),
                 result.plan().entries().getLast().destination().orElseThrow());
     }
 
