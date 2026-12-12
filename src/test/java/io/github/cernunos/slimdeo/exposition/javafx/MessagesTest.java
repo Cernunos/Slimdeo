@@ -17,6 +17,7 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
+import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
@@ -72,6 +73,20 @@ class MessagesTest {
 
         assertEquals("Size  12,345 bytes", messages.format("report.fileSize", 12345));
         assertEquals("Inspecting Amy’s {2026}.mkv…", messages.format("status.inspecting", "Amy’s {2026}.mkv"));
+    }
+
+    @Test
+    void presentsObservationCoverageAndPercentageInBothLanguages() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ROOT);
+        var history = new Report(List.of(), 3, 0);
+
+        assertEquals("Réglages observés…", french.text("history.open"));
+        assertEquals("Observed settings…", english.text("history.open"));
+        assertTrue(french.observedCoverage(history).contains("vidéo entière"));
+        assertTrue(english.observedCoverage(history).contains("Attempts excluded  3"));
+        assertEquals("12,5 %", french.observedGain(new BigDecimal("12.5")));
+        assertEquals("12.5%", english.observedGain(new BigDecimal("12.5")));
     }
 
     @Test

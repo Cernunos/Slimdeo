@@ -362,6 +362,88 @@ class LocalBatchStoreTest {
         }
     }
 
+    @Test
+    void restoresComparableEvidenceAfterDiscardAndKeepsTheCsvContract() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        Path export = directory.resolve("essais.csv");
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.record(attempt(batch));
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(5), Coverage.FULL_FILE, Outcome.REJECTED,
+                    "BELOW_QUALITY_TARGET", "96.999"));
+            locked.discard();
+        }
+
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var history = locked.readAttemptHistory();
+            assertEquals(1, history.ignoredAttempts(), "A legacy attempt is still exported but cannot join a cohort");
+            assertEquals(2, history.observations().size());
+            var accepted = history.observations().getFirst();
+            var rejected = history.observations().getLast();
+            assertEquals(SOURCE_HASH, accepted.sourceSha256());
+            assertEquals(RECORDED_AT, accepted.recordedAt());
+            assertEquals(rejected.group(), accepted.group());
+            assertEquals("svt-av1-420-lp4-v1", accepted.group().recipeId());
+            assertEquals("8.1.4", accepted.group().ffmpegVersion());
+            assertEquals("vmaf_v0.6.1", accepted.group().modelVersion());
+            assertEquals(AudioMode.COPY, accepted.group().audioMode());
+            assertEquals("High", accepted.group().source().profile());
+            assertEquals("25", accepted.group().source().frameRate());
+            assertEquals("bt709", accepted.group().source().matrix());
+            assertEquals(5000, accepted.evidence().sourceBytes());
+            assertEquals(3400, accepted.evidence().candidateBytes());
+            assertEquals(80, accepted.evidence().measurement().orElseThrow().frameCount().orElseThrow());
+            assertEquals(new BigDecimal("96.999"), rejected.evidence().measurement().orElseThrow().score());
+            assertEquals(history, locked.readAttemptHistory());
+            locked.export(export);
+            String csv = Files.readString(export);
+            assertEquals(4, csv.lines().count(), "The export retains both new attempts and the legacy one");
+            assertFalse(csv.contains("recipe_id"));
+            assertFalse(csv.contains("svt-av1-420-lp4-v1"));
+            assertFalse(csv.contains(SOURCE_HASH));
+        }
+    }
+
+    @Test
+    void skipsUnqualifiedAndMalformedRecordsWithoutChangingTheStateFiles() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.EXCERPTS, Outcome.PASSED, null, "98.51"));
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.FAILED,
+                    "ENCODING_ERROR", "98.51"));
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "96.999"));
+            var lut = new VideoTreatment.Lut(directory.resolve("S-Log3 vers Rec.709.cube"), "a".repeat(64));
+            var rendered = new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), batch.rows(), batch.audioMode(),
+                    new VideoTreatment(Optional.of(lut)));
+            locked.replace(rendered);
+            locked.record(observedAttempt(rendered, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
+            Path malformed = state().resolve("attempt-0000000000000000001-" + UUID.randomUUID() + ".properties");
+            byte[] unreadable = { (byte) 0xff };
+            Files.write(malformed, unreadable);
+            Path oversized = state().resolve("attempt-0000000000000000002-" + UUID.randomUUID() + ".properties");
+            Files.writeString(oversized, " ".repeat(16 * 1024 + 1));
+
+            var history = locked.readAttemptHistory();
+            assertEquals(6, history.ignoredAttempts());
+            assertEquals(1, history.observations().size());
+            assertEquals((byte) 0xff, Files.readAllBytes(malformed)[0]);
+            assertEquals(16 * 1024 + 1, Files.size(oversized));
+            assertEquals(rendered, locked.load().orElseThrow());
+        }
+    }
+
+    @Test
+    void historyRequiresAnOpenLock() throws IOException {
+        var locked = new LocalBatchStore(state()).open();
+        locked.close();
+        assertThrows(IOException.class, locked::readAttemptHistory);
+    }
+
     private Path state() {
         return directory.resolve("état privé");
     }
@@ -402,6 +484,25 @@ class LocalBatchStoreTest {
                 OptionalLong.of(5000), OptionalLong.of(3400), Map.of(MediaCheck.TRACKS, CheckResult.PASSED));
         return new StoredAttempt(batch.id(), 0, batch.targetVmaf(), RECORDED_AT, tools, Optional.of(SOURCE_HASH),
                 Optional.of(source), attempt);
+    }
+
+    private static StoredAttempt observedAttempt(StoredBatch batch, Instant date, Coverage scope, Outcome outcome,
+                                                  String reason, String scoreText) {
+        var tools = new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
+        var details = new VideoInfo.Details("High", Optional.of(new BigDecimal("25.000")), "progressive",
+                "bt709", "bt709", "bt709", "tv", List.of(), List.of(), 0);
+        var source = new VideoInfo("h264", 1280, 720, "yuv420p", Optional.of(Duration.ofSeconds(4)), 5000,
+                Optional.of(details));
+        var score = new BigDecimal(scoreText);
+        var metric = new VmafMeasurement("vmaf", "vmaf_v0.6.1", score, scope, OptionalLong.of(80));
+        var attempt = new EncodingAttempt(scope, 38, OptionalInt.of(8), Duration.ofMillis(1600), outcome,
+                Optional.ofNullable(reason), Optional.of(score), Optional.of(metric),
+                OptionalLong.of(5000), OptionalLong.of(3400),
+                Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
+                        MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
+                        MediaCheck.TRACKS, CheckResult.PASSED), Optional.of("svt-av1-420-lp4-v1"));
+        return new StoredAttempt(batch.id(), 0, batch.targetVmaf(), date, tools, Optional.of(SOURCE_HASH),
+                Optional.of(source), attempt, batch.audioMode(), batch.videoTreatment().lut().isPresent());
     }
 
     private void verifyLockFromAnotherProcess(boolean held) throws Exception {

@@ -4,17 +4,38 @@ package io.github.cernunos.slimdeo.infrastructure.files;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Properties;
 import java.util.UUID;
-import io.github.cernunos.slimdeo.application.AudioMode;
 import java.util.regex.Pattern;
+import io.github.cernunos.slimdeo.application.AttemptHistory.Journal;
+import io.github.cernunos.slimdeo.application.AttemptHistory.Observation;
+import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
+import io.github.cernunos.slimdeo.application.AttemptHistory.VideoProfile;
+import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
+import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.application.StoredAttempt;
+import io.github.cernunos.slimdeo.application.VideoInfo;
+import io.github.cernunos.slimdeo.domain.PublicationDecision;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
+import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import io.github.cernunos.slimdeo.domain.PublicationPolicy;
+import io.github.cernunos.slimdeo.domain.QualityTarget;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement;
+import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 
 import static io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.put;
 import static io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.putOptional;
@@ -23,7 +44,11 @@ import static io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.pu
 final class LocalAttemptJournal {
     private static final Pattern FILE_NAME = Pattern.compile(
             "attempt-[0-9]{19}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.properties");
+    private static final Pattern SOURCE_HASH = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern RECIPE_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,95}");
     private static final int MAX_ATTEMPT_BYTES = 16 * 1024;
+    private static final String HISTORY_VERSION = "1";
+    // Keep the CSV contract independent of the additional machine-local properties.
     private static final List<String> EXPORT_COLUMNS = List.of(
             "recorded_at", "batch_id", "row_index", "target_vmaf",
             "ffmpeg_version", "ffprobe_version", "svt_av1_available", "vmaf_available",
@@ -64,6 +89,12 @@ final class LocalAttemptJournal {
         });
 
         var attempt = stored.attempt();
+        attempt.recipeId().ifPresent(recipe -> {
+            put(data, "history_version", HISTORY_VERSION);
+            put(data, "recipe_id", recipe);
+            put(data, "lut_applied", stored.lutApplied());
+            stored.sourceInfo().flatMap(VideoInfo::details).ifPresent(details -> writeProfile(data, details));
+        });
         put(data, "scope", attempt.scope());
         put(data, "crf", attempt.crf());
         attempt.preset().ifPresent(value -> put(data, "preset", value));
@@ -92,6 +123,118 @@ final class LocalAttemptJournal {
         String name = String.format(Locale.ROOT, "attempt-%019d-%s.properties",
                 stored.recordedAt().toEpochMilli(), UUID.randomUUID());
         files.replace(name, data, MAX_ATTEMPT_BYTES);
+    }
+
+    private static void writeProfile(Properties data, VideoInfo.Details details) {
+        put(data, "source_profile", details.profile());
+        put(data, "source_frame_rate", details.averageFrameRate()
+                .map(rate -> rate.stripTrailingZeros().toPlainString()).orElse(""));
+        put(data, "source_primaries", details.primaries());
+        put(data, "source_transfer", details.transfer());
+        put(data, "source_matrix", details.matrix());
+        put(data, "source_range", details.range());
+    }
+
+    Journal readHistory() throws IOException {
+        var observations = new ArrayList<Observation>();
+        List<String> attempts = files.names(FILE_NAME.asMatchPredicate());
+        for (String name : attempts) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Attempt history reading cancelled");
+            }
+            try {
+                files.read(name, MAX_ATTEMPT_BYTES).flatMap(LocalAttemptJournal::readObservation)
+                        .ifPresent(observations::add);
+            } catch (LocalStateFiles.MalformedStateFile ignored) {
+                // A damaged record remains available for diagnostics. The other records still count.
+            }
+        }
+        return new Journal(observations, attempts.size() - observations.size());
+    }
+
+    private static Optional<Observation> readObservation(Properties data) {
+        if (!HISTORY_VERSION.equals(data.getProperty("history_version"))
+                || !Coverage.FULL_FILE.name().equals(data.getProperty("scope"))
+                || !Coverage.FULL_FILE.name().equals(data.getProperty("vmaf_coverage"))
+                || !"false".equals(data.getProperty("lut_applied"))) {
+            return Optional.empty();
+        }
+        try {
+            BatchStateCodec.requireSchema(data);
+            var outcome = Outcome.valueOf(required(data, "outcome"));
+            if (outcome != Outcome.PASSED && outcome != Outcome.REJECTED) {
+                return Optional.empty();
+            }
+            var observation = measuredObservation(data);
+            var target = QualityTarget.forPoints(integer(data, "target_vmaf"));
+            var decision = PublicationPolicy.assess(target, observation.evidence());
+            String recordedReason = data.getProperty("outcome_code", "");
+            boolean consistent = decision == PublicationDecision.ELIGIBLE
+                    ? outcome == Outcome.PASSED && recordedReason.isEmpty()
+                    : outcome == Outcome.REJECTED && decision.name().equals(recordedReason);
+            return consistent ? Optional.of(observation) : Optional.empty();
+        } catch (IllegalArgumentException | DateTimeException | IOException malformed) {
+            return Optional.empty();
+        }
+    }
+
+    private static Observation measuredObservation(Properties data) {
+        String identity = required(data, "source_sha256");
+        String recipe = required(data, "recipe_id");
+        int crf = integer(data, "crf");
+        int preset = integer(data, "preset");
+        if (!SOURCE_HASH.matcher(identity).matches() || !RECIPE_ID.matcher(recipe).matches()
+                || crf < 0 || crf > 63 || preset < 0) {
+            throw new IllegalArgumentException("Invalid attempt identity or encoder settings");
+        }
+        var profile = new VideoProfile(required(data, "source_codec"), integer(data, "source_width"),
+                integer(data, "source_height"), required(data, "source_pixel_format"), value(data, "source_profile"),
+                value(data, "source_frame_rate"), value(data, "source_primaries"), value(data, "source_transfer"),
+                value(data, "source_matrix"), value(data, "source_range"));
+        String model = required(data, "vmaf_model");
+        String version = required(data, "vmaf_model_version");
+        var group = new RecipeGroup(profile, recipe, crf, preset, required(data, "ffmpeg_version"),
+                required(data, "ffprobe_version"), model, version, AudioMode.valueOf(required(data, "audio_mode")));
+        var quality = new VmafMeasurement(model, version, new BigDecimal(required(data, "vmaf_score")),
+                Coverage.FULL_FILE, OptionalLong.of(longValue(data, "frames")));
+        long source = longValue(data, "measured_source_bytes");
+        if (profile.width() <= 0 || profile.height() <= 0 || source != longValue(data, "source_file_bytes")) {
+            throw new IllegalArgumentException("The measured video differs from the source profile");
+        }
+        var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
+        for (MediaCheck check : MediaCheck.values()) {
+            var result = CheckResult.valueOf(required(data, check.name().toLowerCase(Locale.ROOT)));
+            if (result != CheckResult.PASSED) {
+                throw new IllegalArgumentException("The attempt lacks verified media checks");
+            }
+            checks.put(check, result);
+        }
+        var evidence = new PublicationEvidence(source, longValue(data, "candidate_bytes"), Optional.of(quality), checks);
+        return new Observation(identity, Instant.parse(required(data, "recorded_at")), group, evidence);
+    }
+
+    private static String value(Properties data, String name) {
+        String value = data.getProperty(name);
+        if (value == null) {
+            throw new IllegalArgumentException("Missing attempt field: " + name);
+        }
+        return value;
+    }
+
+    private static String required(Properties data, String name) {
+        String value = value(data, name);
+        if (value.isBlank()) {
+            throw new IllegalArgumentException("Empty attempt field: " + name);
+        }
+        return value;
+    }
+
+    private static int integer(Properties data, String name) {
+        return Integer.parseInt(required(data, name));
+    }
+
+    private static long longValue(Properties data, String name) {
+        return Long.parseLong(required(data, name));
     }
 
     void export(Path destination) throws IOException {

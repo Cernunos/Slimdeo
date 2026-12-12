@@ -8,6 +8,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ class Av1MeasurementsIntegrationTest {
         var full = verifier.verify(source, candidate, directory).measurement().orElseThrow();
 
         assertEquals(OptionalInt.of(8), encoder.preset());
+        assertEquals(Optional.of("svt-av1-420-lp4-v1"), encoder.recipe(source, directory).id());
         var sampleMeasurement = excerpt.measurement().orElseThrow();
         assertEquals(excerpt.score(), sampleMeasurement.score());
         assertEquals(Coverage.EXCERPTS, sampleMeasurement.coverage());

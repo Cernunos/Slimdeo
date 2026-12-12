@@ -256,7 +256,7 @@ class ConvertAv1Test {
     }
 
     @Test
-    void reportsAllTrialsBeforeThePublicationCheck() throws Exception {
+    void reportsEachIntegralTrialAfterTheSourceFingerprintCheck() throws Exception {
         var fixture = new Fixture();
         fixture.sampleScores.put(38, new BigDecimal("94.99999"));
         fixture.evidence.add(evidence("94.96", 720, Coverage.FULL_FILE));
@@ -273,6 +273,10 @@ class ConvertAv1Test {
 
             @Override
             public void attempted(EncodingAttempt attempt) {
+                if (attempt.scope() == Coverage.FULL_FILE) {
+                    long previousFull = attempts.stream().filter(previous -> previous.scope() == Coverage.FULL_FILE).count();
+                    assertEquals(previousFull + 1, fixture.sourceChecks);
+                }
                 attempts.add(attempt);
             }
 
@@ -281,9 +285,9 @@ class ConvertAv1Test {
                                           Av1ConversionResult verifiedResult) {
                 assertSame(fixture, staging);
                 assertEquals(fixture.candidates.getLast(), candidate);
-                assertEquals(4, attempts.size());
+                assertEquals(3, attempts.size());
                 assertNull(fixture.publishedCandidate);
-                assertFalse(fixture.sourceChecked);
+                assertEquals(1, fixture.sourceChecks);
                 prepared.add(verifiedResult);
             }
         };
@@ -295,7 +299,7 @@ class ConvertAv1Test {
                 attempts.stream().map(EncodingAttempt::scope).toList());
         assertEquals(List.of(38, 32, 32, 26), attempts.stream().map(EncodingAttempt::crf).toList());
         assertTrue(attempts.stream().allMatch(attempt -> attempt.preset().equals(OptionalInt.of(8))
-                && !attempt.elapsed().isNegative()));
+                && attempt.recipeId().equals(Optional.of("test-av1-v1")) && !attempt.elapsed().isNegative()));
         assertEquals(List.of(Outcome.REJECTED, Outcome.PASSED, Outcome.REJECTED, Outcome.PASSED),
                 attempts.stream().map(EncodingAttempt::outcome).toList());
         assertEquals(Optional.of(new BigDecimal("94.99999")), attempts.getFirst().vmafScore());
@@ -338,7 +342,13 @@ class ConvertAv1Test {
     void rechecksTheSourceAfterPreparingPublicationAndDoesNotPublishAChangedInput() {
         var fixture = new Fixture();
         fixture.evidence.add(evidence("96", 800, Coverage.FULL_FILE));
+        var attempts = new ArrayList<EncodingAttempt>();
         var observer = new ConvertAv1.Observer() {
+            @Override
+            public void attempted(EncodingAttempt attempt) {
+                attempts.add(attempt);
+            }
+
             @Override
             public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
                                           Av1ConversionResult verifiedResult) {
@@ -350,14 +360,24 @@ class ConvertAv1Test {
                 () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
 
         assertSame(fixture.sourceCheckFailure, failure);
+        assertTrue(attempts.stream().noneMatch(attempt -> attempt.scope() == Coverage.FULL_FILE));
         assertNull(fixture.publishedCandidate);
         assertTrue(fixture.closed);
     }
 
-    @Test
-    void reportsAFullVerificationFailureWithoutInventingAQualityScore() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportsAFullVerificationFailureWithoutRecordingAQualityScore(boolean sourceChanged) {
         var fixture = new Fixture();
-        fixture.verificationFailure = new IOException("Verifier unavailable");
+        IOException expected;
+        if (sourceChanged) {
+            expected = new ConversionPreflightException(Reason.SOURCE_CHANGED);
+            fixture.sourceChangedDuringVerification = expected;
+            fixture.evidence.add(evidence("96", 800, Coverage.FULL_FILE));
+        } else {
+            expected = new IOException("Verifier unavailable");
+            fixture.verificationFailure = expected;
+        }
         var attempts = new ArrayList<EncodingAttempt>();
         var observer = new ConvertAv1.Observer() {
             @Override
@@ -369,11 +389,12 @@ class ConvertAv1Test {
         var failure = assertThrows(IOException.class,
                 () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
 
-        assertSame(fixture.verificationFailure, failure);
+        assertSame(expected, failure);
         assertEquals(2, attempts.size());
         assertEquals(Coverage.FULL_FILE, attempts.getLast().scope());
         assertEquals(Outcome.FAILED, attempts.getLast().outcome());
         assertEquals(Optional.of("VERIFICATION_ERROR"), attempts.getLast().outcomeCode());
+        assertEquals(Optional.of("test-av1-v1"), attempts.getLast().recipeId());
         assertTrue(attempts.getLast().vmafScore().isEmpty());
         assertNull(fixture.publishedCandidate);
     }
@@ -402,6 +423,7 @@ class ConvertAv1Test {
         assertEquals(1, attempts.size());
         assertEquals(Outcome.INTERRUPTED, attempts.getFirst().outcome());
         assertEquals(Optional.of("INTERRUPTED"), attempts.getFirst().outcomeCode());
+        assertEquals(Optional.of("test-av1-v1"), attempts.getFirst().recipeId());
         assertTrue(attempts.getFirst().measurement().isEmpty());
         assertNull(fixture.publishedCandidate);
     }
@@ -429,10 +451,13 @@ class ConvertAv1Test {
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
+        private IOException sourceChangedDuringVerification;
         private IOException sourceCheckFailure;
         private IOException cleanupFailure;
         private boolean interruptDuringSample;
+        private boolean verificationCompleted;
         private boolean sourceChecked;
+        private int sourceChecks;
         private boolean sourceCheckedBeforePublication;
         private boolean opened;
         private boolean closed;
@@ -466,6 +491,11 @@ class ConvertAv1Test {
         }
 
         @Override
+        public Av1Encoder.Recipe recipe(Path source, Path directory) {
+            return new Av1Encoder.Recipe(preset(), Optional.of("test-av1-v1"));
+        }
+
+        @Override
         public void encode(Path source, Path candidate, int crf) {
             encodedCrfs.add(crf);
             candidates.add(candidate);
@@ -481,7 +511,9 @@ class ConvertAv1Test {
             if (verificationFailure != null) {
                 throw verificationFailure;
             }
-            return evidence.removeFirst();
+            var result = evidence.removeFirst();
+            verificationCompleted = true;
+            return result;
         }
 
         @Override
@@ -506,6 +538,14 @@ class ConvertAv1Test {
                 throw sourceCheckFailure;
             }
             sourceChecked = true;
+            sourceChecks++;
+        }
+
+        @Override
+        public void checkSourceIdentity() throws IOException {
+            if (verificationCompleted && sourceChangedDuringVerification != null) {
+                throw sourceChangedDuringVerification;
+            }
         }
 
         @Override

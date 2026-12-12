@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import io.github.cernunos.slimdeo.application.AttemptHistory.Journal;
 import io.github.cernunos.slimdeo.application.BatchStore;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
@@ -125,10 +126,17 @@ public final class LocalBatchStore implements BatchStore {
         @Override
         public void record(StoredAttempt attempt) throws IOException {
             Snapshot snapshot = currentBatch(attempt.batchId(), attempt.rowIndex());
-            if (attempt.targetVmaf() != snapshot.batch().targetVmaf() || attempt.audioMode() != snapshot.batch().audioMode()) {
+            if (attempt.targetVmaf() != snapshot.batch().targetVmaf()
+                    || attempt.audioMode() != snapshot.batch().audioMode()
+                    || attempt.lutApplied() != snapshot.batch().videoTreatment().lut().isPresent()) {
                 throw new BatchStoreException(Reason.CHANGED);
             }
             persist(() -> journal.record(attempt));
+        }
+
+        @Override
+        public Journal readAttemptHistory() throws IOException {
+            return journal.readHistory();
         }
 
         @Override

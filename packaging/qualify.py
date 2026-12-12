@@ -20,7 +20,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 PREVIOUS_VERSION = "0.1.0"
 ROOT = Path(__file__).resolve().parent
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")

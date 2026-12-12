@@ -111,6 +111,14 @@ public final class DurableAv1Batch {
         }
     }
 
+    public AttemptHistory.Snapshot observedSettings() throws IOException {
+        AttemptHistory.Journal journal;
+        try (var locked = store.open()) {
+            journal = locked.readAttemptHistory();
+        }
+        return AttemptHistory.summarize(journal);
+    }
+
     public void purge() throws IOException {
         try (var locked = store.open()) {
             locked.purge();
@@ -294,6 +302,7 @@ public final class DurableAv1Batch {
         private final UUID batchId;
         private final int targetVmaf;
         private final AudioMode audioMode;
+        private final boolean lutApplied;
         private final List<StoredRow> rows;
 
         private Recorder(BatchStore.Locked locked, StoredBatch batch) {
@@ -301,6 +310,7 @@ public final class DurableAv1Batch {
             batchId = batch.id();
             targetVmaf = batch.targetVmaf();
             audioMode = batch.audioMode();
+            lutApplied = batch.videoTreatment().lut().isPresent();
             rows = new ArrayList<>(batch.rows());
         }
 
@@ -311,24 +321,26 @@ public final class DurableAv1Batch {
         }
 
         @Override
-        public ConvertAv1.Observer observe(int index, Path source, EncodingToolStatus tools) throws InterruptedException {
-            Optional<VideoInfo> profile = inspectSource(source);
+        public ConvertAv1.Observer observe(int index, Path source, EncodingToolStatus tools) {
             return new ConvertAv1.Observer() {
+                private Optional<VideoInfo> profile = Optional.empty();
+
                 @Override
-                public void sourceIdentified(Optional<String> sourceSha256) throws IOException {
+                public void sourceIdentified(Optional<String> sourceSha256) throws IOException, InterruptedException {
                     var previous = rows.get(index).sourceSha256();
                     if (previous.isPresent() && !previous.equals(sourceSha256)) {
                         throw new ConversionPreflightException(ConversionPreflightException.Reason.SOURCE_CHANGED);
                     }
                     update(index, new StoredRow(Phase.RUNNING, Optional.empty(), sourceSha256, Optional.empty(),
                             Optional.empty()));
+                    profile = inspectSource(source);
                 }
 
                 @Override
                 public void attempted(EncodingAttempt attempt) throws IOException {
                     var row = rows.get(index);
                     var recorded = new StoredAttempt(batchId, index, targetVmaf, Instant.now(), tools, row.sourceSha256(),
-                            profile, attempt, audioMode);
+                            profile, attempt, audioMode, lutApplied);
                     write(() -> locked.record(recorded));
                 }
 

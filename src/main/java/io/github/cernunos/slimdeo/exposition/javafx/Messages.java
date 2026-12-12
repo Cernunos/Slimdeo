@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
+import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
+import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
@@ -250,6 +252,57 @@ final class Messages {
 
     String audioMode(AudioMode mode) {
         return text("batch.audio." + mode.name());
+    }
+
+    String observedSetting(RecipeGroup group) {
+        String identity = group.recipeId();
+        String encoder = identity.startsWith("svt-av1-") ? "SVT-AV1"
+                : identity.startsWith("libaom-av1-") ? "libaom AV1" : identity;
+        return format("history.settingCell", encoder, group.crf());
+    }
+
+    String observedGain(BigDecimal percentage) {
+        var format = NumberFormat.getPercentInstance(locale);
+        format.setMaximumFractionDigits(2);
+        return format.format(percentage.movePointLeft(2));
+    }
+
+    String observedDetails(RecipeGroup group) {
+        var source = group.source();
+        return String.join("\n",
+                format("history.detail.source", declared(source.profile()), observedFrameRate(source.frameRate())),
+                format("report.colorTags", declared(source.primaries()), declared(source.transfer()),
+                        declared(source.matrix()), declared(source.range())),
+                format("history.detail.recipe", group.recipeId(), group.preset(), audioMode(group.audioMode())),
+                format("history.detail.tools", group.ffmpegVersion(), group.ffprobeVersion(),
+                        group.modelName(), group.modelVersion()));
+    }
+
+    private String observedFrameRate(String rate) {
+        try {
+            return formatScore(new BigDecimal(rate), 3);
+        } catch (NumberFormatException missing) {
+            return text("report.notDeclared");
+        }
+    }
+
+    String observedCoverage(Report report) {
+        var lines = new ArrayList<String>();
+        if (report.summaries().isEmpty()) {
+            lines.add(text("history.empty"));
+        }
+        if (report.ignoredAttempts() > 0) {
+            lines.add(format("history.ignored", report.ignoredAttempts()));
+        }
+        if (report.duplicateAttempts() > 0) {
+            lines.add(format("history.duplicates", report.duplicateAttempts()));
+        }
+        return String.join("\n", lines);
+    }
+
+    String observedHistoryError(Throwable error) {
+        boolean inUse = error instanceof BatchStoreException failure && failure.reason() == BatchStoreException.Reason.IN_USE;
+        return text(inUse ? "history.inUse" : "history.error");
     }
 
     String savedBatchSettings(Snapshot snapshot) {

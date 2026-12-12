@@ -20,6 +20,8 @@ public interface BatchStore {
 
         void record(StoredAttempt attempt) throws IOException;
 
+        AttemptHistory.Journal readAttemptHistory() throws IOException;
+
         void export(Path destination) throws IOException;
 
         void discard() throws IOException;
