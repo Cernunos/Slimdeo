@@ -14,7 +14,7 @@ Outils utilisés sous Linux. FFmpeg `n8.1.4-18-g22b33bc196` épinglé par la CI,
 
 - **Calibrage.** `testsrc2`, `testsrc` et un dégradé à trois couleurs avec la graine 352. Les mires font 320 × 180 pixels, à 25 images/s sur 100 images. Références FFV1, BT.709, 4:2:0 en 8 et 10 bits et 4:2:2 en 10 bits. Les échantillons de `testsrc2` couvrent aussi la pleine plage. Encoder avec SVT-AV1 preset 8 pour le 4:2:0 et libaom pour le 4:2:2. Essais au CRF 38, 32, 26, 20, 14, 8 et 6. Les cinq premiers correspondent à la grille de l’application.
 - **Défauts injectés.** Neutraliser Cb et Cr sur toute la mire ou sur 1, 10 et 25 images. Échanger les deux plans, diviser la saturation par deux, neutraliser une petite zone ou flouter la luminance seule. Garder les tags couleur de la référence et mesurer tous les candidats.
-- **Validation séparée.** Figer le seuil avant les essais sur les mires de Mandelbrot, les barres et l’arc-en-ciel en mouvement, puis sur l’extrait filmé « Elephant’s Dream ». Ajouter une recette caméra 4:2:2 avec LUT et une mire 3840 × 2160 à 50 images/s où le bruit chromatique varie dans le temps. [Provenance du média filmé](recette-video-filmee.md)
+- **Validation séparée.** Figer le seuil avant les essais sur les mires de Mandelbrot, les barres et l’arc-en-ciel en mouvement, puis sur l’extrait filmé `Elephant.webm` d’OJjnr. Ajouter une recette caméra 4:2:2 avec LUT et une mire 3840 × 2160 à 50 images/s où le bruit chromatique varie dans le temps. [Provenance du média filmé](recette-video-filmee.md)
 
 | Jeu | Encodages AV1 usuels | Candidats plus petits à 95 / 97 / 99 VMAF | Refus chromatiques parmi ces candidats |
 | --- | ---: | ---: | ---: |
