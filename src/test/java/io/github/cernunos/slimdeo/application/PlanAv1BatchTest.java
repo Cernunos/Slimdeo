@@ -5,7 +5,9 @@ package io.github.cernunos.slimdeo.application;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -13,6 +15,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchRequest.Folder;
@@ -41,6 +45,33 @@ class PlanAv1BatchTest {
                         second.toRealPath().resolveSibling("Les Pyrénées-av1.mkv")),
                 plan.entries().stream().filter(Entry::ready).map(entry -> entry.destination().orElseThrow()).toList());
         assertEquals(Optional.of(Problem.DUPLICATE_SOURCE), plan.entries().getLast().problem());
+    }
+
+    @Test
+    void previewsPerVideoTargetDestinationAndSuffixWithoutWritingAnything() throws Exception {
+        var first = createFile("caméra/01.mov");
+        var second = createFile("caméra/02.mp4");
+        var third = createFile("caméra/03.mkv");
+        var defaultOutput = Files.createDirectory(files.resolve("sorties"));
+        var selectedOutput = Files.createDirectory(files.resolve("extraits"));
+        var recipe = new BatchRecipe(99, AudioMode.FLAC, VideoTreatment.PRESERVE);
+        var options = Map.of(second, new BatchRequest.RowOptions(recipe, Optional.of(selectedOutput), Optional.empty()),
+                third, new BatchRequest.RowOptions(recipe, Optional.empty(), Optional.of("-copie")));
+
+        var plan = planner.plan(new BatchRequest(List.of(), List.of(new Folder(first.getParent(), true)),
+                Optional.of(defaultOutput), false, "-av1", Set.of(), Optional.of("{nom}-{cible}-{index}"),
+                95, Set.of(), options));
+
+        assertEquals(3, plan.readyCount());
+        assertEquals(List.of(defaultOutput.resolve("01-95-1.mkv"), selectedOutput.resolve("02-99-2.mkv"),
+                        defaultOutput.resolve("03-copie.mkv")),
+                plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+        assertEquals(List.of(Optional.empty(), Optional.of(recipe), Optional.of(recipe)),
+                plan.entries().stream().map(Entry::recipeOverride).toList());
+        assertEquals("caméra/03.mkv", Files.readString(third));
+        for (var entry : plan.entries()) {
+            assertFalse(Files.exists(entry.destination().orElseThrow()));
+        }
     }
 
     @Test
@@ -216,13 +247,44 @@ class PlanAv1BatchTest {
     }
 
     @Test
-    void showsTheFailedFolderWhenAnImportCannotBeRead() {
+    void showsAFailedImportWithoutRemovingOtherRootsOrDuplicatingTheReadySource() throws Exception {
         Path missing = files.resolve("inexistant");
+        Path first = createFile("premier/jour 1/vidéo.mkv");
+        Path second = createFile("deuxième/vidéo.mov");
+        var updates = new ArrayList<ScanProgress>();
 
-        var failure = assertThrows(BatchImportException.class, () -> planner.plan(new BatchRequest(List.of(),
-                List.of(new Folder(missing, true)), Optional.empty(), false, "-av1")));
+        var result = planner.plan(new BatchRequest(List.of(first),
+                List.of(new Folder(files.resolve("premier"), true), new Folder(missing, true),
+                        new Folder(files.resolve("deuxième"), true)), Optional.empty(), false, "-av1"),
+                updates::add);
 
-        assertEquals(missing, failure.directory());
+        assertEquals(List.of(first, first, second), result.plan().entries().stream().map(Entry::source).toList());
+        assertEquals(List.of(first, second),
+                result.plan().entries().stream().filter(Entry::ready).map(Entry::source).toList());
+        assertEquals(List.of(new ScanIssue(missing, ScanIssue.Reason.UNAVAILABLE)), result.issues());
+        assertEquals(new ScanProgress(3, 2, 2), updates.getLast());
+    }
+
+    @Test
+    void excludesSeparateOutputDirectoriesWithoutExcludingASourceBesideItsOutput() throws Exception {
+        Path first = createFile("collection/originaux/film.mkv");
+        Path second = createFile("collection/souvenirs/vidéo.mp4");
+        Path sharedOutput = createFile("collection/export commun/résultat.mkv").getParent();
+        Path otherOutput = createFile("collection/export perso/résultat.mkv").getParent();
+        var recipe = new BatchRecipe(97, AudioMode.FLAC, VideoTreatment.PRESERVE);
+        var options = Map.of(first, new BatchRequest.RowOptions(recipe, Optional.of(otherOutput), Optional.empty()),
+                second, new BatchRequest.RowOptions(recipe, Optional.of(second.getParent()), Optional.empty()));
+
+        var result = planner.plan(new BatchRequest(List.of(), List.of(new Folder(files.resolve("collection"), true)),
+                Optional.of(sharedOutput), false, "-av1", Set.of(), Optional.empty(), 95, Set.of(), options),
+                ignored -> {});
+
+        assertEquals(List.of(first, second), result.plan().entries().stream().map(Entry::source).toList());
+        assertEquals(Set.of(new ScanIssue(sharedOutput, ScanIssue.Reason.OUTPUT_DIRECTORY),
+                new ScanIssue(otherOutput, ScanIssue.Reason.OUTPUT_DIRECTORY)), Set.copyOf(result.issues()));
+        assertEquals(otherOutput.resolve("film-av1.mkv"), result.plan().entries().getFirst().destination().orElseThrow());
+        assertEquals(second.getParent().resolve("vidéo-av1.mkv"),
+                result.plan().entries().getLast().destination().orElseThrow());
     }
 
     private Path createFile(String name) throws IOException {

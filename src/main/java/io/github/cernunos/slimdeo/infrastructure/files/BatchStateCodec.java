@@ -9,18 +9,21 @@ import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.ChromaReport;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.PassageReport;
@@ -33,14 +36,16 @@ import io.github.cernunos.slimdeo.application.VideoTreatment;
 /** Explicit, versioned encoding of the approved paths and their durable states. */
 final class BatchStateCodec {
     static final int MAX_ROWS = 50_000;
-    // Older plans at the 64 MiB limit acquire an explicit UUID per row when saved again.
+    // Older plans at the 64 MiB limit acquire explicit row identities and order when saved again.
     static final int MAX_SNAPSHOT_BYTES = 72 * 1024 * 1024;
     static final int MAX_ROW_BYTES = 64 * 1024;
+    private static final String CONFIGURED_ROWS = "5";
     private static final String IDENTIFIED_ROWS = "4";
     private static final String LUT_SNAPSHOT = "3";
     private static final String APPLY_LUT = "batch.applyLut";
     private static final String LUT_PATH = "batch.lut.path";
     private static final String LUT_SHA256 = "batch.lut.sha256";
+    private static final String EXECUTION_ORDER = "batch.executionOrder";
 
     private BatchStateCodec() {
     }
@@ -54,7 +59,9 @@ final class BatchStateCodec {
             throw new IOException("The batch exceeds the supported number of rows");
         }
         Properties data = newDocument();
-        put(data, "schema", IDENTIFIED_ROWS);
+        boolean reordered = !batch.executionOrder().equals(StoredBatch.defaultExecutionOrder(batch.plan()));
+        boolean customized = batch.plan().entries().stream().anyMatch(entry -> entry.recipeOverride().isPresent());
+        put(data, "schema", reordered || customized ? CONFIGURED_ROWS : IDENTIFIED_ROWS);
         put(data, "batch.id", batch.id());
         put(data, "batch.generation", snapshot.generation());
         put(data, "batch.target", batch.targetVmaf());
@@ -66,6 +73,10 @@ final class BatchStateCodec {
             put(data, LUT_SHA256, lut.sha256());
         });
         put(data, "batch.rows", batch.rows().size());
+        if (reordered) {
+            put(data, EXECUTION_ORDER,
+                    batch.executionOrder().stream().map(String::valueOf).collect(Collectors.joining(",")));
+        }
         for (int index = 0; index < batch.rows().size(); index++) {
             put(data, index + ".entry.id", batch.rowIds().get(index));
             writeEntry(data, index + ".entry.", batch.plan().entries().get(index));
@@ -76,7 +87,8 @@ final class BatchStateCodec {
 
     static Snapshot decodeSnapshot(Properties data) throws IOException {
         String schema = data.getProperty("schema");
-        boolean identifiedRows = IDENTIFIED_ROWS.equals(schema);
+        boolean configuredRows = CONFIGURED_ROWS.equals(schema);
+        boolean identifiedRows = IDENTIFIED_ROWS.equals(schema) || configuredRows;
         boolean legacyLut = LUT_SNAPSHOT.equals(schema);
         if (!identifiedRows && !legacyLut) {
             requireSchema(data);
@@ -96,18 +108,32 @@ final class BatchStateCodec {
             var rows = new ArrayList<StoredRow>(count);
             var rowIds = identifiedRows ? new ArrayList<UUID>(count) : StoredBatch.legacyRowIds(id, count);
             for (int index = 0; index < count; index++) {
-                entries.add(readEntry(data, index + ".entry."));
+                entries.add(readEntry(data, index + ".entry.", configuredRows));
                 rows.add(readRow(data, index + ".row."));
                 if (identifiedRows) {
                     rowIds.add(UUID.fromString(required(data, index + ".entry.id")));
                 }
             }
             var retryOf = identifiedRows ? optional(data, "batch.retryOf", UUID::fromString) : Optional.<UUID>empty();
-            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio,
-                    treatment, rowIds, retryOf));
+            var plan = new BatchPlan(entries);
+            if (!configuredRows && data.containsKey(EXECUTION_ORDER)) {
+                throw new IllegalArgumentException("The snapshot does not declare a conversion order");
+            }
+            var order = optional(data, EXECUTION_ORDER, BatchStateCodec::readExecutionOrder)
+                    .orElseGet(() -> StoredBatch.defaultExecutionOrder(plan));
+            return new Snapshot(generation, new StoredBatch(id, target, plan, rows, audio,
+                    treatment, rowIds, retryOf, order));
         } catch (IllegalArgumentException | DateTimeException malformed) {
             throw new IOException("Invalid batch snapshot", malformed);
         }
+    }
+
+    private static List<Integer> readExecutionOrder(String value) {
+        // A ready index has at most five digits. Bound the text before allocating individual entries.
+        if (value.length() > MAX_ROWS * 6) {
+            throw new IllegalArgumentException("Invalid execution order size");
+        }
+        return Arrays.stream(value.split(",", -1)).map(Integer::parseInt).toList();
     }
 
     private static VideoTreatment readTreatment(Properties data, boolean usesLut) {
@@ -162,9 +188,10 @@ final class BatchStateCodec {
             put(data, prefix + "identity.modified", source.lastModifiedAt());
             put(data, prefix + "identity.created", source.createdAt());
         });
+        entry.recipeOverride().ifPresent(recipe -> writeRecipe(data, prefix + "recipe.", recipe));
     }
 
-    private static Entry readEntry(Properties data, String prefix) {
+    private static Entry readEntry(Properties data, String prefix, boolean scheduledRows) {
         var identity = optional(data, prefix + "identity.path", BatchStateCodec::approvedPath)
                 .map(path -> new FileIdentity(path, optional(data, prefix + "identity.key", Function.identity()),
                         longValue(data, prefix + "identity.bytes"), Instant.parse(required(data, prefix + "identity.modified")),
@@ -178,7 +205,33 @@ final class BatchStateCodec {
             }
         }
         return new Entry(approvedPath(required(data, prefix + "source")), identity, root, destination,
-                optional(data, prefix + "problem", Problem::valueOf));
+                optional(data, prefix + "problem", Problem::valueOf),
+                readRecipe(data, prefix + "recipe.", scheduledRows));
+    }
+
+    private static void writeRecipe(Properties data, String prefix, BatchRecipe recipe) {
+        put(data, prefix + "target", recipe.targetVmaf());
+        put(data, prefix + "audio", recipe.audioMode());
+        recipe.videoTreatment().lut().ifPresent(lut -> {
+            put(data, prefix + "lut.path", lut.path());
+            put(data, prefix + "lut.sha256", lut.sha256());
+        });
+    }
+
+    private static Optional<BatchRecipe> readRecipe(Properties data, String prefix, boolean scheduledRows) {
+        boolean hasLut = data.containsKey(prefix + "lut.path") || data.containsKey(prefix + "lut.sha256");
+        if (!(hasLut || data.containsKey(prefix + "target") || data.containsKey(prefix + "audio"))) {
+            return Optional.empty();
+        }
+        if (!scheduledRows) {
+            throw new IllegalArgumentException("The snapshot format does not declare row recipes");
+        }
+        var treatment = hasLut
+                ? new VideoTreatment(Optional.of(new VideoTreatment.Lut(
+                    approvedPath(required(data, prefix + "lut.path")), required(data, prefix + "lut.sha256"))))
+                : VideoTreatment.PRESERVE;
+        return Optional.of(new BatchRecipe(integer(data, prefix + "target"),
+                AudioMode.valueOf(required(data, prefix + "audio")), treatment));
     }
 
     private static void writeRow(Properties data, String prefix, StoredRow row) {

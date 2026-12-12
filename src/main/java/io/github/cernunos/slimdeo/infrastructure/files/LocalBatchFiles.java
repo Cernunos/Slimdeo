@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import io.github.cernunos.slimdeo.application.BatchFiles;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
@@ -25,46 +27,151 @@ import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reaso
 /** Discovers local sources and checks output paths without following directory redirections. */
 public final class LocalBatchFiles implements BatchFiles {
     @Override
-    public List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
-            throws IOException, InterruptedException {
+    public ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
+                           Consumer<ScanProgress> onProgress) throws InterruptedException {
         checkInterrupted();
         Path root = absolutePath(directory);
-        Path realRoot = root.toRealPath();
-        if (!attributes(root).isDirectory() || !LocalPaths.resolvesDirectly(root, realRoot)) {
-            throw new IOException("Cannot scan a path that redirects or is not a directory: " + root);
-        }
-        Optional<Path> excluded = excludedOutputRoot.flatMap(LocalBatchFiles::directDirectoryIfAccessible)
-                .filter(path -> path.startsWith(realRoot) && !path.equals(realRoot));
-        var videos = new ArrayList<Path>();
-        Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes info) throws IOException {
-                if (Thread.currentThread().isInterrupted()) {
-                    return FileVisitResult.TERMINATE;
-                }
-                if (isStagingDirectory(path) || !info.isDirectory()) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                Path realPath = path.toRealPath();
-                if (excluded.filter(realPath::equals).isPresent() || !LocalPaths.resolvesDirectly(path, realPath)) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return FileVisitResult.CONTINUE;
+        Path realRoot;
+        try {
+            var info = attributes(root);
+            if (info.isSymbolicLink()) {
+                return skippedRoot(root, ScanIssue.Reason.REDIRECTED);
             }
+            if (!info.isDirectory()) {
+                return skippedRoot(root, ScanIssue.Reason.UNAVAILABLE);
+            }
+            realRoot = root.toRealPath();
+            if (!LocalPaths.resolvesDirectly(root, realRoot)) {
+                return skippedRoot(root, ScanIssue.Reason.REDIRECTED);
+            }
+        } catch (IOException | SecurityException inaccessible) {
+            checkInterrupted();
+            return skippedRoot(root, ScanIssue.Reason.UNAVAILABLE);
+        }
+        Set<Path> excluded = excludedOutputRoots.stream().map(LocalBatchFiles::directDirectoryIfAccessible)
+                .flatMap(Optional::stream).filter(path -> path.startsWith(realRoot) && !path.equals(realRoot))
+                .collect(Collectors.toUnmodifiableSet());
+        var scan = new DirectoryScan(excluded, onProgress);
+        try {
+            Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, scan);
+        } catch (IOException | SecurityException inaccessible) {
+            scan.recordIssue(root, ScanIssue.Reason.UNAVAILABLE);
+        }
+        checkInterrupted();
+        return scan.result();
+    }
 
-            @Override
-            public FileVisitResult visitFile(Path path, BasicFileAttributes info) {
-                if (Thread.currentThread().isInterrupted()) {
-                    return FileVisitResult.TERMINATE;
+    private static ScanResult skippedRoot(Path root, ScanIssue.Reason reason) {
+        return new ScanResult(List.of(), List.of(new ScanIssue(root, reason)), new ScanProgress(0, 0, 0));
+    }
+
+    private static final class DirectoryScan extends SimpleFileVisitor<Path> {
+        private static final int PROGRESS_INTERVAL = 64;
+
+        private final Set<Path> excluded;
+        private final Consumer<ScanProgress> onProgress;
+        private final List<Path> videos = new ArrayList<>();
+        private final List<ScanIssue> issues = new ArrayList<>();
+        private long directoriesVisited;
+        private long filesVisited;
+        private int visitsSinceUpdate = PROGRESS_INTERVAL - 1;
+
+        private DirectoryScan(Set<Path> excluded, Consumer<ScanProgress> onProgress) {
+            this.excluded = excluded;
+            this.onProgress = onProgress;
+        }
+
+        @Override
+        public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes info) {
+            if (Thread.currentThread().isInterrupted()) {
+                return FileVisitResult.TERMINATE;
+            }
+            directoriesVisited++;
+            reportVisit();
+            if (Thread.currentThread().isInterrupted()) {
+                return FileVisitResult.TERMINATE;
+            }
+            if (isStagingDirectory(path)) {
+                return skip(path, ScanIssue.Reason.WORK_DIRECTORY);
+            }
+            try {
+                Path realPath = path.toRealPath();
+                if (!info.isDirectory() || !LocalPaths.resolvesDirectly(path, realPath)) {
+                    return skip(path, ScanIssue.Reason.REDIRECTED);
                 }
-                if (info.isRegularFile() && hasVideoExtension(path)) {
+                if (excluded.contains(realPath)) {
+                    return skip(path, ScanIssue.Reason.OUTPUT_DIRECTORY);
+                }
+            } catch (IOException | SecurityException inaccessible) {
+                return skip(path, ScanIssue.Reason.UNAVAILABLE);
+            }
+            return continueUnlessInterrupted();
+        }
+
+        @Override
+        public FileVisitResult visitFile(Path path, BasicFileAttributes info) {
+            if (Thread.currentThread().isInterrupted()) {
+                return FileVisitResult.TERMINATE;
+            }
+            // Directories encountered at the depth limit are left unopened by design.
+            if (!info.isDirectory()) {
+                filesVisited++;
+                if (info.isSymbolicLink()) {
+                    recordIssue(path, ScanIssue.Reason.REDIRECTED);
+                } else if (info.isRegularFile() && hasVideoExtension(path)) {
                     videos.add(path);
                 }
-                return FileVisitResult.CONTINUE;
+                reportVisit();
             }
-        });
-        checkInterrupted();
-        return videos.stream().sorted(Comparator.comparing(Path::toString)).toList();
+            return continueUnlessInterrupted();
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(Path path, IOException failure) {
+            recordIssue(path, ScanIssue.Reason.UNAVAILABLE);
+            return continueUnlessInterrupted();
+        }
+
+        @Override
+        public FileVisitResult postVisitDirectory(Path path, IOException failure) {
+            if (failure != null) {
+                recordIssue(path, ScanIssue.Reason.UNAVAILABLE);
+            }
+            return continueUnlessInterrupted();
+        }
+
+        private FileVisitResult skip(Path path, ScanIssue.Reason reason) {
+            recordIssue(path, reason);
+            return FileVisitResult.SKIP_SUBTREE;
+        }
+
+        private void recordIssue(Path path, ScanIssue.Reason reason) {
+            issues.add(new ScanIssue(path, reason));
+        }
+
+        private void reportVisit() {
+            if (++visitsSinceUpdate == PROGRESS_INTERVAL) {
+                visitsSinceUpdate = 0;
+                onProgress.accept(progress());
+            }
+        }
+
+        private ScanResult result() throws InterruptedException {
+            var sources = videos.stream().sorted(Comparator.comparing(Path::toString)).toList();
+            checkInterrupted();
+            var progress = progress();
+            onProgress.accept(progress);
+            checkInterrupted();
+            return new ScanResult(sources, issues, progress);
+        }
+
+        private ScanProgress progress() {
+            return new ScanProgress(directoriesVisited, filesVisited, videos.size());
+        }
+
+        private static FileVisitResult continueUnlessInterrupted() {
+            return Thread.currentThread().isInterrupted() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
+        }
     }
 
     @Override

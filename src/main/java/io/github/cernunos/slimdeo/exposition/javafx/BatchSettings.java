@@ -266,4 +266,5 @@ final class BatchSettings {
         preserveStructure.setDisable(outputDirectory.isEmpty());
         besideSource.setDisable(outputDirectory.isEmpty());
     }
+
 }

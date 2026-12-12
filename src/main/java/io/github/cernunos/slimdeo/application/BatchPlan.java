@@ -4,6 +4,7 @@ package io.github.cernunos.slimdeo.application;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 
@@ -23,8 +24,14 @@ public record BatchPlan(List<Entry> entries) {
     }
 
     public record Entry(Path source, Optional<FileIdentity> sourceIdentity, Optional<Path> outputRoot,
-                        Optional<Path> destination, Optional<Problem> problem) {
+                        Optional<Path> destination, Optional<Problem> problem, Optional<BatchRecipe> recipeOverride) {
+        public Entry(Path source, Optional<FileIdentity> sourceIdentity, Optional<Path> outputRoot,
+                     Optional<Path> destination, Optional<Problem> problem) {
+            this(source, sourceIdentity, outputRoot, destination, problem, Optional.empty());
+        }
+
         public Entry {
+            Objects.requireNonNull(recipeOverride);
             if (problem.isEmpty() && (sourceIdentity.isEmpty() || outputRoot.isEmpty() || destination.isEmpty())) {
                 throw new IllegalArgumentException("A ready row requires a source identity and a destination");
             }
@@ -34,8 +41,16 @@ public record BatchPlan(List<Entry> entries) {
             return problem.isEmpty();
         }
 
+        public BatchRecipe recipeOr(BatchRecipe defaults) {
+            return recipeOverride.orElse(defaults);
+        }
+
+        Entry withRecipe(BatchRecipe recipe) {
+            return new Entry(source, sourceIdentity, outputRoot, destination, problem, Optional.of(recipe));
+        }
+
         Entry withProblem(Problem problem) {
-            return new Entry(source, sourceIdentity, outputRoot, destination, Optional.of(problem));
+            return new Entry(source, sourceIdentity, outputRoot, destination, Optional.of(problem), recipeOverride);
         }
     }
 }

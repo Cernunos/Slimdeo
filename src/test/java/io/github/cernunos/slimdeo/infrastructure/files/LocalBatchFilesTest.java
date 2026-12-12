@@ -7,8 +7,11 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -16,6 +19,8 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 
@@ -55,8 +60,54 @@ class LocalBatchFilesTest {
         Path staging = Files.createDirectory(directory.resolve(".slimdeo-abc"));
         Files.createFile(staging.resolve("candidate-38.mkv"));
 
-        assertEquals(List.of(input), files.scan(directory, true, Optional.of(output.getParent().toRealPath())));
+        var scan = files.scan(directory, true, Set.of(output.getParent()), ignored -> {});
+        assertEquals(List.of(input), scan.sources());
+        assertEquals(List.of(new ScanIssue(staging, ScanIssue.Reason.WORK_DIRECTORY),
+                        new ScanIssue(output.getParent(), ScanIssue.Reason.OUTPUT_DIRECTORY)),
+                scan.issues().stream().sorted(Comparator.comparing(issue -> issue.path().toString())).toList());
         assertEquals(List.of(output.resolve("résultat.mkv"), input), files.scan(directory, true, Optional.of(directory)));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void retainsDeepReadableBranchesWhenADescendantIsUnreadable() throws Exception {
+        Path readable = Files.createDirectories(directory.resolve("voyages/jour 2/caméra"));
+        Path source = Files.createFile(readable.resolve("île.MOV"));
+        Path inaccessible = Files.createDirectory(directory.resolve("voyages/privé"));
+        Path ignored = Files.createFile(inaccessible.resolve("autre.mkv"));
+        var permissions = Files.getPosixFilePermissions(inaccessible);
+        try {
+            Files.setPosixFilePermissions(inaccessible, PosixFilePermissions.fromString("---------"));
+            assumeTrue(!Files.isReadable(inaccessible), "The test account can bypass directory permissions");
+
+            var scan = files.scan(directory, true, Set.of(), progress -> {});
+
+            assertEquals(List.of(source), scan.sources());
+            assertEquals(List.of(new ScanIssue(inaccessible, ScanIssue.Reason.UNAVAILABLE)), scan.issues());
+        } finally {
+            Files.setPosixFilePermissions(inaccessible, permissions);
+        }
+        assertTrue(Files.exists(ignored));
+    }
+
+    @Test
+    void reportsCumulativeCountsAndCanBeCancelledFromAProgressUpdate() throws Exception {
+        for (int index = 0; index < 130; index++) {
+            Files.createFile(directory.resolve("note-" + index + ".txt"));
+        }
+        Path video = Files.createFile(directory.resolve("vidéo.mp4"));
+        var updates = new ArrayList<ScanProgress>();
+        var scan = files.scan(directory, true, Set.of(), updates::add);
+
+        assertEquals(List.of(video), scan.sources());
+        assertEquals(new ScanProgress(1, 0, 0), updates.getFirst());
+        assertEquals(new ScanProgress(1, 131, 1), updates.getLast());
+        assertTrue(updates.size() > 2);
+
+        assertThrows(InterruptedException.class, () -> files.scan(directory, true, Set.of(),
+                progress -> Thread.currentThread().interrupt()));
+        assertFalse(Thread.currentThread().isInterrupted());
+        assertTrue(Files.exists(video));
     }
 
     @Test

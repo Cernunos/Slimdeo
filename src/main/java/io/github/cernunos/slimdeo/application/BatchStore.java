@@ -27,6 +27,8 @@ public interface BatchStore {
 
         void replace(StoredBatch batch) throws IOException;
 
+        void saveExecutionOrder(UUID batchId, List<Integer> order) throws IOException;
+
         void saveRow(UUID batchId, int index, StoredRow row) throws IOException;
 
         void record(StoredAttempt attempt) throws IOException;

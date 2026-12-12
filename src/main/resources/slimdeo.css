@@ -16,6 +16,18 @@
     -fx-font-weight: bold;
 }
 
+.batch-workspace {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.batch-workspace > .split-pane-divider {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent #d7e0ed transparent;
+    -fx-border-insets: 0 0 3px 0;
+    -fx-padding: 4px 0 4px 0;
+}
+
 .output-path {
     -fx-padding: 5px 8px;
     -fx-background-color: #e8eef8;
@@ -67,6 +79,16 @@
 
 .import-problem {
     -fx-text-fill: #8d2929;
+}
+
+.import-notice {
+    -fx-padding: 3px 8px;
+    -fx-background-color: #fff3d7;
+    -fx-background-radius: 4px;
+}
+
+.import-notice .label {
+    -fx-text-fill: #654214;
 }
 
 .primary-action {

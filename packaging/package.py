@@ -167,7 +167,8 @@ def build_deb(arguments, version, installers, staging):
     jpackage_output = staging / "deb"
     run(arguments + ["--dest", jpackage_output, "--install-dir", "/opt", "--linux-package-name", "slimdeo",
                      "--linux-deb-maintainer", "Cernunos@users.noreply.github.com", "--linux-app-category", "video",
-                     "--linux-package-deps", "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1"])
+                     "--linux-package-deps", "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1, "
+                     "fonts-noto-core, fonts-noto-cjk"])
 
     # Let dpkg own the menu entry so a desktop session is unnecessary during install and removal.
     deb = jpackage_output / f"slimdeo_{version}_amd64.deb"

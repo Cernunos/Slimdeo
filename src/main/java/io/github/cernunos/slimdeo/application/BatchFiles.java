@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** File discovery and destination checks for a conversion batch. */
 public interface BatchFiles {
@@ -20,8 +22,32 @@ public interface BatchFiles {
 
     enum PublishedOutputStatus { MATCHES, MISSING, REPLACED, UNAVAILABLE }
 
-    List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
-            throws IOException, InterruptedException;
+    record ScanProgress(long directoriesVisited, long filesVisited, long videosFound) {
+        ScanProgress plus(ScanProgress other) {
+            return new ScanProgress(directoriesVisited + other.directoriesVisited,
+                    filesVisited + other.filesVisited, videosFound + other.videosFound);
+        }
+    }
+
+    record ScanIssue(Path path, Reason reason) {
+        public enum Reason { UNAVAILABLE, REDIRECTED, OUTPUT_DIRECTORY, WORK_DIRECTORY }
+    }
+
+    record ScanResult(List<Path> sources, List<ScanIssue> issues, ScanProgress progress) {
+        public ScanResult {
+            sources = List.copyOf(sources);
+            issues = List.copyOf(issues);
+        }
+    }
+
+    /** Reports progress on the calling thread, retaining readable siblings when a branch cannot be visited. */
+    ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
+                    Consumer<ScanProgress> onProgress) throws InterruptedException;
+
+    default List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
+            throws InterruptedException {
+        return scan(directory, recursive, excludedOutputRoot.map(Set::of).orElseGet(Set::of), ignored -> {}).sources();
+    }
 
     boolean isImportDirectory(Path input) throws IOException;
 

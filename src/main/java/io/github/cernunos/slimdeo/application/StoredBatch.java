@@ -4,6 +4,7 @@ package io.github.cernunos.slimdeo.application;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,10 +13,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
-import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows, AudioMode audioMode,
-                          VideoTreatment videoTreatment, List<UUID> rowIds, Optional<UUID> retryOf) {
+                          VideoTreatment videoTreatment, List<UUID> rowIds, Optional<UUID> retryOf,
+                          List<Integer> executionOrder) {
     public StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows) {
         this(id, targetVmaf, plan, rows, AudioMode.COPY);
     }
@@ -34,6 +35,11 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
         this(id, targetVmaf, plan, rows, audioMode, videoTreatment, rowIds, Optional.empty());
     }
 
+    public StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRow> rows, AudioMode audioMode,
+                       VideoTreatment videoTreatment, List<UUID> rowIds, Optional<UUID> retryOf) {
+        this(id, targetVmaf, plan, rows, audioMode, videoTreatment, rowIds, retryOf, defaultExecutionOrder(plan));
+    }
+
     public StoredBatch {
         Objects.requireNonNull(id);
         Objects.requireNonNull(audioMode);
@@ -42,12 +48,17 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
         if (retryOf.filter(id::equals).isPresent()) {
             throw new IllegalArgumentException("A batch cannot be its own origin");
         }
-        QualityTarget.forPoints(targetVmaf);
+        var defaults = new BatchRecipe(targetVmaf, audioMode, videoTreatment);
         rows = List.copyOf(rows);
         rowIds = List.copyOf(rowIds);
+        executionOrder = List.copyOf(executionOrder);
         if (plan.entries().size() != rows.size() || rowIds.size() != rows.size()
                 || Set.copyOf(rowIds).size() != rows.size()) {
             throw new IllegalArgumentException("The plan requires one distinct identity and state for each row");
+        }
+        var ready = new HashSet<>(defaultExecutionOrder(plan));
+        if (executionOrder.size() != ready.size() || !executionOrder.stream().allMatch(ready::remove)) {
+            throw new IllegalArgumentException("The execution order must contain each ready row exactly once");
         }
         for (int index = 0; index < rows.size(); index++) {
             var row = rows.get(index);
@@ -56,7 +67,7 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
             if (blocked == entry.ready()) {
                 throw new IllegalArgumentException("The state does not match the row's eligibility");
             }
-            if (row.result().filter(result -> result.targetVmaf() != targetVmaf
+            if (row.result().filter(result -> result.targetVmaf() != entry.recipeOr(defaults).targetVmaf()
                     || entry.destination().filter(result.destination()::equals).isEmpty()).isPresent()) {
                 throw new IllegalArgumentException("The result does not match the approved plan");
             }
@@ -87,8 +98,26 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
                 ("slimdeo/row:" + batchId + ":" + index).getBytes(StandardCharsets.UTF_8))).toList();
     }
 
-    StoredBatch withRows(List<StoredRow> recovered) {
-        return new StoredBatch(id, targetVmaf, plan, recovered, audioMode, videoTreatment, rowIds, retryOf);
+    public static List<Integer> defaultExecutionOrder(BatchPlan plan) {
+        return IntStream.range(0, plan.entries().size()).filter(index -> plan.entries().get(index).ready())
+                .boxed().toList();
+    }
+
+    public StoredBatch withRows(List<StoredRow> recovered) {
+        return new StoredBatch(id, targetVmaf, plan, recovered, audioMode, videoTreatment, rowIds, retryOf,
+                executionOrder);
+    }
+
+    public StoredBatch withExecutionOrder(List<Integer> order) {
+        return new StoredBatch(id, targetVmaf, plan, rows, audioMode, videoTreatment, rowIds, retryOf, order);
+    }
+
+    public BatchRecipe defaultRecipe() {
+        return new BatchRecipe(targetVmaf, audioMode, videoTreatment);
+    }
+
+    public BatchRecipe recipeFor(int index) {
+        return plan.entries().get(index).recipeOr(defaultRecipe());
     }
 
     public boolean resumable() {

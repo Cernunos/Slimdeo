@@ -41,6 +41,7 @@ public final class AnalyzeAv1Batch {
             return List.of();
         }
         var tools = converter.validateTools();
+        var defaults = new BatchRecipe(vmafTarget, audioMode, treatment);
         var estimates = new ArrayList<Estimate>();
         for (int index = 0; index < plan.entries().size(); index++) {
             Entry entry = plan.entries().get(index);
@@ -49,19 +50,19 @@ public final class AnalyzeAv1Batch {
                     throw new InterruptedException("Batch analysis interrupted");
                 }
                 progress.accept(index);
-                estimates.add(analyze(index, entry, vmafTarget, audioMode, treatment, tools));
+                estimates.add(analyze(index, entry, entry.recipeOr(defaults), tools));
             }
         }
         return List.copyOf(estimates);
     }
 
-    private Estimate analyze(int index, Entry entry, int target, AudioMode audioMode, VideoTreatment treatment,
-                              EncodingToolStatus tools)
+    private Estimate analyze(int index, Entry entry, BatchRecipe recipe, EncodingToolStatus tools)
             throws InterruptedException {
         try {
             checkSource(entry);
             var source = entry.sourceIdentity().orElseThrow();
-            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), target, audioMode, treatment, tools);
+            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), recipe.targetVmaf(),
+                    recipe.audioMode(), recipe.videoTreatment(), tools);
             checkSource(entry);
             return new Estimate(index, Optional.of(analysis), Optional.empty());
         } catch (IOException failure) {

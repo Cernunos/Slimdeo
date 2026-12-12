@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -20,6 +21,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
+import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -36,7 +38,7 @@ public final class DurableAv1Batch {
 
     public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
                            AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
-                           Optional<UUID> retryOf) {
+                           Optional<UUID> retryOf, List<Integer> executionOrder) {
         public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
             this(id, plan, targetVmaf, updates, resumable, AudioMode.COPY);
         }
@@ -52,9 +54,17 @@ public final class DurableAv1Batch {
                     StoredBatch.legacyRowIds(id, plan.entries().size()), Optional.empty());
         }
 
+        public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
+                        AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
+                        Optional<UUID> retryOf) {
+            this(id, plan, targetVmaf, updates, resumable, audioMode, videoTreatment, rowIds, retryOf,
+                    StoredBatch.defaultExecutionOrder(plan));
+        }
+
         public Snapshot {
             updates = List.copyOf(updates);
             rowIds = List.copyOf(rowIds);
+            executionOrder = List.copyOf(executionOrder);
             Objects.requireNonNull(videoTreatment);
             Objects.requireNonNull(retryOf);
             if (rowIds.size() != plan.entries().size()) {
@@ -64,7 +74,12 @@ public final class DurableAv1Batch {
     }
 
     public record RetryDraft(UUID originBatchId, List<UUID> rowIds, List<Path> sources, int targetVmaf,
-                             AudioMode audioMode, VideoTreatment videoTreatment) {
+                             AudioMode audioMode, VideoTreatment videoTreatment, Map<Path, BatchRecipe> recipes) {
+        public RetryDraft(UUID originBatchId, List<UUID> rowIds, List<Path> sources, int targetVmaf,
+                          AudioMode audioMode, VideoTreatment videoTreatment) {
+            this(originBatchId, rowIds, sources, targetVmaf, audioMode, videoTreatment, Map.of());
+        }
+
         public RetryDraft {
             Objects.requireNonNull(originBatchId);
             Objects.requireNonNull(audioMode);
@@ -72,6 +87,7 @@ public final class DurableAv1Batch {
             QualityTarget.forPoints(targetVmaf);
             rowIds = List.copyOf(rowIds);
             sources = List.copyOf(sources);
+            recipes = Map.copyOf(recipes);
         }
     }
 
@@ -143,9 +159,14 @@ public final class DurableAv1Batch {
 
     public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment videoTreatment,
                       Consumer<Update> updates) throws IOException {
+        start(plan, vmafTarget, audioMode, videoTreatment, updates, new BatchRunControl(order -> { }));
+    }
+
+    public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment videoTreatment,
+                      Consumer<Update> updates, BatchRunControl control) throws IOException {
         try (var locked = store.open()) {
             var previous = availableSlot(locked);
-            start(locked, previous, StoredBatch.start(plan, vmafTarget, audioMode, videoTreatment), updates);
+            start(locked, previous, StoredBatch.start(plan, vmafTarget, audioMode, videoTreatment), updates, control);
         }
     }
 
@@ -154,17 +175,26 @@ public final class DurableAv1Batch {
             availableSlot(locked);
             var origin = report(locked, batchId);
             var sources = new LinkedHashSet<Path>();
+            var recipes = new HashMap<Path, BatchRecipe>();
             for (var row : BatchReportActions.selectedRows(origin, rowIds)) {
                 actions.retrySource(row);
-                sources.add(row.entry().source());
+                if (sources.add(row.entry().source())) {
+                    row.entry().recipeOverride().ifPresent(recipe -> recipes.put(row.entry().source(), recipe));
+                }
             }
             return new RetryDraft(batchId, rowIds, List.copyOf(sources), origin.targetVmaf(), origin.audioMode(),
-                    origin.videoTreatment());
+                    origin.videoTreatment(), recipes);
         }
     }
 
     public void startRetry(RetryDraft retry, BatchPlan plan, int vmafTarget, AudioMode audioMode,
                            VideoTreatment treatment, Consumer<Update> updates) throws IOException, InterruptedException {
+        startRetry(retry, plan, vmafTarget, audioMode, treatment, updates, new BatchRunControl(order -> { }));
+    }
+
+    public void startRetry(RetryDraft retry, BatchPlan plan, int vmafTarget, AudioMode audioMode,
+                           VideoTreatment treatment, Consumer<Update> updates, BatchRunControl control)
+            throws IOException, InterruptedException {
         try (var locked = store.open()) {
             var previous = availableSlot(locked);
             var origin = report(locked, retry.originBatchId());
@@ -190,7 +220,7 @@ public final class DurableAv1Batch {
                 }
             }
             var next = StoredBatch.start(plan, vmafTarget, audioMode, treatment, Optional.of(origin.id()), proofs);
-            start(locked, previous, next, updates);
+            start(locked, previous, next, updates, control);
         }
     }
 
@@ -203,19 +233,41 @@ public final class DurableAv1Batch {
     }
 
     private void start(BatchStore.Locked locked, Optional<StoredBatch> previous, StoredBatch next,
-                       Consumer<Update> updates) throws IOException {
+                       Consumer<Update> updates, BatchRunControl control) throws IOException {
         if (previous.isPresent()) {
             locked.archiveActive(previous.orElseThrow().id(), Instant.now());
         }
         locked.replace(next);
-        run(locked, next, updates);
+        run(locked, next, updates, control);
     }
 
     public void resume(UUID expectedBatchId, Consumer<Update> updates) throws IOException, InterruptedException {
+        resume(expectedBatchId, updates, new BatchRunControl(order -> { }));
+    }
+
+    public void resume(UUID expectedBatchId, Consumer<Update> updates, BatchRunControl control)
+            throws IOException, InterruptedException {
         try (var locked = store.open()) {
             var batch = expected(locked, expectedBatchId);
             converter.recoverWorkspace();
-            run(locked, recover(locked, batch, true), updates);
+            run(locked, recover(locked, batch, true), updates, control);
+        }
+    }
+
+    /** Reorders a waiting row in the saved batch. The active worker owns any in-flight reorder. */
+    public List<Integer> movePending(UUID expectedBatchId, UUID rowId, Move direction) throws IOException {
+        Objects.requireNonNull(direction);
+        try (var locked = store.open()) {
+            var batch = expected(locked, expectedBatchId);
+            int index = batch.rowIds().indexOf(rowId);
+            var queue = new BatchQueue(batch.executionOrder(), batch.rows());
+            if (index < 0 || !queue.waiting(index)) {
+                throw new BatchStoreException(Reason.CHANGED);
+            }
+            if (queue.move(index, direction)) {
+                locked.saveExecutionOrder(batch.id(), queue.order());
+            }
+            return queue.order();
         }
     }
 
@@ -357,11 +409,22 @@ public final class DurableAv1Batch {
         return new StoredRow(Phase.INTERRUPTED, Optional.empty(), row.sourceSha256(), Optional.empty(), Optional.empty());
     }
 
-    private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates) throws IOException {
+    private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates, BatchRunControl control)
+            throws IOException {
         var recording = new Recorder(locked, batch);
-        converter.run(batch.plan(), batch.targetVmaf(), batch.audioMode(), batch.videoTreatment(), index -> {
-            var phase = batch.rows().get(index).phase();
-            return phase == Phase.PENDING || phase == Phase.INTERRUPTED;
+        var queue = new BatchQueue(batch.executionOrder(), recording.rows);
+        control.showOrder(batch.executionOrder());
+        converter.run(batch.plan(), batch.defaultRecipe(), () -> {
+            boolean changed = false;
+            for (var move : control.drainMoves()) {
+                changed |= queue.move(move.index(), move.direction());
+            }
+            if (changed) {
+                var order = queue.order();
+                write(() -> locked.saveExecutionOrder(batch.id(), order));
+                control.showOrder(order);
+            }
+            return control.finishRequested() ? OptionalInt.empty() : queue.next();
         }, updates, recording);
     }
 
@@ -392,7 +455,7 @@ public final class DurableAv1Batch {
                     error, OptionalDouble.empty(), OptionalInt.empty(), outputStatus));
         }
         return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, active && batch.resumable(),
-                batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf());
+                batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder());
     }
 
     private static String issue(IOException error) {
@@ -424,18 +487,12 @@ public final class DurableAv1Batch {
 
     private final class Recorder implements ConvertAv1Batch.Recording {
         private final BatchStore.Locked locked;
-        private final UUID batchId;
-        private final int targetVmaf;
-        private final AudioMode audioMode;
-        private final boolean lutApplied;
+        private final StoredBatch batch;
         private final List<StoredRow> rows;
 
         private Recorder(BatchStore.Locked locked, StoredBatch batch) {
             this.locked = locked;
-            batchId = batch.id();
-            targetVmaf = batch.targetVmaf();
-            audioMode = batch.audioMode();
-            lutApplied = batch.videoTreatment().lut().isPresent();
+            this.batch = batch;
             rows = new ArrayList<>(batch.rows());
         }
 
@@ -464,8 +521,9 @@ public final class DurableAv1Batch {
                 @Override
                 public void attempted(EncodingAttempt attempt) throws IOException {
                     var row = rows.get(index);
-                    var recorded = new StoredAttempt(batchId, index, targetVmaf, Instant.now(), tools, row.sourceSha256(),
-                            profile, attempt, audioMode, lutApplied);
+                    var recipe = batch.recipeFor(index);
+                    var recorded = new StoredAttempt(batch.id(), index, recipe.targetVmaf(), Instant.now(), tools,
+                            row.sourceSha256(), profile, attempt, recipe.audioMode(), recipe.videoTreatment().lut().isPresent());
                     write(() -> locked.record(recorded));
                 }
 
@@ -494,7 +552,7 @@ public final class DurableAv1Batch {
         }
 
         private void update(int index, StoredRow row) throws IOException {
-            write(() -> locked.saveRow(batchId, index, row));
+            write(() -> locked.saveRow(batch.id(), index, row));
             rows.set(index, row);
         }
     }
