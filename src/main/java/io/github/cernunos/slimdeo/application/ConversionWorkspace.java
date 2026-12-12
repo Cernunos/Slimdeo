@@ -10,6 +10,10 @@ import java.util.OptionalLong;
 public interface ConversionWorkspace {
     Staging open(Path source, Path destination) throws IOException, InterruptedException;
 
+    /** Reclaims only conversion scratch space that the adapter can prove is abandoned. */
+    default void recover() throws IOException, InterruptedException {
+    }
+
     /** Opens private scratch space for analysis without preparing or creating a destination. */
     default SourceStaging openAnalysis(Path source) throws IOException, InterruptedException {
         throw new IOException("This workspace does not support analysis without a destination");

@@ -11,6 +11,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -82,9 +83,7 @@ public final class LocalBatchFiles implements BatchFiles {
         try {
             BasicFileAttributes info = attributes(path);
             if (info.isRegularFile()) {
-                return Optional.of(new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey())
-                        .map(Object::toString), info.size(),
-                        info.lastModifiedTime().toInstant(), info.creationTime().toInstant()));
+                return Optional.of(fileIdentity(path, info));
             }
         } catch (NoSuchFileException missing) {
             return Optional.empty();
@@ -112,6 +111,31 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     @Override
+    public PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256,
+                                                        long expectedBytes) throws InterruptedException {
+        checkInterrupted();
+        Path approvedRoot = absolutePath(root);
+        Path output = absolutePath(destination);
+        try {
+            Path parent = existingOutputParent(approvedRoot, output);
+            if (!parent.equals(output.getParent())) {
+                return PublishedOutputStatus.MISSING;
+            }
+            var before = DirectoryIdentity.read(parent);
+            var observed = inspectPublishedFile(output, expectedSha256, expectedBytes);
+            checkInterrupted();
+            // The verification is only meaningful at the approved path on the same directory.
+            if (parent.equals(existingOutputParent(approvedRoot, output))
+                    && before.equals(DirectoryIdentity.read(parent))) {
+                return observed;
+            }
+        } catch (IOException | SecurityException | UnsupportedOperationException inaccessible) {
+            checkInterrupted();
+        }
+        return PublishedOutputStatus.UNAVAILABLE;
+    }
+
+    @Override
     public void prepareOutput(Path root, Path destination) throws IOException, InterruptedException {
         checkInterrupted();
         Path output = absolutePath(destination);
@@ -129,6 +153,28 @@ public final class LocalBatchFiles implements BatchFiles {
         } catch (IOException | SecurityException inaccessible) {
             throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE, inaccessible);
         }
+    }
+
+    private PublishedOutputStatus inspectPublishedFile(Path output, String expectedSha256, long expectedBytes)
+            throws IOException, InterruptedException {
+        BasicFileAttributes info;
+        try {
+            info = attributes(output);
+        } catch (NoSuchFileException missing) {
+            return PublishedOutputStatus.MISSING;
+        }
+        if (!info.isRegularFile() || info.size() != expectedBytes) {
+            return PublishedOutputStatus.REPLACED;
+        }
+        var before = fileIdentity(output, info);
+        if (!LocalPaths.resolvesDirectly(output, before.canonicalPath())) {
+            return PublishedOutputStatus.REPLACED;
+        }
+        String actualSha256 = sha256(output);
+        if (sourceIdentity(output).filter(before::equals).isEmpty()) {
+            return PublishedOutputStatus.UNAVAILABLE;
+        }
+        return expectedSha256.equals(actualSha256) ? PublishedOutputStatus.MATCHES : PublishedOutputStatus.REPLACED;
     }
 
     private static Path existingOutputParent(Path root, Path output) throws IOException {
@@ -203,6 +249,22 @@ public final class LocalBatchFiles implements BatchFiles {
 
     private static BasicFileAttributes attributes(Path path) throws IOException {
         return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static FileIdentity fileIdentity(Path path, BasicFileAttributes info) throws IOException {
+        return new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey()).map(Object::toString),
+                info.size(), info.lastModifiedTime().toInstant(), info.creationTime().toInstant());
+    }
+
+    private record DirectoryIdentity(Object key, FileTime createdAt) {
+        private static DirectoryIdentity read(Path path) throws IOException {
+            var info = attributes(path);
+            if (!info.isDirectory()) {
+                throw new IOException("The output parent was replaced");
+            }
+            Object key = info.fileKey();
+            return new DirectoryIdentity(key, key == null ? info.creationTime() : null);
+        }
     }
 
     private static Path absolutePath(Path path) {

@@ -55,6 +55,10 @@
 }
 
 .batch-outcome-saved      { -fx-background-color: #18796a; }
+.batch-outcome-missing    { -fx-background-color: #9c495e; }
+.batch-outcome-replaced   { -fx-background-color: #b85936; }
+.batch-outcome-unavailable { -fx-background-color: #5a5197; }
+.batch-outcome-unverified { -fx-background-color: #687889; }
 .batch-outcome-rejected   { -fx-background-color: #a5631a; }
 .batch-outcome-conflict   { -fx-background-color: #7455aa; }
 .batch-outcome-failed     { -fx-background-color: #ad4244; }

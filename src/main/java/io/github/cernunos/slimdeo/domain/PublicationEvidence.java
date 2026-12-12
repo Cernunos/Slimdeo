@@ -26,7 +26,13 @@ public record PublicationEvidence(long sourceBytes, long candidateBytes, Optiona
         DIMENSIONS,
         TIMELINE,
         COLOR,
-        TRACKS
+        CAMERA_ARCHIVE,
+        TRACKS;
+
+        /** The archive result gives a more precise explanation for the mandatory track proof. */
+        public boolean requiredForProof() {
+            return this != CAMERA_ARCHIVE;
+        }
     }
 
     public enum CheckResult {

@@ -44,7 +44,7 @@ Before removing Slimdeo, you can clear its recorded queue and journal from **Att
 
 The progress bar shows the current stage. Encoding and the full-video VMAF comparison report a percentage based on video frames processed. During stages with no measured fraction, the bar shows activity. The counter reports completed videos in the batch.
 
-After conversion, **Batch results** shows how many outputs were saved, rejected, in conflict, failed, incomplete or blocked in the preview. The outcome bar shows their proportions, and the space saved includes measured sizes from saved outputs. Select a row to see the reason for the decision, the whole-video quality score and file sizes when measured.
+After conversion, **Batch results** shows how many outputs are present, unavailable, rejected, in conflict, failed, incomplete or blocked in the preview. The outcome bar shows their proportions. The reported size reduction includes verified outputs that are still present. Select a row to see the current output status, the reason for the original decision and the measurements available.
 
 The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
@@ -58,11 +58,13 @@ The final size depends on the full video, audio and container. Publication requi
 
 Slimdeo saves the approved batch, including its target, exact output paths and results. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.
 
+On reopening, Slimdeo checks whether published files still match their recorded fingerprints. A missing, changed or inaccessible file keeps its original conversion report. Select **Refresh status** after reconnecting a drive or returning a file to its original location.
+
 The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal → Export technical log (CSV)** exports this history to UTF-8 without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
 
 **Attempt journal → Observed settings** shows how many distinct source files were measured across their full duration for each recorded setting, how many qualify at the displayed VMAF target and the median size reduction for the qualifying results. The view separates source profiles, audio policies, encoder recipes, tool versions and VMAF models. It uses full measurements from the original rendering with recorded recipe provenance. Earlier journal entries remain available in the CSV. Different settings may have been measured on different files. The view leaves automatic setting selection to the existing converter.
 
-Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. A sudden process stop can leave its staging directory on the output volume. The resumed batch does not reuse an incomplete candidate.
+Slimdeo keeps local state under `%LOCALAPPDATA%\Slimdeo` on Windows and under `$XDG_STATE_HOME/slimdeo` or `~/.local/state/slimdeo` on Linux. After a sudden process stop, Slimdeo removes staging space when it can establish ownership and confirm that the media worker has stopped. The resumed batch starts incomplete entries from their verified original. [Recovery qualification](docs/qualification-reprise.md)
 
 For a separate or portable state folder, launch the app with `--state-dir=<absolute-path-to-a-dedicated-folder>`. Close Slimdeo before copying its state. Approved batches use absolute media paths. Those paths must still be valid when you reopen the state.
 

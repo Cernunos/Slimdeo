@@ -54,7 +54,9 @@ class ArchitectureTest {
     void fileOperationsAndProcessExecutionBelongToInfrastructure() {
         noClasses().that().resideOutsideOfPackage("io.github.cernunos.slimdeo.infrastructure..")
                 .should().dependOnClassesThat()
-                .haveNameMatching("java\\.nio\\.file\\.Files|java\\.lang\\.(Process|ProcessBuilder|Runtime)")
+                .haveNameMatching("java\\.nio\\.file\\.(Files|FileSystems|SecureDirectoryStream)"
+                        + "|java\\.nio\\.channels\\.(FileChannel|FileLock)"
+                        + "|java\\.lang\\.(Process|ProcessBuilder|ProcessHandle|Runtime)(\\$.*)?")
                 .check(PRODUCTION_CLASSES);
     }
 

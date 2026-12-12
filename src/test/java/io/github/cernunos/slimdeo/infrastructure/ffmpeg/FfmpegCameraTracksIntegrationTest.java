@@ -15,8 +15,11 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
+import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import io.github.cernunos.slimdeo.domain.PublicationPolicy;
+import io.github.cernunos.slimdeo.domain.QualityTarget;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -89,6 +92,8 @@ class FfmpegCameraTracksIntegrationTest {
         var evidence = new FfmpegAv1Verifier().verify(source, withoutArchive, verifyDirectory, AudioMode.COPY);
 
         assertEquals(CheckResult.FAILED, evidence.mediaChecks().get(MediaCheck.TRACKS));
+        assertEquals(CheckResult.FAILED, evidence.mediaChecks().get(MediaCheck.CAMERA_ARCHIVE));
+        assertEquals(PublicationDecision.CAMERA_ARCHIVE_CHANGED, PublicationPolicy.assess(QualityTarget.VMAF_95, evidence));
         assertTrue(evidence.measurement().isEmpty());
     }
 

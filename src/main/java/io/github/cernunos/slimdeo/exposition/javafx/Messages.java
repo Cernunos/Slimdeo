@@ -21,10 +21,14 @@ import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
+import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
@@ -344,10 +348,29 @@ final class Messages {
         return withDiagnostic(text("batch.error.unexpected"), error);
     }
 
+    String batchStatus(Update update) {
+        return hasUnconfirmedOutput(update) ? text("batch.output.status." + outputStatusKey(update))
+                : text("batch.state." + update.state().name());
+    }
+
     String batchUpdate(Update update) {
+        if (hasUnconfirmedOutput(update)) {
+            String description = text("batch.output.detail." + outputStatusKey(update));
+            return update.result().map(result -> description + "\n\n" + conversionResult(result, true))
+                    .orElse(description + "\n\n" + text("batch.detail.measurementsUnavailable"));
+        }
         return update.step().map(step -> text("conversion.progress." + step.name()))
                 .or(() -> update.result().map(this::conversionResult))
                 .orElseGet(() -> batchOutcomeWithoutResult(update));
+    }
+
+    private static boolean hasUnconfirmedOutput(Update update) {
+        return update.state() == State.PUBLISHED
+                && update.outputStatus().filter(status -> status == PublishedOutputStatus.MATCHES).isEmpty();
+    }
+
+    private static String outputStatusKey(Update update) {
+        return update.outputStatus().map(PublishedOutputStatus::name).orElse("UNVERIFIED");
     }
 
     private String batchOutcomeWithoutResult(Update update) {
@@ -392,18 +415,25 @@ final class Messages {
     }
 
     String conversionResult(Av1ConversionResult result) {
+        return conversionResult(result, false);
+    }
+
+    private String conversionResult(Av1ConversionResult result, boolean historical) {
         var lines = new ArrayList<String>();
         boolean sizesKnown = result.sourceBytes() > 0 && result.candidateBytes() > 0;
         boolean smaller = sizesKnown && result.candidateBytes() < result.sourceBytes();
         String rejection = result.rejectionCode().orElse("");
         var score = result.vmafScore()
                 .filter(value -> value.signum() >= 0 && value.compareTo(BigDecimal.valueOf(100)) <= 0);
-        if (result.published()) {
+        if (historical) {
+            lines.add(text("batch.output.history"));
+        } else if (result.published()) {
             boolean meetsTarget = score.filter(value -> value.compareTo(BigDecimal.valueOf(result.targetVmaf())) >= 0)
                     .isPresent();
             lines.add(text(smaller && meetsTarget ? "conversion.result.publishedQualified" : "conversion.result.published"));
         } else {
             lines.add(format("conversion.result.rejected", rejectionReason(result, rejection, sizesKnown)));
+            lines.add(conversionStep(Step.VERIFYING));
         }
         lines.add("");
         lines.add(format("conversion.result.sizes", resultFileSize(result.sourceBytes()),
@@ -543,6 +573,10 @@ final class Messages {
         if (error instanceof FileAlreadyExistsException) {
             return text("conversion.error.destinationExists");
         }
+        if (error instanceof ConversionFailure failure) {
+            String reason = text("conversion.failure." + failure.reason().name());
+            return reason + "\n" + conversionStep(failure.step());
+        }
         if (error instanceof ConversionPreflightException failure) {
             if (bundledTools && switch (failure.reason()) {
                 case FFMPEG_MISSING, FFPROBE_MISSING, SVT_AV1_MISSING, VMAF_MISSING, TOOL_CHECK_FAILED -> true;
@@ -562,6 +596,10 @@ final class Messages {
                     .orElseGet(() -> text("unsupported." + unsupported.reason().name()));
         }
         return withDiagnostic(text("conversion.error.unexpected"), error);
+    }
+
+    private String conversionStep(Step step) {
+        return format("conversion.result.step", text("cost.step." + step.name()));
     }
 
     private static String withDiagnostic(String title, Throwable error) {

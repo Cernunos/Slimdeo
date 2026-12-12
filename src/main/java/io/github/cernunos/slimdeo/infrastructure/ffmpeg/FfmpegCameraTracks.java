@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
@@ -131,7 +132,12 @@ final class FfmpegCameraTracks {
         if (!metadata.needsArchive(lutApplied)) {
             return List.of();
         }
-        var parts = CameraArchiveParts.materialize(archive(source, directory, report));
+        List<CameraArchiveParts.Part> parts;
+        try {
+            parts = CameraArchiveParts.materialize(archive(source, directory, report));
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.CAMERA_ARCHIVE, failure);
+        }
         for (int index = 0; index < parts.size(); index++) {
             var part = parts.get(index);
             String stream = "-metadata:s:t:" + index;

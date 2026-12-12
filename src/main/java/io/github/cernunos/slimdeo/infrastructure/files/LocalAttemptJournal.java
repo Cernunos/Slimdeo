@@ -221,7 +221,11 @@ final class LocalAttemptJournal {
         }
         var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
         for (MediaCheck check : MediaCheck.values()) {
-            var result = CheckResult.valueOf(required(data, check.name().toLowerCase(Locale.ROOT)));
+            String field = check.name().toLowerCase(Locale.ROOT);
+            if (!check.requiredForProof() && !data.containsKey(field)) {
+                continue;
+            }
+            var result = CheckResult.valueOf(required(data, field));
             if (result != CheckResult.PASSED) {
                 throw new IllegalArgumentException("The attempt lacks verified media checks");
             }

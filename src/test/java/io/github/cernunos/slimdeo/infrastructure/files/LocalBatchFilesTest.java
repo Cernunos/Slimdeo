@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 
@@ -94,6 +96,92 @@ class LocalBatchFilesTest {
     }
 
     @Test
+    void distinguishesAMissingPublicationFromChangedAndEquivalentBytes() throws Exception {
+        Path output = Files.writeString(directory.resolve("publiée.mkv"), "content-A");
+        Path original = Files.copy(output, directory.resolve("original.mkv"));
+        long expectedBytes = Files.size(output);
+        String fingerprint = files.sha256(output);
+
+        assertEquals(PublishedOutputStatus.MATCHES,
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        Files.delete(output);
+        assertEquals(PublishedOutputStatus.MISSING,
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        Files.copy(original, output);
+        assertEquals(PublishedOutputStatus.MATCHES,
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        Files.writeString(output, "content-B");
+        assertEquals(PublishedOutputStatus.REPLACED,
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        assertEquals("content-B", Files.readString(output));
+        assertEquals("content-A", Files.readString(original));
+        Files.delete(output);
+        Files.createDirectory(output);
+        assertEquals(PublishedOutputStatus.REPLACED,
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        assertTrue(Files.isDirectory(output));
+    }
+
+    @Test
+    void checksMissingParentsWithoutCreatingThemAndDistinguishesAnUnavailableRoot() throws Exception {
+        Path root = Files.createDirectory(directory.resolve("sorties"));
+        Path parent = root.resolve("jour 1");
+        Path output = parent.resolve("vidéo.mkv");
+        Path reference = Files.writeString(directory.resolve("reference.mkv"), "reference");
+        long expectedBytes = Files.size(reference);
+        String fingerprint = files.sha256(reference);
+
+        assertEquals(PublishedOutputStatus.MISSING,
+                files.inspectPublishedOutput(root, output, fingerprint, expectedBytes));
+        assertFalse(Files.exists(parent));
+        assertEquals(PublishedOutputStatus.UNAVAILABLE,
+                files.inspectPublishedOutput(parent, output, fingerprint, expectedBytes));
+        assertEquals(PublishedOutputStatus.UNAVAILABLE,
+                files.inspectPublishedOutput(root, reference, fingerprint, expectedBytes));
+        assertEquals("reference", Files.readString(reference));
+    }
+
+    @Test
+    void doesNotTrustLinksEvenWhenTheirTargetHasTheVerifiedBytes() throws Exception {
+        Path root = Files.createDirectory(directory.resolve("sorties"));
+        Path other = Files.createDirectory(directory.resolve("autre"));
+        Path reference = Files.writeString(other.resolve("vidéo.mkv"), "reference");
+        Path output = root.resolve("vidéo.mkv");
+        Path redirected = root.resolve("jour 1");
+        Path redirectedOutput = redirected.resolve(output.getFileName());
+        createSymbolicLink(output, reference);
+        createSymbolicLink(redirected, other);
+        long expectedBytes = Files.size(reference);
+        String fingerprint = files.sha256(reference);
+
+        assertEquals(PublishedOutputStatus.REPLACED,
+                files.inspectPublishedOutput(root, output, fingerprint, expectedBytes));
+        assertEquals(PublishedOutputStatus.UNAVAILABLE,
+                files.inspectPublishedOutput(root, redirectedOutput, fingerprint, expectedBytes));
+        assertTrue(Files.isSymbolicLink(output));
+        assertTrue(Files.isSymbolicLink(redirected));
+        assertEquals("reference", Files.readString(reference));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void reportsAnUnreadablePublicationAsUnavailable() throws Exception {
+        Path output = Files.writeString(directory.resolve("vidéo.mkv"), "reference");
+        long expectedBytes = Files.size(output);
+        String fingerprint = files.sha256(output);
+        var permissions = Files.getPosixFilePermissions(output);
+        try {
+            Files.setPosixFilePermissions(output, PosixFilePermissions.fromString("---------"));
+            assumeTrue(!Files.isReadable(output), "The test account can bypass file permissions");
+            assertEquals(PublishedOutputStatus.UNAVAILABLE,
+                    files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+        } finally {
+            Files.setPosixFilePermissions(output, permissions);
+        }
+        assertEquals("reference", Files.readString(output));
+    }
+
+    @Test
     void refusesMissingRootsParentFilesAndEscapes() throws Exception {
         Path occupiedParent = Files.createFile(directory.resolve("regular-file"));
         Path missingRoot = directory.resolve("missing-root");
@@ -140,7 +228,7 @@ class LocalBatchFilesTest {
     void refusesDirectoryJunctionsDuringBothDiscoveryAndPreparation() throws Exception {
         Path sourceDirectory = Files.createDirectory(directory.resolve("input"));
         Path externalDirectory = Files.createDirectory(directory.resolve("outside"));
-        Files.createFile(externalDirectory.resolve("source.mkv"));
+        Path video = Files.writeString(externalDirectory.resolve("source.mkv"), "reference");
         Path junction = sourceDirectory.resolve("junction");
         var command = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(),
                 externalDirectory.toString()).redirectErrorStream(true).start();
@@ -150,6 +238,9 @@ class LocalBatchFilesTest {
             assertFalse(files.isImportDirectory(junction));
             assertEquals(List.of(), files.scan(sourceDirectory, true, Optional.empty()));
             assertUnavailable(sourceDirectory, junction.resolve("new folder").resolve("output.mkv"));
+            assertEquals(PublishedOutputStatus.UNAVAILABLE,
+                    files.inspectPublishedOutput(sourceDirectory, junction.resolve(video.getFileName()),
+                            files.sha256(video), Files.size(video)));
             assertFalse(Files.exists(externalDirectory.resolve("new folder")));
         } finally {
             if (command.isAlive()) {
@@ -167,6 +258,11 @@ class LocalBatchFilesTest {
             Thread.currentThread().interrupt();
             Path folder = directory.resolve("should-not-exist");
             assertThrows(InterruptedException.class, () -> files.prepareOutput(directory, folder.resolve("output.mkv")));
+            Path reference = Files.writeString(directory.resolve("reference.mkv"), "reference");
+            String fingerprint = files.sha256(reference);
+            Thread.currentThread().interrupt();
+            assertThrows(InterruptedException.class,
+                    () -> files.inspectPublishedOutput(directory, reference, fingerprint, 9));
             assertFalse(Files.exists(folder));
         } finally {
             Thread.interrupted();
