@@ -11,8 +11,10 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Journal;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Observation;
+import io.github.cernunos.slimdeo.application.AttemptHistory.ProofPolicy;
 import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
 import io.github.cernunos.slimdeo.application.AttemptHistory.VideoProfile;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -88,6 +90,26 @@ class AttemptHistoryTest {
         assertEquals(0, report.duplicateAttempts());
         assertEquals(5, report.summaries().size());
         assertTrue(report.summaries().stream().allMatch(summary -> summary.eligibleSources() == 1));
+    }
+
+    @Test
+    void reassessesHistoricalAndChromaCheckedAttemptsWithoutMixingTheirCohorts() {
+        var historical = observation("same-source", 1, RECIPE, "98", 600, passedChecks());
+        var strictRecipe = new RecipeGroup(PROFILE, RECIPE.recipeId(), RECIPE.crf(), RECIPE.preset(),
+                RECIPE.ffmpegVersion(), RECIPE.ffprobeVersion(), RECIPE.modelName(), RECIPE.modelVersion(),
+                RECIPE.audioMode(), ProofPolicy.CHROMA_CHECKED);
+        var measured = historical.evidence().measurement();
+        var lowChroma = new ChromaMeasurement(30, new BigDecimal("19.75"), new BigDecimal("37.5"));
+        var strict = new Observation(historical.sourceSha256(), Instant.EPOCH.plusSeconds(2), strictRecipe,
+                new PublicationEvidence(1000, 600, measured, passedChecks(), Optional.empty(),
+                        OptionalLong.of(30), Optional.of(lowChroma)));
+
+        var report = AttemptHistory.summarize(new Journal(List.of(historical, strict), 0)).forTarget(97);
+
+        assertEquals(0, report.duplicateAttempts());
+        assertEquals(List.of(ProofPolicy.HISTORICAL, ProofPolicy.CHROMA_CHECKED), report.summaries().stream()
+                .map(summary -> summary.group().proofPolicy()).toList());
+        assertEquals(List.of(1, 0), report.summaries().stream().map(AttemptHistory.Summary::eligibleSources).toList());
     }
 
     private static RecipeGroup recipe(String recipe, int crf, String ffmpeg, String model, AudioMode audio) {

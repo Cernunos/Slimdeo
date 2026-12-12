@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement;
@@ -17,7 +18,8 @@ public record EncodingAttempt(VmafMeasurement.Coverage scope, int crf, OptionalI
                               Outcome outcome, Optional<String> outcomeCode, Optional<BigDecimal> vmafScore,
                               Optional<VmafMeasurement> measurement, OptionalLong sourceBytes,
                               OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks,
-                              Optional<String> recipeId) {
+                              Optional<String> recipeId, OptionalLong expectedFrameCount,
+                              Optional<ChromaMeasurement> chroma) {
     public enum Outcome { PASSED, REJECTED, FAILED, INTERRUPTED }
 
     public EncodingAttempt {
@@ -30,5 +32,14 @@ public record EncodingAttempt(VmafMeasurement.Coverage scope, int crf, OptionalI
                            OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks) {
         this(scope, crf, preset, elapsed, outcome, outcomeCode, vmafScore, measurement, sourceBytes, candidateBytes,
                 mediaChecks, Optional.empty());
+    }
+
+    public EncodingAttempt(VmafMeasurement.Coverage scope, int crf, OptionalInt preset, Duration elapsed,
+                           Outcome outcome, Optional<String> outcomeCode, Optional<BigDecimal> vmafScore,
+                           Optional<VmafMeasurement> measurement, OptionalLong sourceBytes,
+                           OptionalLong candidateBytes, Map<MediaCheck, CheckResult> mediaChecks,
+                           Optional<String> recipeId) {
+        this(scope, crf, preset, elapsed, outcome, outcomeCode, vmafScore, measurement, sourceBytes, candidateBytes,
+                mediaChecks, recipeId, OptionalLong.empty(), Optional.empty());
     }
 }

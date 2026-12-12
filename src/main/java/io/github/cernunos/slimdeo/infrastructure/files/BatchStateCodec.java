@@ -21,6 +21,7 @@ import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.ChromaReport;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StageCost;
@@ -173,6 +174,7 @@ final class BatchStateCodec {
             put(data, prefix + "result.cleanupWarning", result.cleanupWarning());
             putOptional(data, prefix + "result.audioCodec", result.outputAudioCodec());
             result.passage().ifPresent(passage -> writePassage(data, prefix + "result.passage.", passage));
+            result.chroma().ifPresent(chroma -> writeChroma(data, prefix + "result.chroma.", chroma));
             for (StageCost cost : result.costs()) {
                 String key = prefix + "result.cost." + cost.step().name();
                 put(data, key + ".elapsed", cost.elapsed());
@@ -190,7 +192,8 @@ final class BatchStateCodec {
                         booleanValue(data, prefix + "result.cleanupWarning"),
                         readPassage(data, prefix + "result.passage."),
                         optional(data, prefix + "result.audioCodec", Function.identity()),
-                        readCosts(data, prefix + "result.cost.")));
+                        readCosts(data, prefix + "result.cost."),
+                        readChroma(data, prefix + "result.chroma.")));
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
@@ -225,6 +228,20 @@ final class BatchStateCodec {
                 .map(p5 -> new PassageReport(p5, new BigDecimal(required(data, prefix + "worst")),
                         Duration.parse(required(data, prefix + "start")), Duration.parse(required(data, prefix + "duration")),
                         longValue(data, prefix + "firstFrame"), longValue(data, prefix + "frameCount")));
+    }
+
+    private static void writeChroma(Properties data, String prefix, ChromaReport chroma) {
+        put(data, prefix + "frames", chroma.frameCount());
+        put(data, prefix + "minimumCbPsnr", chroma.minimumCbPsnr());
+        put(data, prefix + "minimumCrPsnr", chroma.minimumCrPsnr());
+        put(data, prefix + "minimumRequiredPsnr", chroma.minimumRequiredPsnr());
+    }
+
+    private static Optional<ChromaReport> readChroma(Properties data, String prefix) {
+        return optional(data, prefix + "frames", Long::parseLong)
+                .map(frames -> new ChromaReport(frames, new BigDecimal(required(data, prefix + "minimumCbPsnr")),
+                        new BigDecimal(required(data, prefix + "minimumCrPsnr")),
+                        new BigDecimal(required(data, prefix + "minimumRequiredPsnr"))));
     }
 
     static Properties newDocument() {

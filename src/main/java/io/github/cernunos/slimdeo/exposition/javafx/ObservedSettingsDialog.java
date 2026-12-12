@@ -84,8 +84,8 @@ final class ObservedSettingsDialog {
         var pane = dialog.getDialogPane();
         pane.setId("observed-settings");
         pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
-        pane.setMinWidth(570);
-        pane.setPrefWidth(Math.clamp(owner.getWidth() - 70, 650, 860));
+        pane.setMinWidth(670);
+        pane.setPrefWidth(Math.clamp(owner.getWidth() - 70, 690, 950));
         pane.setContent(new VBox(12, targetRow, scope, table, details, feedback));
         pane.getButtonTypes().add(new ButtonType(messages.text("passage.close"), ButtonBar.ButtonData.CANCEL_CLOSE));
 
@@ -129,6 +129,7 @@ final class ObservedSettingsDialog {
         table.getColumns().setAll(List.of(
                 column("history.source", 218, 132, summary -> source(summary.group())),
                 column("history.setting", 167, 130, summary -> messages.observedSetting(summary.group())),
+                column("history.proof", 125, 102, summary -> messages.observedProofPolicy(summary.group())),
                 column("history.measured", 124, 92, summary -> count(summary.testedSources())),
                 column("history.eligible", 106, 90, summary -> count(summary.eligibleSources())),
                 column("history.gain", 123, 92,

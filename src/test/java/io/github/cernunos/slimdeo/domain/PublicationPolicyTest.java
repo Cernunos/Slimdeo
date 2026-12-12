@@ -5,6 +5,7 @@ package io.github.cernunos.slimdeo.domain;
 import java.math.BigDecimal;
 import java.util.EnumMap;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -38,6 +39,48 @@ class PublicationPolicyTest {
         var evidence = evidence(1_000, 900, measurement("100", Coverage.EXCERPTS));
 
         assertEquals(PublicationDecision.PARTIAL_VMAF_MEASUREMENT, PublicationPolicy.assess(QualityTarget.VMAF_95, evidence));
+    }
+
+    @Test
+    void requiresAnIndependentExpectedCountEvenWhenTheReportClaimsWholeVideo() {
+        var historical = new PublicationEvidence(1_000, 900, Optional.of(measurement("99", Coverage.FULL_FILE)),
+                passedChecks());
+
+        assertEquals(PublicationDecision.PARTIAL_VMAF_MEASUREMENT, PublicationPolicy.assess(QualityTarget.VMAF_99, historical));
+        assertEquals(PublicationDecision.ELIGIBLE, PublicationPolicy.assessHistorical(QualityTarget.VMAF_99, historical));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {49, 51})
+    void rejectsAnyMismatchBetweenExpectedAndMeasuredVmafFrameCounts(long expected) {
+        var evidence = evidence(OptionalLong.of(expected), Optional.of(chroma(50, "40", "40")));
+
+        assertEquals(PublicationDecision.PARTIAL_VMAF_MEASUREMENT, PublicationPolicy.assess(QualityTarget.VMAF_99, evidence));
+    }
+
+    @Test
+    void rejectsMissingOrIncompleteChromaEvidence() {
+        var missing = evidence(OptionalLong.of(50), Optional.empty());
+        var incomplete = evidence(OptionalLong.of(50), Optional.of(chroma(49, "40", "40")));
+
+        assertEquals(PublicationDecision.CHROMA_NOT_VERIFIED, PublicationPolicy.assess(QualityTarget.VMAF_99, missing));
+        assertEquals(PublicationDecision.CHROMA_NOT_VERIFIED, PublicationPolicy.assess(QualityTarget.VMAF_99, incomplete));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"19.999999, 40", "40, 19.999999"})
+    void rejectsAnUnroundedFailureOnEitherChromaPlane(String minimumCb, String minimumCr) {
+        var evidence = evidence(OptionalLong.of(50), Optional.of(chroma(50, minimumCb, minimumCr)));
+
+        assertEquals(PublicationDecision.CHROMA_BELOW_THRESHOLD, PublicationPolicy.assess(QualityTarget.VMAF_99, evidence));
+    }
+
+    @Test
+    void acceptsBothChromaPlanesAtTheExactFloor() {
+        var floor = PublicationPolicy.MINIMUM_CHROMA_PSNR.toPlainString();
+        var evidence = evidence(OptionalLong.of(50), Optional.of(chroma(50, floor, floor)));
+
+        assertEquals(PublicationDecision.ELIGIBLE, PublicationPolicy.assess(QualityTarget.VMAF_99, evidence));
     }
 
     @Test
@@ -99,11 +142,21 @@ class PublicationPolicyTest {
     }
 
     private static PublicationEvidence evidence(long sourceBytes, long candidateBytes, VmafMeasurement measurement) {
-        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(measurement), passedChecks());
+        return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(measurement), passedChecks(),
+                Optional.empty(), OptionalLong.of(50), Optional.of(chroma(50, "40", "40")));
+    }
+
+    private static PublicationEvidence evidence(OptionalLong expected, Optional<ChromaMeasurement> chroma) {
+        return new PublicationEvidence(1_000, 900, Optional.of(measurement("99", Coverage.FULL_FILE)), passedChecks(),
+                Optional.empty(), expected, chroma);
+    }
+
+    private static ChromaMeasurement chroma(long frames, String minimumCb, String minimumCr) {
+        return new ChromaMeasurement(frames, new BigDecimal(minimumCb), new BigDecimal(minimumCr));
     }
 
     private static VmafMeasurement measurement(String score, Coverage coverage) {
-        return new VmafMeasurement("vmaf", "0.6.1", new BigDecimal(score), coverage);
+        return new VmafMeasurement("vmaf", "0.6.1", new BigDecimal(score), coverage, OptionalLong.of(50));
     }
 
     private static EnumMap<MediaCheck, CheckResult> passedChecks() {

@@ -11,6 +11,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
@@ -25,8 +26,31 @@ public final class AttemptHistory {
     public record VideoProfile(String codec, int width, int height, String pixelFormat, String profile,
                                String frameRate, String primaries, String transfer, String matrix, String range) { }
 
+    public enum ProofPolicy {
+        HISTORICAL,
+        CHROMA_CHECKED;
+
+        public PublicationDecision assess(QualityTarget target, PublicationEvidence evidence) {
+            return switch (this) {
+                case HISTORICAL -> PublicationPolicy.assessHistorical(target, evidence);
+                case CHROMA_CHECKED -> PublicationPolicy.assess(target, evidence);
+            };
+        }
+    }
+
     public record RecipeGroup(VideoProfile source, String recipeId, int crf, int preset, String ffmpegVersion,
-                              String ffprobeVersion, String modelName, String modelVersion, AudioMode audioMode) { }
+                              String ffprobeVersion, String modelName, String modelVersion, AudioMode audioMode,
+                              ProofPolicy proofPolicy) {
+        public RecipeGroup {
+            Objects.requireNonNull(proofPolicy, "proofPolicy");
+        }
+
+        public RecipeGroup(VideoProfile source, String recipeId, int crf, int preset, String ffmpegVersion,
+                           String ffprobeVersion, String modelName, String modelVersion, AudioMode audioMode) {
+            this(source, recipeId, crf, preset, ffmpegVersion, ffprobeVersion, modelName, modelVersion, audioMode,
+                    ProofPolicy.HISTORICAL);
+        }
+    }
 
     public record Observation(String sourceSha256, Instant recordedAt, RecipeGroup group, PublicationEvidence evidence) { }
 
@@ -74,7 +98,8 @@ public final class AttemptHistory {
             .thenComparing(RecipeGroup::ffprobeVersion)
             .thenComparing(RecipeGroup::modelName)
             .thenComparing(RecipeGroup::modelVersion)
-            .thenComparing(RecipeGroup::audioMode);
+            .thenComparing(RecipeGroup::audioMode)
+            .thenComparing(RecipeGroup::proofPolicy);
 
     static Snapshot summarize(Journal journal) {
         var groups = new HashMap<RecipeGroup, Map<String, Observation>>();
@@ -92,7 +117,7 @@ public final class AttemptHistory {
             for (RecipeGroup group : orderedGroups) {
                 var sources = groups.get(group);
                 var gains = sources.values().stream().map(Observation::evidence)
-                        .filter(evidence -> PublicationPolicy.assess(target, evidence) == PublicationDecision.ELIGIBLE)
+                        .filter(evidence -> group.proofPolicy().assess(target, evidence) == PublicationDecision.ELIGIBLE)
                         .map(AttemptHistory::sizeGainPercent).sorted().toList();
                 summaries.add(new Summary(group, sources.size(), gains.size(), median(gains)));
             }

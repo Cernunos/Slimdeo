@@ -22,6 +22,7 @@ import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reaso
 import io.github.cernunos.slimdeo.application.ConvertAv1.Progress;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -98,6 +99,7 @@ class ConvertAv1Test {
         var result = fixture.converter().convert(SOURCE, DESTINATION, step -> { });
 
         assertTrue(result.published());
+        assertTrue(result.chroma().orElseThrow().meetsMinimum());
         assertEquals(DESTINATION, result.destination());
         assertEquals(95, result.targetVmaf());
         assertEquals(32, result.crf());
@@ -108,6 +110,45 @@ class ConvertAv1Test {
         assertEquals(List.of(32), fixture.encodedCrfs);
         assertEquals(fixture.candidates.getFirst(), fixture.publishedCandidate);
         assertTrue(fixture.sourceCheckedBeforePublication);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void retriesExcessiveChromaDifferencesWithoutPublishingEitherRefusedCandidate() throws Exception {
+        var fixture = new Fixture();
+        fixture.sampleScores.put(38, BigDecimal.valueOf(90));
+        fixture.sampleScores.put(32, BigDecimal.valueOf(90));
+        fixture.sampleScores.put(26, BigDecimal.valueOf(90));
+        var otherwiseEligible = evidence("99", 800, Coverage.FULL_FILE);
+        var chroma = Optional.of(new ChromaMeasurement(50, BigDecimal.valueOf(12), BigDecimal.valueOf(14)));
+        var refused = new PublicationEvidence(1_000, 800, otherwiseEligible.measurement(), otherwiseEligible.mediaChecks(),
+                Optional.empty(), OptionalLong.of(50), chroma);
+        fixture.evidence.add(refused);
+        fixture.evidence.add(refused);
+        var reported = new ArrayList<EncodingAttempt>();
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void attempted(EncodingAttempt attempt) {
+                if (attempt.scope() == Coverage.FULL_FILE) {
+                    reported.add(attempt);
+                }
+            }
+
+            @Override
+            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
+                                          Av1ConversionResult verifiedResult) {
+                throw new AssertionError("A chroma-rejected candidate cannot reach publication");
+            }
+        };
+
+        var result = fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer);
+
+        assertEquals(Optional.of("CHROMA_BELOW_THRESHOLD"), result.rejectionCode());
+        assertFalse(result.chroma().orElseThrow().meetsMinimum());
+        assertEquals(2, reported.size());
+        assertTrue(reported.stream().allMatch(attempt -> attempt.outcome() == Outcome.REJECTED));
+        assertEquals(List.of(fixture.candidates.getFirst()), fixture.discardedCandidates);
+        assertNull(fixture.publishedCandidate);
         assertTrue(fixture.closed);
     }
 
@@ -434,7 +475,8 @@ class ConvertAv1Test {
             checks.put(check, CheckResult.PASSED);
         }
         var measurement = new VmafMeasurement("vmaf", "0.6.1", new BigDecimal(score), coverage, OptionalLong.of(50));
-        return new PublicationEvidence(1_000, candidateBytes, Optional.of(measurement), checks);
+        return new PublicationEvidence(1_000, candidateBytes, Optional.of(measurement), checks, Optional.empty(),
+                OptionalLong.of(50), Optional.of(new ChromaMeasurement(50, BigDecimal.valueOf(42), BigDecimal.valueOf(42))));
     }
 
     private static final class Fixture implements Av1Encoder, Av1Verifier, ConversionWorkspace, ConversionWorkspace.Staging {

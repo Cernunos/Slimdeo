@@ -11,12 +11,14 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.domain.ChromaMeasurement;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -228,8 +230,11 @@ class ConvertAv1BatchTest {
             for (MediaCheck check : MediaCheck.values()) {
                 checks.put(check, CheckResult.PASSED);
             }
-            var measurement = new VmafMeasurement("vmaf", "0.6.1", BigDecimal.valueOf(99), Coverage.FULL_FILE);
-            return new PublicationEvidence(1_000, 800, Optional.of(measurement), checks);
+            var measurement = new VmafMeasurement("vmaf", "0.6.1", BigDecimal.valueOf(99), Coverage.FULL_FILE,
+                    OptionalLong.of(50));
+            var chroma = new ChromaMeasurement(50, BigDecimal.valueOf(42), BigDecimal.valueOf(42));
+            return new PublicationEvidence(1_000, 800, Optional.of(measurement), checks, Optional.empty(),
+                    OptionalLong.of(50), Optional.of(chroma));
         }
 
         @Override

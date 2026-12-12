@@ -8,9 +8,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import io.github.cernunos.slimdeo.domain.PublicationDecision;
 import io.github.cernunos.slimdeo.domain.PublicationPolicy;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
@@ -27,8 +28,10 @@ class Av1FidelityIntegrationTest {
     @TempDir
     Path directory;
 
-    @Test
-    void showsTheLocalDefectWhenTheGlobalScoreAndPercentileMeetTheTarget() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"0, ELIGIBLE", "3, CHROMA_BELOW_THRESHOLD"})
+    void showsTheLocalDefectAndRejectsStrongChromaDamageEvenAtTarget(int chromaRadius,
+                                                                   PublicationDecision decision) throws Exception {
         Path source = directory.resolve("reference.mkv");
         MediaCommands.run(directory, List.of("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n",
                 "-f", "lavfi", "-i", "testsrc2=size=256x144:rate=25", "-t", "30",
@@ -38,7 +41,8 @@ class Av1FidelityIntegrationTest {
         byte[] original = Files.readAllBytes(source);
         Path candidate = directory.resolve("one-blurred-second.mkv");
         MediaCommands.run(directory, List.of("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n",
-                "-i", source.toString(), "-vf", "boxblur=luma_radius=3:luma_power=1:enable='gte(t,11)*lt(t,12)'",
+                "-i", source.toString(), "-vf",
+                "boxblur=luma_radius=3:luma_power=1:chroma_radius=" + chromaRadius + ":enable='gte(t,11)*lt(t,12)'",
                 "-c:v", "libsvtav1", "-preset", "8", "-crf", "10", "-svtav1-params", "lp=4",
                 "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", candidate.toString()), TIMEOUT);
 
@@ -52,7 +56,7 @@ class Av1FidelityIntegrationTest {
         assertTrue(evidence.candidateBytes() < evidence.sourceBytes(), evidence::toString);
         assertTrue(measurement.score().compareTo(target.minimumScore()) >= 0, measurement::toString);
         assertTrue(passage.percentile5().compareTo(target.minimumScore()) >= 0, passage::toString);
-        assertEquals(PublicationDecision.ELIGIBLE, PublicationPolicy.assess(target, evidence));
+        assertEquals(decision, PublicationPolicy.assess(target, evidence), evidence::toString);
         assertEquals(Duration.ofSeconds(1), passage.duration());
         assertTrue(passage.worstScore().compareTo(BigDecimal.valueOf(80)) < 0, passage::toString);
         Duration middleOfBlur = Duration.ofMillis(11_500);
