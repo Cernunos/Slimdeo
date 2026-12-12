@@ -51,12 +51,13 @@ class ArchitectureTest {
     }
 
     @Test
-    void fileDesktopAndProcessOperationsBelongToInfrastructure() {
+    void fileDesktopProcessAndNativeOperationsBelongToInfrastructure() {
         noClasses().that().resideOutsideOfPackage("io.github.cernunos.slimdeo.infrastructure..")
                 .should().dependOnClassesThat()
                 .haveNameMatching("java\\.nio\\.file\\.(Files|FileSystems|SecureDirectoryStream)"
                         + "|java\\.nio\\.channels\\.(FileChannel|FileLock)"
                         + "|java\\.awt\\.Desktop(\\$.*)?"
+                        + "|java\\.lang\\.foreign\\..*"
                         + "|java\\.lang\\.(Process|ProcessBuilder|ProcessHandle|Runtime)(\\$.*)?")
                 .check(PRODUCTION_CLASSES);
     }
