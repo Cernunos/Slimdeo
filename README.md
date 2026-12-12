@@ -42,6 +42,8 @@ Before removing Slimdeo, you can clear its recorded queue and journal from **Att
 
 The progress bar shows the current stage. Encoding and the full-video VMAF comparison report a percentage based on video frames processed. During stages with no measured fraction, the bar shows activity. The counter reports completed videos in the batch.
 
+After conversion, **Batch results** shows how many outputs were saved, rejected, in conflict, failed, incomplete or blocked in the preview. The outcome bar shows their proportions, and the space saved includes measured sizes from saved outputs. Select a row to see the reason for the decision, the whole-video quality score and file sizes when measured.
+
 The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
 ## Estimate a batch before conversion

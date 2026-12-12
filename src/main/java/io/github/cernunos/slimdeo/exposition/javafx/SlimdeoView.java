@@ -60,6 +60,7 @@ public final class SlimdeoView {
     private final PassagePreview passagePreview;
     private final Messages messages;
     private final BatchTable rows;
+    private final BatchResults batchResults;
     private final BatchSettings settings;
     private final List<Path> files = new ArrayList<>();
     private final LinkedHashSet<Path> folders = new LinkedHashSet<>();
@@ -106,6 +107,7 @@ public final class SlimdeoView {
         this.passagePreview = passagePreview;
         messages = new Messages(locale, bundledTools);
         rows = new BatchTable(messages);
+        batchResults = new BatchResults(messages);
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
                 () -> schedulePreview(true), this::recipeChanged);
@@ -140,7 +142,9 @@ public final class SlimdeoView {
         importProblem.managedProperty().bind(importProblem.visibleProperty());
 
         VBox.setVgrow(rows.control(), Priority.ALWAYS);
-        var content = new VBox(11, editor, importProblem, rows.control(), detailHeading(), rows.details(), runControls());
+        show(batchResults.control(), false);
+        var content = new VBox(11, editor, importProblem, batchResults.control(), rows.control(), detailHeading(),
+                rows.details(), runControls());
         content.getStyleClass().add("slimdeo");
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
@@ -549,7 +553,8 @@ public final class SlimdeoView {
     private void showSavedBatch(Snapshot snapshot) {
         rows.showSaved(snapshot.plan(), snapshot.updates());
         savedSummary.setText(messages.savedBatchSettings(snapshot));
-        feedback.setText(messages.savedBatchSummary(snapshot));
+        batchResults.show(BatchReport.from(snapshot));
+        feedback.setText("");
     }
 
     private void openNewBatch() {
@@ -679,6 +684,7 @@ public final class SlimdeoView {
         draftControls.setDisable(!queueAvailable);
         show(draftControls, drafting);
         show(savedControls, savedBatch != null);
+        show(batchResults.control(), queueAvailable && savedBatch != null && !runningBatch);
         remove.setDisable(!rows.hasSelection());
         clear.setDisable(!hasInputs);
         refresh.setDisable(!hasInputs);

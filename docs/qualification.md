@@ -21,7 +21,9 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 1. Importer plusieurs fichiers par le sélecteur puis un dossier avec et sans sous-dossiers. Tester également le dépôt de fichiers et de dossiers. Utiliser des noms accentués et un fichier présent dans deux imports.
 2. Comparer les destinations proposées avec et sans dossier de sortie commun, puis avec la conservation des sous-dossiers. Placer un fichier existant et deux propositions de même nom. Vérifier les motifs affichés et l’absence de création de dossier pendant l’aperçu.
 3. Lancer les lignes prêtes. Intercaler une source non prise en charge entre deux sources valides et provoquer la création d’un fichier à une destination pendant son encodage. Vérifier les résultats par ligne, le score sur vidéo entière, le gain de taille et les octets des originaux et de la destination concurrente.
-4. Interrompre un lot ayant déjà publié une sortie et vérifier le résultat de la ligne interrompue, des suivantes et de la sortie publiée. Répéter la recette d’interface en français et en anglais.
+4. Vérifier le **Bilan du lot** après conversion et après réouverture. Le graphique et sa légende distinguent les sorties enregistrées, les refus, les conflits, les erreurs, les conversions inachevées et les lignes bloquées à l’aperçu. Le gain total reprend les tailles mesurées des seules sorties enregistrées. Vérifier la lisibilité à la largeur minimale de la fenêtre.
+5. Sélectionner une sortie enregistrée, un refus de qualité, un refus de taille et un conflit. Vérifier que la première phrase explique le verdict et que les tailles, mesures VMAF et chemins sont identifiés. Charger un ancien résultat aux mesures incomplètes et contrôler l’affichage des informations disponibles.
+6. Interrompre un lot ayant déjà enregistré une sortie et vérifier le résultat de la ligne interrompue, des suivantes et de la sortie enregistrée. Répéter la recette d’interface en français et en anglais.
 
 ## Recette de reprise et du journal
 
