@@ -12,6 +12,8 @@ Le Centre d’applications d’Ubuntu 24.04 à jour sait installer des paquets l
 sudo apt install ./slimdeo_0.1.6_amd64.deb
 ```
 
+Pour vérifier le fichier, calcule `sha256sum slimdeo_0.1.6_amd64.deb` et compare le résultat à la ligne du même nom dans `SHA256SUMS`. Le paquet GitHub est fourni sans signature intégrée. La bêta publique précède l’option de maintien éveillé. [Bêta 0.1.6 et empreintes](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1)
+
 ### Mettre à jour ou désinstaller
 
 Pour mettre à jour, télécharge une version plus récente dans les [versions GitHub](https://github.com/Cernunos/Slimdeo/releases) et ouvre le nouveau paquet de la même façon.
@@ -32,11 +34,13 @@ The beta package supports **Ubuntu 24.04 LTS on 64-bit Intel and AMD PCs**. Java
 
 If App Center cannot open the file, open a terminal in the download folder and run `sudo apt install ./slimdeo_0.1.6_amd64.deb`. For updates, download a newer package from [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) and install it the same way.
 
+To check the download, run `sha256sum slimdeo_0.1.6_amd64.deb` and compare the result with the matching line in `SHA256SUMS`. The package has no embedded signature. The public beta predates the keep-awake option. [GitHub beta and checksums](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1)
+
 To clear Slimdeo's saved data for your account, use **Attempt journal → Clear local data…** in this beta. Versions with batch history offer **Help → Clear all local data…**. Close Slimdeo and run `sudo apt purge slimdeo` to remove the package and its shortcut. Your videos and exported CSVs are kept.
 
 ## Qualification et prochain canal Ubuntu
 
-Le fichier bêta publié a été téléchargé sans connexion et contrôlé avec les SHA-256 de la release. La [recette du paquet bêta](https://github.com/Cernunos/Slimdeo/actions/runs/48870854731) couvre l’installation et la purge par APT, la mise à jour depuis la version 0.1.0, l’ouverture d’une fenêtre et les conversions avec les outils intégrés. Pour la première version stable, refaire le parcours via **Fichiers → Centre d’applications → Installer** sur Ubuntu Desktop à jour, avec le paquet exact de publication. Vérifier aussi la mise à jour depuis la bêta publique et le maintien de ses données utiles. Choisir une version Debian strictement supérieure à celle de la bêta.
+Le fichier bêta publié a été téléchargé sans compte et contrôlé avec les SHA-256 de la release. Sa [recette CI](https://github.com/Cernunos/Slimdeo/actions/runs/48870854731) couvre l’installation et la purge par APT, la mise à niveau depuis la version 0.1.0, l’ouverture d’une fenêtre et les conversions avec les outils intégrés. La recette de la 0.1.7 prend désormais la bêta publique comme version de départ. Le parcours **Fichiers → Centre d’applications → Installer** et la veille réelle restent à observer sur Ubuntu Desktop avec le paquet retenu pour la distribution. [Matrice des paquets](qualification-distribution.md) · [Recette sur poste](recette-veille-poste.md)
 
 Le prochain canal à qualifier sur Ubuntu est le **Snap Store** avec confinement strict, pour proposer la recherche, l’installation et les mises à jour depuis le Centre d’applications. Le pilote doit vérifier l’accès aux vidéos et aux dossiers de sortie, la reprise des lots, la conversion hors ligne, l’ouverture des fichiers, la prise en charge des supports externes et la suppression des données. Tester notamment une source sur USB et une destination ext4, puis le refus propre d’une destination sans liens physiques. Qualifier la purge sans nouvelle sauvegarde d’état. [Centre d’applications](https://ubuntu.com/desktop/docs/en/24.04/how-to/software/install-an-application/) · [Accès aux supports externes](https://snapcraft.io/docs/reference/interfaces/removable-media-interface/)
 
