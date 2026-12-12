@@ -13,7 +13,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
                            boolean preserveStructure, String suffix, Set<Path> excludedSources,
-                           Optional<String> nameTemplate, int targetVmaf, Set<InputOccurrence> excludedOccurrences,
+                           Optional<String> nameTemplate, BatchRecipe defaultRecipe, Set<InputOccurrence> excludedOccurrences,
                            Map<Path, RowOptions> rowOptions) {
     public static final String DEFAULT_SUFFIX = Av1OutputNaming.DEFAULT_SUFFIX;
     public static final List<String> NAME_TOKENS = Av1OutputNaming.NAME_TOKENS;
@@ -25,7 +25,15 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
         excludedOccurrences = Set.copyOf(excludedOccurrences);
         rowOptions = Map.copyOf(rowOptions);
         Objects.requireNonNull(nameTemplate);
-        QualityTarget.forPoints(targetVmaf);
+        Objects.requireNonNull(defaultRecipe);
+    }
+
+    public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
+                        boolean preserveStructure, String suffix, Set<Path> excludedSources,
+                        Optional<String> nameTemplate, int targetVmaf, Set<InputOccurrence> excludedOccurrences,
+                        Map<Path, RowOptions> rowOptions) {
+        this(files, folders, outputDirectory, preserveStructure, suffix, excludedSources, nameTemplate,
+                new BatchRecipe(targetVmaf, AudioMode.COPY, VideoTreatment.PRESERVE), excludedOccurrences, rowOptions);
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
@@ -61,15 +69,36 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
     }
 
     /** Draft options for a source. The plan saves the resulting recipe and resolved destination. */
-    public record RowOptions(BatchRecipe recipe, Optional<Path> outputDirectory, Optional<String> suffix) {
+    public record RowOptions(Optional<Integer> targetVmaf, Optional<AudioMode> audioMode,
+                             Optional<VideoTreatment> videoTreatment, Optional<Path> outputDirectory,
+                             Optional<String> suffix) {
+        public static final RowOptions INHERITED = new RowOptions(Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty());
+
         public RowOptions {
-            Objects.requireNonNull(recipe);
+            targetVmaf.ifPresent(QualityTarget::forPoints);
+            Objects.requireNonNull(audioMode);
+            Objects.requireNonNull(videoTreatment);
             outputDirectory = outputDirectory.map(path -> path.toAbsolutePath().normalize());
             Objects.requireNonNull(suffix);
         }
 
+        public RowOptions(BatchRecipe recipe, Optional<Path> outputDirectory, Optional<String> suffix) {
+            this(Optional.of(recipe.targetVmaf()), Optional.of(recipe.audioMode()), Optional.of(recipe.videoTreatment()),
+                    outputDirectory, suffix);
+        }
+
         public RowOptions(BatchRecipe recipe) {
             this(recipe, Optional.empty(), Optional.empty());
+        }
+
+        public boolean isInherited() {
+            return equals(INHERITED);
+        }
+
+        BatchRecipe resolveRecipe(BatchRecipe defaults) {
+            return new BatchRecipe(targetVmaf.orElse(defaults.targetVmaf()), audioMode.orElse(defaults.audioMode()),
+                    videoTreatment.orElse(defaults.videoTreatment()));
         }
     }
 

@@ -137,6 +137,57 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void loadsAnApprovedMixedBatchWrittenByThePreviousVersion() throws IOException {
+        // Written by LocalBatchStore at e89bab9. Only the root path varies by test environment.
+        Files.createDirectory(state());
+        Files.writeString(state().resolve("batch.properties"), """
+                0.entry.destination=/fixture/exports-A/A-selection.mkv
+                0.entry.id=13000001-0000-4000-8000-000000000001
+                0.entry.identity.bytes=32768
+                0.entry.identity.created=2026-07-14T10\\:24\\:37.418Z
+                0.entry.identity.modified=2026-07-14T11\\:24\\:37.418Z
+                0.entry.identity.path=/fixture/A.mov
+                0.entry.outputRoot=/fixture/exports-A
+                0.entry.recipe.audio=FLAC
+                0.entry.recipe.lut.path=/fixture/camera.cube
+                0.entry.recipe.lut.sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                0.entry.recipe.target=99
+                0.entry.source=/fixture/A.mov
+                0.row.phase=PENDING
+                1.entry.destination=/fixture/exports-B/B-selection.mkv
+                1.entry.id=13000001-0000-4000-8000-000000000002
+                1.entry.identity.bytes=32768
+                1.entry.identity.created=2026-07-14T10\\:24\\:37.418Z
+                1.entry.identity.modified=2026-07-14T11\\:24\\:37.418Z
+                1.entry.identity.path=/fixture/B.mov
+                1.entry.outputRoot=/fixture/exports-B
+                1.entry.source=/fixture/B.mov
+                1.row.phase=PENDING
+                batch.applyLut=false
+                batch.audio=PCM
+                batch.executionOrder=1,0
+                batch.generation=8617aa32-943d-4551-9568-76ccec8d7739
+                batch.id=13000000-0000-4000-8000-000000000001
+                batch.rows=2
+                batch.target=95
+                schema=5
+                """.replace("/fixture", directory.toString().replace('\\', '/')));
+
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var restored = locked.load().orElseThrow();
+            var lut = new VideoTreatment.Lut(directory.resolve("camera.cube"), "a".repeat(64));
+            assertEquals(new BatchRecipe(99, AudioMode.FLAC, new VideoTreatment(Optional.of(lut))), restored.recipeFor(0));
+            assertEquals(new BatchRecipe(95, AudioMode.PCM, VideoTreatment.PRESERVE), restored.recipeFor(1));
+            assertEquals(List.of(directory.resolve("exports-A/A-selection.mkv"), directory.resolve("exports-B/B-selection.mkv")),
+                    restored.plan().entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
+            assertEquals(List.of(UUID.fromString("13000001-0000-4000-8000-000000000001"),
+                    UUID.fromString("13000001-0000-4000-8000-000000000002")), restored.rowIds());
+            assertEquals(List.of(1, 0), restored.executionOrder());
+            assertTrue(restored.resumable());
+        }
+    }
+
+    @Test
     void restoresTheAudioPolicyAndWeakWindowAndAcceptsAnOlderSnapshot() throws IOException {
         var old = batch();
         var batch = new StoredBatch(old.id(), old.targetVmaf(), old.plan(), old.rows(), AudioMode.FLAC);

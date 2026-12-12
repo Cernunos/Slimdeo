@@ -120,6 +120,7 @@ public final class SlimdeoView {
     private Optional<Locale> configuredLanguage;
     private List<ScanIssue> importIssues = List.of();
     private BatchPlan displayedPlan;
+    private BatchRecipe displayedRecipe;
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
     private Thread operation;
@@ -154,7 +155,7 @@ public final class SlimdeoView {
                 this::prepareRetry, this::showPassageComparison, this::clipboardStatus);
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
-                () -> schedulePreview(true), this::recipeChanged);
+                () -> schedulePreview(true));
     }
 
     public void show(Stage window) {
@@ -409,20 +410,14 @@ public final class SlimdeoView {
         if (displayedPlan == null || selected.isEmpty()) {
             return;
         }
-        var defaults = new BatchRequest.RowOptions(
-                new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()));
-        var options = selected.stream().map(source -> rowOptions.getOrDefault(source, defaults)).distinct().toList();
-        var initial = options.size() == 1 ? options.getFirst() : defaults;
-        new RowOptionsDialog(window, messages).show(selected.size(), batch.supportedTargets(), initial,
-                settings.videoTreatment(), settings.suffix(), selected.stream().anyMatch(rowOptions::containsKey))
-                .ifPresent(edit -> {
-                    if (edit.options().isPresent()) {
-                        selected.forEach(source -> rowOptions.put(source, edit.options().orElseThrow()));
-                    } else {
-                        selected.forEach(rowOptions::remove);
-                    }
-                    schedulePreview(true);
-                });
+        var options = selected.stream().map(source -> rowOptions.getOrDefault(source, BatchRequest.RowOptions.INHERITED))
+                .toList();
+        var edit = new RowOptionsDialog(window, messages, batchFiles).show(options, batch.supportedTargets(),
+                displayedRecipe, settings.outputDirectory(), settings.nameTemplate(), settings.suffix());
+        if (edit.isPresent() && edit.orElseThrow().applyTo(rowOptions, selected)) {
+            schedulePreview(true);
+        }
+        rows.control().requestFocus();
     }
 
     private void removeSelectedImports() {
@@ -594,15 +589,10 @@ public final class SlimdeoView {
             startOperation(background(() -> VideoTreatment.applyLut(path, batchFiles)), treatment -> {
                 if (!settings.videoTreatment().equals(treatment)) {
                     settings.setVideoTreatment(treatment);
-                    clearAnalysis();
+                    schedulePreview(true);
                 }
             }, failure -> importProblem.setText(messages.lutError(failure)));
         });
-    }
-
-    private void recipeChanged() {
-        importProblem.setText("");
-        clearAnalysis();
     }
 
     private void schedulePreview(boolean clearProblem) {
@@ -617,7 +607,7 @@ public final class SlimdeoView {
         }
         if (files.isEmpty() && folders.isEmpty()) {
             draftPreview.cancel();
-            rows.show(new BatchPlan(List.of()));
+            rows.clear();
             feedback.setText("");
         } else {
             feedback.setText(messages.text("batch.planning"));
@@ -630,7 +620,8 @@ public final class SlimdeoView {
         return new BatchRequest(files, folders.stream()
                 .map(directory -> new BatchRequest.Folder(directory, recursive.isSelected())).toList(),
                 settings.outputDirectory(), settings.preserveStructure(), settings.suffix(), excludedSources,
-                settings.nameTemplate(), settings.target(), excludedOccurrences, rowOptions);
+                settings.nameTemplate(), new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()),
+                excludedOccurrences, rowOptions);
     }
 
     private void previewStarted() {
@@ -640,9 +631,10 @@ public final class SlimdeoView {
 
     private void showPreview(ImportResult result) {
         displayedPlan = result.plan();
+        displayedRecipe = result.defaultRecipe();
         importIssues = result.issues();
         importSummary.setText(messages.format("batch.import.skipped", importIssues.size()));
-        rows.show(displayedPlan);
+        rows.show(displayedPlan, displayedRecipe);
         if (retryDraft != null && !rows.hasSelection()) {
             rows.focusResults();
         }
@@ -651,7 +643,7 @@ public final class SlimdeoView {
     }
 
     private void previewFailed() {
-        rows.show(new BatchPlan(List.of()));
+        rows.clear();
         importProblem.setText(messages.text("batch.previewError"));
         feedback.setText("");
         refreshActions();
@@ -659,7 +651,7 @@ public final class SlimdeoView {
 
     private void cancelPreview() {
         draftPreview.cancel();
-        rows.show(new BatchPlan(List.of()));
+        rows.clear();
         feedback.setText(messages.text("batch.import.cancelled"));
         refreshActions();
         refresh.requestFocus();
@@ -667,26 +659,22 @@ public final class SlimdeoView {
 
     private void startBatch() {
         BatchPlan plan = displayedPlan;
-        int target = settings.target();
-        var audioMode = settings.audioMode();
-        var videoTreatment = settings.videoTreatment();
+        var recipe = displayedRecipe;
         var retry = retryDraft;
         displayedPlan = null;
-        rows.showSaved(plan, List.of());
+        rows.showSaved(plan, List.of(), List.of(), recipe);
         runBatch(plan, List.of(), (updates, control) -> {
             if (retry == null) {
-                batch.start(plan, target, audioMode, videoTreatment, updates, control);
+                batch.start(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), updates, control);
             } else {
-                batch.startRetry(retry, plan, target, audioMode, videoTreatment, updates, control);
+                batch.startRetry(retry, plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), updates, control);
             }
         });
     }
 
     private void analyzeBatch() {
         BatchPlan plan = displayedPlan;
-        int target = settings.target();
-        var audioMode = settings.audioMode();
-        var videoTreatment = settings.videoTreatment();
+        var recipe = displayedRecipe;
         clearAnalysis();
         runningAnalysis = true;
         phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -697,7 +685,7 @@ public final class SlimdeoView {
         var task = new Task<List<Estimate>>() {
             @Override
             protected List<Estimate> call() throws Exception {
-                return analyzer.analyze(plan, target, audioMode, videoTreatment, index -> {
+                return analyzer.analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), index -> {
                     Path source = plan.entries().get(index).source();
                     updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
                 });
@@ -725,7 +713,7 @@ public final class SlimdeoView {
 
     private void clearAnalysis() {
         if (rows.hasEstimates()) {
-            rows.show(displayedPlan);
+            rows.show(displayedPlan, displayedRecipe);
             feedback.setText(messages.batchPreview(displayedPlan));
         }
     }
@@ -888,7 +876,8 @@ public final class SlimdeoView {
     }
 
     private void showSavedBatch(Snapshot snapshot) {
-        rows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds());
+        rows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds(),
+                new BatchRecipe(snapshot.targetVmaf(), snapshot.audioMode(), snapshot.videoTreatment()));
         rows.showExecutionOrder(snapshot.resumable() ? snapshot.executionOrder() : List.of());
         savedSummary.setText(messages.savedBatchSettings(snapshot));
         batchResults.show(BatchReport.from(snapshot));
@@ -929,7 +918,7 @@ public final class SlimdeoView {
         retryDraft = retry;
         queueAvailable = true;
         displayedPlan = null;
-        rows.show(new BatchPlan(List.of()));
+        rows.clear();
         files.clear();
         files.addAll(retry.sources());
         folders.clear();

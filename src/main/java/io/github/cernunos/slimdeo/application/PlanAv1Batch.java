@@ -80,10 +80,10 @@ public final class PlanAv1Batch {
                     continue;
                 }
             }
-            var options = Optional.ofNullable(request.rowOptions().get(source.path()));
+            var options = request.rowOptions().getOrDefault(source.path(), BatchRequest.RowOptions.INHERITED);
             Entry entry = preview(source, request, outputRoot, validSuffix, template, options, entries.size() + 1);
-            if (options.isPresent()) {
-                entry = entry.withRecipe(options.orElseThrow().recipe());
+            if (!options.isInherited()) {
+                entry = entry.withRecipe(options.resolveRecipe(request.defaultRecipe()));
             }
             if (entry.sourceIdentity().isPresent()) {
                 FileIdentity identity = entry.sourceIdentity().orElseThrow();
@@ -97,17 +97,17 @@ public final class PlanAv1Batch {
         }
         markDestinationConflicts(entries);
         checkCancelled();
-        return new ImportResult(new BatchPlan(entries), issues);
+        return new ImportResult(new BatchPlan(entries), issues, request.defaultRecipe());
     }
 
     private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix,
-                          Optional<Av1OutputNaming.Template> template, Optional<BatchRequest.RowOptions> options,
+                          Optional<Av1OutputNaming.Template> template, BatchRequest.RowOptions options,
                           int index) {
         Optional<FileIdentity> sourceIdentity = readIdentity(source.path());
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
         }
-        var rowSuffix = options.flatMap(BatchRequest.RowOptions::suffix);
+        var rowSuffix = options.suffix();
         if (rowSuffix.isEmpty() && request.nameTemplate().isPresent() && template.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_NAME_TEMPLATE);
         }
@@ -116,14 +116,14 @@ public final class PlanAv1Batch {
             return blocked(source, sourceIdentity, Problem.INVALID_SUFFIX);
         }
         String sourceName = source.path().getFileName().toString();
-        int target = options.map(option -> option.recipe().targetVmaf()).orElse(request.targetVmaf());
+        int target = options.targetVmaf().orElse(request.defaultRecipe().targetVmaf());
         var outputName = rowSuffix.isPresent() || template.isEmpty()
                 ? Av1OutputNaming.outputName(sourceName, rowSuffix.orElse(request.suffix()))
                 : template.orElseThrow().outputName(sourceName, target, index);
         if (outputName.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_DESTINATION_NAME);
         }
-        var rowRoot = options.flatMap(BatchRequest.RowOptions::outputDirectory);
+        var rowRoot = options.outputDirectory();
         Path root = rowRoot.or(() -> outputRoot).orElseGet(() -> sourceIdentity.orElseThrow().canonicalPath().getParent());
         Path destinationFolder = rowRoot.isEmpty() && request.preserveStructure() && outputRoot.isPresent()
                 ? source.relativeParent().map(root::resolve).orElse(root) : root;
@@ -207,7 +207,7 @@ public final class PlanAv1Batch {
     }
 
     /** Keeps import diagnostics with the draft preview, outside the persisted conversion plan. */
-    public record ImportResult(BatchPlan plan, List<ScanIssue> issues) {
+    public record ImportResult(BatchPlan plan, List<ScanIssue> issues, BatchRecipe defaultRecipe) {
         public ImportResult {
             issues = List.copyOf(issues);
         }
