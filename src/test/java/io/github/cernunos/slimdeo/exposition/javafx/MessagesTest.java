@@ -431,9 +431,9 @@ class MessagesTest {
         var english = new Messages(Locale.ENGLISH);
 
         assertEquals("Historiques", french.observedProofPolicy(historical));
-        assertEquals("Couleur incluse", french.observedProofPolicy(current));
+        assertEquals("Avec couleur", french.observedProofPolicy(current));
         assertEquals("Historical", english.observedProofPolicy(historical));
-        assertEquals("Colour included", english.observedProofPolicy(current));
+        assertEquals("With colour", english.observedProofPolicy(current));
         assertTrue(french.observedDetails(historical).contains("Contrôles historiques  VMAF intégral"));
         assertTrue(english.observedDetails(current).contains("Also measures differences in image colour"));
     }
