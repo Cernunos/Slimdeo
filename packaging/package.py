@@ -207,7 +207,8 @@ def package(args):
              "--add-modules", RUNTIME_MODULES, "--icon", icon,
              "--java-options", f"-Dslimdeo.version={version}", "--java-options", "--module-path=$APPDIR/javafx",
              "--java-options", "-Dslimdeo.media.dir=$APPDIR/media",
-             "--java-options", "--add-modules=javafx.controls", "--java-options", "--enable-native-access=javafx.graphics"])
+             "--java-options", "--add-modules=javafx.controls",
+             "--java-options", "--enable-native-access=javafx.graphics,ALL-UNNAMED"])
         launcher = image / ("Slimdeo.exe" if host == "Windows" else "bin/Slimdeo")
         if not launcher.is_file():
             raise ValueError(f"jpackage did not produce the application launcher: {launcher}")
