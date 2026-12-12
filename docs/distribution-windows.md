@@ -12,6 +12,16 @@ Le choix du canal détermine comment Windows établit la confiance avant le prem
 
 Pour un EXE distribué hors Store, Azure Artifact Signing Public Trust accepte les organisations de l’Union européenne. Pour un compte individuel, Microsoft limite actuellement l’accès aux États-Unis et au Canada. SignPath Foundation peut fournir un certificat à un projet libre qui remplit ses critères et est accepté. Le certificat désigne la fondation comme éditeur et chaque publication signée demande une approbation. Une autre voie utilise une autorité de certification qui accepte l’identité du mainteneur et propose une signature de code reconnue par Windows. [Conditions Public Trust](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart#prerequisites) · [Conditions SignPath Foundation](https://signpath.org/terms)
 
+## Première publication sur le Microsoft Store
+
+Slimdeo est réservé sous l’identité `Cernunos.Slimdeo`. La première soumission concerne le MSIX Windows 11 x64, version Store `1.0.0.0`, construit depuis `edccc97442ba0d6260489101916b3b7bbf455735`. Le parcours CI a installé et désinstallé une copie du paquet signée pour le test sur Windows 11 Arm en émulation x64. Il a converti une vidéo avec les outils embarqués et contrôlé la taille, le VMAF intégral et l’empreinte de l’original. [Construction et recette du MSIX soumis](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719)
+
+Le 12 décembre 2026, Partner Center indiquait que la soumission était en prétraitement avec publication automatique après certification. Les liens GitHub de la fiche ont été ouverts sans authentification. La fiche Store renvoyait vers un produit indisponible.
+
+Quand Microsoft publie Slimdeo, ouvrir `https://apps.microsoft.com/detail/9NVKMW8DTQ3N` sans session Partner Center et vérifier le nom **Slimdeo**, l’éditeur **Cernunos** et la disponibilité dans les marchés choisis. Sur un PC Windows 11 x64 avec un compte standard, suivre le parcours client depuis la fiche, cliquer sur **Installer**, puis ouvrir Slimdeo depuis **Démarrer**. Effectuer la [recette avant distribution](qualification.md#recette-avant-distribution) avec le dossier d’état du compte. Prévoir un essai séparé de reprise depuis l’EXE bêta avant d’annoncer la migration de ses données.
+
+Après ce contrôle, remplacer le statut de certification dans les deux sections d’installation du README par **Installer depuis le Microsoft Store** et le lien public vérifié. Donner la même destination Windows dans les notes de la release GitHub. La bêta EXE reste accessible depuis son propre tag. [Lien vers la fiche Store](https://learn.microsoft.com/en-us/windows/apps/publish/view-app-identity-details#link-to-your-apps-listing)
+
 ## Construire le MSIX de Slimdeo
 
 Le script `packaging/store/build.py` place l’image d’application Windows x64 dans un MSIX. Il exige le lanceur, le runtime Java et les deux outils vidéo privés. Il utilise le manifeste de bureau de Windows et lance la validation `MakeAppx` du SDK. Il contrôle ensuite l’intégrité du manifeste, des logos et des binaires essentiels dans l’archive. [Documentation MakeAppx](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool) · [Applications MSIX à confiance totale](https://learn.microsoft.com/en-us/windows/msix/msix-container)
