@@ -136,7 +136,7 @@ class MessagesTest {
 
     @Test
     void reportsEstimatedVideoSizeAndObservedCostsWithTheRightScopeInBothLanguages() {
-        var estimate = new Estimate(0, Optional.of(new Av1Analysis(26, new BigDecimal("96.123"),
+        var estimate = new Estimate(0, 95, Optional.of(new Av1Analysis(26, new BigDecimal("96.123"),
                 OptionalLong.of(1536 * 1024), 16 * 1024 * 1024, true, List.of(
                         new StageCost(Step.VALIDATING, Duration.ofMillis(120), OptionalLong.empty()),
                         new StageCost(Step.SAMPLING, Duration.ofMillis(2700), OptionalLong.of(2048))))),
@@ -144,30 +144,30 @@ class MessagesTest {
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ROOT);
 
-        String report = french.analysisDetails(estimate, 95);
+        String report = french.analysisDetails(estimate);
         assertTrue(report.startsWith("Cible atteinte sur les extraits.\n"
                 + "Score VMAF sur extraits  96,123 points  ·  Cible VMAF  95 points\n"));
         assertTrue(report.contains("Taille vidéo estimée hors audio  1,5 Mio"));
         assertTrue(report.contains("Recherche sur extraits  ·  0:00:02,700  ·  Temporaires, maximum observé  2 Kio"));
         assertTrue(report.contains("Indisponible"));
         assertFalse(report.contains("Vidéo AV1 vérifiée enregistrée"));
-        assertTrue(english.analysisDetails(estimate, 95).contains("Estimated video size excluding audio  1.5 MiB"));
+        assertTrue(english.analysisDetails(estimate).contains("Estimated video size excluding audio  1.5 MiB"));
     }
 
     @Test
     void distinguishesEachExcerptOutcomeAndTotalsOnlyAvailableSizesAtTarget() {
         var atTarget = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of());
-        var belowTarget = new Av1Analysis(14, new BigDecimal("90.85"), OptionalLong.of(8096), 8000, false, List.of());
+        var belowTarget = new Av1Analysis(14, new BigDecimal("97.85"), OptionalLong.of(8096), 8000, false, List.of());
         var noSize = new Av1Analysis(26, new BigDecimal("95.20"), OptionalLong.empty(), 8000, true, List.of());
         var error = new IOException("Example failed inspection");
-        var failure = new Estimate(3, Optional.empty(), Optional.of(error));
+        var failure = new Estimate(3, 95, Optional.empty(), Optional.of(error));
         var english = new Messages(Locale.ROOT);
         var french = new Messages(Locale.FRENCH);
-        var unsupported = new Estimate(4, Optional.empty(),
+        var unsupported = new Estimate(4, 95, Optional.empty(),
                 Optional.of(UnsupportedSourceException.forPixelFormat("yuv422p10le")));
-        var estimates = List.of(new Estimate(0, Optional.of(atTarget), Optional.empty()),
-                new Estimate(1, Optional.of(belowTarget), Optional.empty()),
-                new Estimate(2, Optional.of(noSize), Optional.empty()), failure, unsupported);
+        var estimates = List.of(new Estimate(0, 95, Optional.of(atTarget), Optional.empty()),
+                new Estimate(1, 99, Optional.of(belowTarget), Optional.empty()),
+                new Estimate(2, 95, Optional.of(noSize), Optional.empty()), failure, unsupported);
 
         assertEquals("""
                 Excerpt analysis complete. At target  2  ·  Below target  1  ·  Unsupported sources  1  ·  Analysis failures  1
@@ -179,19 +179,21 @@ class MessagesTest {
         assertEquals("Source incompatible", french.analysisStatus(unsupported));
         assertEquals("Analyse sur extraits terminée. Sources incompatibles  1",
                 french.analysisSummary(List.of(unsupported)));
-        assertTrue(english.analysisDetails(estimates.get(1), 95).contains("falls below the target"));
-        assertTrue(english.analysisDetails(estimates.get(2), 95).contains("size excluding audio  Unavailable"));
-        assertTrue(english.analysisDetails(failure, 95).contains("The analysis failed.\n\nExample failed inspection"));
+        assertTrue(english.analysisDetails(estimates.get(1)).contains("falls below the target"));
+        assertTrue(french.analysisDetails(estimates.get(1))
+                .contains("Score VMAF sur extraits  97,85 points  ·  Cible VMAF  99 points"));
+        assertTrue(english.analysisDetails(estimates.get(2)).contains("size excluding audio  Unavailable"));
+        assertTrue(english.analysisDetails(failure).contains("The analysis failed.\n\nExample failed inspection"));
     }
 
     @Test
     void reportsTheDetectedPixelFormatWithTheSupportedFormatInAnalysisAndConversion() {
         var unsupported = UnsupportedSourceException.forPixelFormat("yuv444p10le");
-        var estimate = new Estimate(0, Optional.empty(), Optional.of(unsupported));
+        var estimate = new Estimate(0, 95, Optional.empty(), Optional.of(unsupported));
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ENGLISH);
 
-        String report = french.analysisDetails(estimate, 95);
+        String report = french.analysisDetails(estimate);
         assertTrue(report.startsWith("Format de pixels détecté  yuv444p10le"));
         assertTrue(report.contains("4:2:2 en 10 bits"));
         assertTrue(report.contains("VMAF et taille estimée  indisponibles"));

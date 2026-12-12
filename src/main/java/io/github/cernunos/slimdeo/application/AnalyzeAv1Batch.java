@@ -14,7 +14,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 /** Estimates each distinct source in a draft without preparing or writing its destination. */
 public final class AnalyzeAv1Batch {
-    public record Estimate(int index, Optional<Av1Analysis> analysis, Optional<IOException> error) {
+    public record Estimate(int index, int targetVmaf, Optional<Av1Analysis> analysis, Optional<IOException> error) {
     }
 
     private final ConvertAv1 converter;
@@ -64,9 +64,9 @@ public final class AnalyzeAv1Batch {
             var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), recipe.targetVmaf(),
                     recipe.audioMode(), recipe.videoTreatment(), tools);
             checkSource(entry);
-            return new Estimate(index, Optional.of(analysis), Optional.empty());
+            return new Estimate(index, recipe.targetVmaf(), Optional.of(analysis), Optional.empty());
         } catch (IOException failure) {
-            return new Estimate(index, Optional.empty(), Optional.of(failure));
+            return new Estimate(index, recipe.targetVmaf(), Optional.empty(), Optional.of(failure));
         }
     }
 

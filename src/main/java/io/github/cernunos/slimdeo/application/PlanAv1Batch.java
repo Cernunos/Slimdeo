@@ -39,11 +39,7 @@ public final class PlanAv1Batch {
 
     public ImportResult plan(BatchRequest request, Consumer<ScanProgress> onProgress) throws InterruptedException {
         Optional<Path> outputRoot = request.outputDirectory().map(PlanAv1Batch::absolute);
-        var excludedOutputRoots = new HashSet<Path>();
-        outputRoot.ifPresent(excludedOutputRoots::add);
-        request.rowOptions().forEach((source, options) -> options.outputDirectory()
-                .filter(directory -> !absolute(source).startsWith(directory))
-                .ifPresent(excludedOutputRoots::add));
+        Set<Path> excludedOutputRoots = outputRoot.map(Set::of).orElseGet(Set::of);
         Set<Path> excluded = request.excludedSources().stream().map(PlanAv1Batch::absolute)
                 .collect(Collectors.toUnmodifiableSet());
         var sources = new ArrayList<Source>();
