@@ -8,25 +8,21 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 
 ## Télécharger et installer
 
-Ouvre la [page des versions GitHub](https://github.com/Cernunos/Slimdeo/releases), choisis une version et télécharge le fichier correspondant à ton ordinateur dans **Assets**.
+| Système | Comment installer Slimdeo |
+| --- | --- |
+| **Windows 11 x64** | La première version Microsoft Store est en cours de certification. Pour essayer Slimdeo dès maintenant, la [bêta GitHub](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1) fournit `Slimdeo-0.1.6.exe`. Cet installateur est non signé et Windows peut afficher un avertissement. |
+| **Ubuntu 24.04 LTS, PC Intel ou AMD 64 bits** | [Télécharge le paquet bêta .deb](https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/slimdeo_0.1.6_amd64.deb). Ouvre-le avec le **Centre d’applications**, clique sur **Installer**, puis cherche **Slimdeo** dans tes applications. [Aide à l’installation et à la désinstallation](docs/distribution-linux.md) |
 
-| Système | Fichier à choisir | Installation |
-| --- | --- | --- |
-| Windows 11 x64 | `Slimdeo-<version>.exe` | Ouvre l’installateur depuis tes téléchargements, puis lance Slimdeo avec le raccourci du bureau. |
-| Ubuntu 24.04 amd64 | `slimdeo_<version>_amd64.deb` | Ouvre un terminal dans le dossier du fichier et lance `sudo apt install ./slimdeo_<version>_amd64.deb` avec le nom exact téléchargé. Lance ensuite Slimdeo depuis le menu des applications. |
+Java, FFmpeg et ffprobe sont inclus dans les deux installateurs. Chaque version publiée sur GitHub indique son périmètre de recette, ses empreintes et ses sources. [Versions GitHub](https://github.com/Cernunos/Slimdeo/releases) · [Confidentialité](docs/confidentialite.md) · [Distribution Windows](docs/distribution-windows.md)
 
-Java, FFmpeg et ffprobe sont inclus. Les versions bêta sont signalées sur leur page de téléchargement, avec leur périmètre de recette. [Confidentialité](docs/confidentialite.md) · [Signature Windows et Microsoft Store](docs/distribution-windows.md)
+## Download and install
 
-## Install a beta candidate
+- **Windows 11 x64.** The first Microsoft Store version is under certification. To try Slimdeo now, download `Slimdeo-0.1.6.exe` from the [GitHub beta release](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1). This unsigned installer can trigger a Windows warning. Open Slimdeo from the desktop shortcut and remove it through **Installed apps**.
+- **Ubuntu 24.04 LTS, 64-bit Intel or AMD PC.** [Download the beta .deb package](https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/slimdeo_0.1.6_amd64.deb). Open it with **App Center**, click **Install**, then launch **Slimdeo** from the app menu. [Installation and removal help](docs/distribution-linux.md#english)
 
-Use [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) to download a published installer. The [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml) hosts build and qualification outputs. Both installers include Java, FFmpeg and ffprobe. The [Windows distribution guide](docs/distribution-windows.md) covers signature status, publisher identity and the Microsoft Store channel.
+Both installers include Java, FFmpeg and ffprobe. Slimdeo converts offline. **Help → About** shows the media engine version and diagnostic details. [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) · [Privacy](docs/confidentialite.md) · [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml)
 
-- **Windows.** Run the installer for the current account and open Slimdeo from its desktop shortcut. Uninstall it through **Installed apps**.
-- **Ubuntu.** Open a terminal in the download folder and run `sudo apt install ./<downloaded-file>.deb`. Open Slimdeo from the application menu. Remove it with `sudo apt remove slimdeo` or `sudo apt purge slimdeo`.
-
-Open Slimdeo after installing and add your videos. The app uses its private media tools and converts offline. **Help → About** shows the media engine version and diagnostic details. The beta release page links to its qualification run and publishes the checksums and corresponding media source archives alongside the installers.
-
-Before removing Slimdeo, you can clear its recorded batches and journal from **Help → Clear all local data**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
+Before removing Slimdeo, you can clear its saved data from **Help → Clear all local data…**. In the public 0.1.6 beta, use **Attempt journal → Clear local data…**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. [Packaging and upgrade checks](docs/qualification.md)
 
 ## Current development build
 

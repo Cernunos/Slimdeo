@@ -27,7 +27,7 @@ Slimdeo doit permettre de traiter des vidéos ordinaires et des rushs caméra su
 | 07a · Régler avec des observations | Intégré | Mesures intégrales comparables, nombre de sources distinctes et gain médian pour les recettes observées. Les modes Rapide, Équilibré et Exploration arrivent en 07b. [#14](https://github.com/Cernunos/Slimdeo/pull/14) |
 | 08a · Profils SDR et recherche AV2 | Intégré sur profils SDR, AV2 en recette | 4:2:0 en 8 et 10 bits, 4:2:2 en 10 bits avec libaom, timecode, données caméra Sony et LUT externe. Comparaison AV2/AV1 sur mire avec AVM 1.0.0. La sortie AV2 MKV reste en 08c. [#12](https://github.com/Cernunos/Slimdeo/pull/12) · [#13](https://github.com/Cernunos/Slimdeo/pull/13) · [#16](https://github.com/Cernunos/Slimdeo/pull/16) |
 | 09 · Sans perte vérifié | Faisabilité native testée | Égalité des plans et de l’audio vérifiée sur de petites mires AV1 + FLAC. La preuve complète et le mode utilisateur restent à réaliser. |
-| 10 · Publication stable | Préparation en cours | Bêta disponible, MSIX à identité de test qualifié, documentation de confidentialité et de soumission prête. Identité éditeur, publication Store et qualification de la version stable restent à faire. [Distribution Windows](distribution-windows.md) |
+| 10 · Publication stable | MSIX soumis, bêta Ubuntu disponible | MSIX à l’identité de Slimdeo construit et testé avant soumission. Vérifier la fiche et l’installation depuis le Store après certification. Sur Ubuntu, qualifier le parcours graphique et une mise à niveau depuis la bêta publique, puis préparer le canal Snap. [Windows](distribution-windows.md) · [Ubuntu](distribution-linux.md) |
 | 12 · Actions et historique des lots | Disponible dans cette révision | Lignes identifiées, tri et filtres, ouverture des fichiers vérifiés et des dossiers, relance avec aperçu lié et historique consultable. Suppression sélective d’un rapport et effacement indépendant du journal. [Recette de l’historique](qualification-historique.md) |
 
 ## Ordre des prochains lots
@@ -100,6 +100,8 @@ Commencer avec les traces et le stockage existants. Mesurer les lectures et la c
 
 ### Livraison et suivi
 
-Le lot 10 couvre l’EXE Windows, le guide GitHub, le paquet Ubuntu et le MSIX Store lorsqu’il dispose d’une identité éditeur vérifiée. Le paquet doit ouvrir Slimdeo dans la langue du système, avec son icône, l’assistant localisé sur Windows et les outils intégrés. La désinstallation retire les éléments gérés par Slimdeo selon la politique expliquée à l’utilisateur, en préservant les médias. La release associe le même artefact testé, son commit, ses empreintes, les licences et sources correspondantes, et les résultats de la mise à jour depuis la dernière version publique.
+Le lot 10 qualifie d’abord le Microsoft Store sur Windows et l’installation du `.deb` depuis le Centre d’applications sur Ubuntu. La release associe l’artefact testé, son commit, ses empreintes, les licences et sources correspondantes, et les résultats de l’installation, de la mise à jour et de la désinstallation. L’application ouvre dans la langue du système et utilise ses outils intégrés. Le retrait préserve les médias de l’utilisateur.
+
+Après cette première publication, le pilote Snap vise une installation et une mise à jour gérées depuis le Centre d’applications d’Ubuntu. Il doit couvrir l’import et les sorties sur les volumes autorisés, la validation hors ligne, l’historique et la suppression des données. Évaluer Flathub ensuite pour les autres distributions. [Distribution Ubuntu](distribution-linux.md)
 
 La revue de chaque tranche clôturée met à jour son état et ses preuves. Les nouveaux profils ou réglages passent d’abord par une recette dédiée avant de rejoindre la matrice des capacités publiques.
