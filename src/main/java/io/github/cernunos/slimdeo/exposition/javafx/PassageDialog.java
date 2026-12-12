@@ -54,11 +54,15 @@ final class PassageDialog {
         status.setWrapText(true);
         var statusRow = new HBox(8, progress, status);
         statusRow.setAlignment(Pos.CENTER_LEFT);
+        var guidance = new Label(messages.text("passage.guidance"));
+        guidance.setWrapText(true);
+        guidance.visibleProperty().bind(images.visibleProperty());
+        guidance.managedProperty().bind(guidance.visibleProperty());
         var pane = dialog.getDialogPane();
         pane.setId("passage-comparison");
         pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
         pane.setPrefWidth(Math.clamp(owner.getWidth() - 60, 660, 880));
-        pane.setContent(new VBox(12, images, statusRow));
+        pane.setContent(new VBox(12, images, statusRow, guidance));
         pane.getButtonTypes().add(new ButtonType(messages.text("passage.close"), ButtonBar.ButtonData.CANCEL_CLOSE));
         images.managedProperty().bind(images.visibleProperty());
 

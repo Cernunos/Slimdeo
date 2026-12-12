@@ -30,10 +30,12 @@ import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.DesktopFiles;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassagePreview;
+import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
 import io.github.cernunos.slimdeo.application.VideoInfo;
@@ -300,6 +302,7 @@ class BatchHistoryIntegrationTest {
         assertEquals(2, Set.copyOf(initial.rowIds()).size());
         assertTrue(initial.resumable());
         assertEquals(SCORE, initial.updates().getFirst().result().orElseThrow().vmafScore().orElseThrow());
+        assertTrue(initial.updates().getFirst().result().orElseThrow().passage().isEmpty());
         var reopened = controller();
         assertEquals(initial.rowIds(), reopened.restore().orElseThrow().rowIds());
         var unfinished = assertThrows(BatchStoreException.class,
@@ -313,6 +316,97 @@ class BatchHistoryIntegrationTest {
         assertEquals(initial.updates().getFirst().result(), historical.updates().getFirst().result());
         assertEquals(CANDIDATE_BYTES, Files.readString(legacyOutput));
         assertTrue(encoded.isEmpty());
+    }
+
+    @Test
+    void restoresThePreviousReleasePassageAndComparesOnlyTheApprovedFiles() throws Exception {
+        Path input = source("ancien passage").toRealPath();
+        Path output = Files.writeString(outputs.resolve("ancien passage-av1.mkv"), CANDIDATE_BYTES, CREATE_NEW)
+                .toRealPath();
+        var protectedFiles = List.of(input, output);
+        var before = hashes(protectedFiles);
+        writePreviousPassageState();
+
+        var reopened = controller();
+        var restored = reopened.restore().orElseThrow();
+        var update = restored.updates().getFirst();
+        var passage = new PassageReport(new BigDecimal("99.77"), new BigDecimal("25.61"),
+                Duration.ofSeconds(11), Duration.ofSeconds(1), 275, 25);
+        assertEquals(State.PUBLISHED, update.state());
+        assertEquals(Optional.of(PublishedOutputStatus.MATCHES), update.outputStatus());
+        assertEquals(Optional.of(passage), update.result().orElseThrow().passage());
+
+        var frame = new PassagePreview.Comparison(Duration.ofMillis(11_480), new byte[] {1}, new byte[] {2});
+        PassagePreview preview = (approvedSource, approvedOutput, savedPassage, position) -> {
+            assertEquals(input, approvedSource);
+            assertEquals(output, approvedOutput);
+            assertEquals(passage, savedPassage);
+            assertEquals(PassagePreview.Position.MIDDLE, position);
+            return frame;
+        };
+        var row = restored.rowIds().getFirst();
+        assertEquals(frame, reopened.comparePublished(restored.id(), row, preview, PassagePreview.Position.MIDDLE));
+        reopened.archive(restored.id());
+        var history = controller();
+        var archived = history.restoreArchived(restored.id());
+        assertEquals(update, archived.updates().getFirst());
+        assertEquals(frame, history.comparePublished(restored.id(), row, preview, PassagePreview.Position.MIDDLE));
+        assertEquals(before, hashes(protectedFiles));
+        assertTrue(encoded.isEmpty());
+
+        Files.writeString(input, "x".repeat(Math.toIntExact(Files.size(input))));
+        var changed = assertThrows(ConversionPreflightException.class,
+                () -> history.comparePublished(restored.id(), row, (source, destination, report, position) -> {
+                    throw new AssertionError("A changed source must not reach the preview");
+                }, PassagePreview.Position.MIDDLE));
+        assertEquals(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED, changed.reason());
+        assertEquals(before.getLast(), files.sha256(output));
+    }
+
+    private void writePreviousPassageState() throws IOException {
+        // Snapshot and row overlay written by LocalBatchStore at e660cbd, with a portable root.
+        String root = sandbox.toRealPath().toString().replace('\\', '/');
+        Files.createDirectory(state);
+        Files.writeString(state.resolve("batch.properties"), """
+                0.entry.destination=/fixture/sorties vérifiées/ancien passage-av1.mkv
+                0.entry.id=13000001-0000-4000-8000-000000000022
+                0.entry.identity.bytes=3072
+                0.entry.identity.created=2026-07-14T10\\:24\\:37.418Z
+                0.entry.identity.modified=2026-07-14T11\\:24\\:37.418Z
+                0.entry.identity.path=/fixture/originaux/ancien passage.mkv
+                0.entry.outputRoot=/fixture/sorties vérifiées
+                0.entry.source=/fixture/originaux/ancien passage.mkv
+                0.row.phase=PENDING
+                batch.applyLut=false
+                batch.audio=COPY
+                batch.generation=50b9e8d4-58b1-4c8e-a32c-0a9325f73cf7
+                batch.id=13000000-0000-4000-8000-000000000022
+                batch.rows=1
+                batch.target=97
+                schema=4
+                """.replace("/fixture", root), CREATE_NEW);
+        Files.writeString(state.resolve("row-50b9e8d4-58b1-4c8e-a32c-0a9325f73cf7-0.properties"), """
+                batch.id=13000000-0000-4000-8000-000000000022
+                row.id=13000001-0000-4000-8000-000000000022
+                row.index=0
+                row.outputSha256=2b2db384108c2c72bbbe25613f9510519817d4f62aae0ebb325709c8e88c54eb
+                row.phase=PUBLISHED
+                row.result.candidateBytes=18
+                row.result.cleanupWarning=false
+                row.result.crf=32
+                row.result.passage.duration=PT1S
+                row.result.passage.firstFrame=275
+                row.result.passage.frameCount=25
+                row.result.passage.p5=99.77
+                row.result.passage.start=PT11S
+                row.result.passage.worst=25.61
+                row.result.path=/fixture/sorties vérifiées/ancien passage-av1.mkv
+                row.result.sourceBytes=3072
+                row.result.target=97
+                row.result.vmaf=97.51
+                row.sourceSha256=72b2fa182564fe5beb86edb2dcd2e5cf9722162aec48916280b50711a8ff34be
+                schema=4
+                """.replace("/fixture", root), CREATE_NEW);
     }
 
     private DurableAv1Batch.Snapshot publish(DurableAv1Batch controller, Path input) throws Exception {
