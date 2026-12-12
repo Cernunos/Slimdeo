@@ -126,6 +126,10 @@ final class BatchTable {
         for (Row row : table.getItems()) {
             if (row.entry.ready()) {
                 row.status.set(messages.text("batch.state.NOT_RUN"));
+            } else {
+                var problem = row.entry.problem().orElseThrow();
+                row.status.set(messages.text("batch.blockedAtPreview"));
+                row.describe(messages.format("batch.detail.blocked", messages.batchProblem(problem)));
             }
         }
         updates.forEach(this::update);
@@ -176,7 +180,7 @@ final class BatchTable {
         };
     }
 
-    private static final class Row {
+    private final class Row {
         private final BatchPlan.Entry entry;
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
@@ -196,7 +200,10 @@ final class BatchTable {
         }
 
         private void describe(String description) {
-            String paths = destination().isEmpty() ? source() : source() + "\n" + destination();
+            String paths = messages.format("batch.detail.source", source());
+            if (entry.destination().isPresent()) {
+                paths += "\n" + messages.format("batch.detail.destination", destination());
+            }
             details.set(description.isEmpty() ? paths : description + "\n\n" + paths);
         }
     }

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.ResourceBundle;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
@@ -24,7 +25,6 @@ import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
-import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
@@ -316,12 +316,17 @@ final class Messages {
         return error instanceof UnsupportedSourceException ? conversionError(error) : text("batch.rendering.error");
     }
 
-    String savedBatchSummary(Snapshot snapshot) {
-        long published = snapshot.updates().stream().filter(update -> update.state() == State.PUBLISHED).count();
-        long completed = snapshot.updates().stream().filter(BatchRun::isComplete).count();
-        long ready = snapshot.plan().readyCount();
-        return format("batch.summary", published, completed - published, ready - completed,
-                snapshot.plan().entries().size() - ready);
+    String batchSavings(BatchReport report) {
+        int saved = report.count(BatchReport.Outcome.SAVED);
+        if (saved == 0) {
+            return "";
+        }
+        if (report.measuredOutputs() == 0) {
+            return text("batch.results.savingsUnavailable");
+        }
+        String total = format("batch.results.savings", fileSize(report.savedBytes()));
+        return report.measuredOutputs() == saved ? total
+                : format("batch.results.savingsPartial", total, report.measuredOutputs(), saved);
     }
 
     String queueError(Throwable error) {
@@ -337,8 +342,27 @@ final class Messages {
     String batchUpdate(Update update) {
         return update.step().map(step -> text("conversion.progress." + step.name()))
                 .or(() -> update.result().map(this::conversionResult))
-                .or(() -> update.error().map(this::conversionError))
-                .orElseGet(() -> text("batch.state." + update.state().name()));
+                .orElseGet(() -> batchOutcomeWithoutResult(update));
+    }
+
+    private String batchOutcomeWithoutResult(Update update) {
+        String decision = switch (update.state()) {
+            case PUBLISHED -> text("batch.detail.publishedWithoutReport");
+            case REJECTED -> update.error().map(this::conversionError)
+                    .map(reason -> format("batch.detail.rejected", reason))
+                    .orElseGet(() -> text("batch.detail.rejectedWithoutReason"));
+            case CONFLICT -> text("batch.detail.conflict");
+            case FAILED -> update.error().map(this::conversionError)
+                    .orElseGet(() -> text("conversion.error.unexpected"));
+            case INTERRUPTED -> update.error().map(this::conversionError)
+                    .map(reason -> format("batch.detail.recoveryPending", reason))
+                    .orElseGet(() -> text("batch.detail.interrupted"));
+            case RUNNING, NOT_RUN -> text("batch.state." + update.state().name());
+        };
+        return switch (update.state()) {
+            case RUNNING, NOT_RUN -> decision;
+            default -> decision + "\n\n" + text("batch.detail.measurementsUnavailable");
+        };
     }
 
     String phaseProgress(Update update) {
@@ -364,37 +388,91 @@ final class Messages {
 
     String conversionResult(Av1ConversionResult result) {
         var lines = new ArrayList<String>();
+        boolean sizesKnown = result.sourceBytes() > 0 && result.candidateBytes() > 0;
+        boolean smaller = sizesKnown && result.candidateBytes() < result.sourceBytes();
+        String rejection = result.rejectionCode().orElse("");
+        var score = result.vmafScore()
+                .filter(value -> value.signum() >= 0 && value.compareTo(BigDecimal.valueOf(100)) <= 0);
         if (result.published()) {
-            double saving = (result.sourceBytes() - result.candidateBytes()) / (double) result.sourceBytes();
-            NumberFormat percent = NumberFormat.getPercentInstance(locale);
-            percent.setMaximumFractionDigits(2);
-            lines.add(format("conversion.result.published", result.destination().toString()));
-            lines.add(format("conversion.result.gain", percent.format(saving)));
+            boolean meetsTarget = score.filter(value -> value.compareTo(BigDecimal.valueOf(result.targetVmaf())) >= 0)
+                    .isPresent();
+            lines.add(text(smaller && meetsTarget ? "conversion.result.publishedQualified" : "conversion.result.published"));
         } else {
-            String reason = result.rejectionCode().map(code -> "conversion.rejection." + code)
-                    .filter(bundle::containsKey).map(this::text).orElseGet(() -> text("conversion.rejection.unknown"));
-            lines.add(format("conversion.result.rejected", reason));
+            lines.add(format("conversion.result.rejected", rejectionReason(result, rejection, sizesKnown)));
         }
+        lines.add("");
+        lines.add(format("conversion.result.sizes", resultFileSize(result.sourceBytes()),
+                resultFileSize(result.candidateBytes())));
+        if (result.published() && smaller) {
+            lines.add(sizeSaving(result.sourceBytes(), result.candidateBytes()));
+        }
+        appendQualityEvidence(lines, result, score, rejection);
+        result.outputAudioCodec().ifPresent(codec -> lines.add(format("conversion.result.audioCodec", audioCodec(codec))));
+        if (result.crf() > 0) {
+            lines.add(format("conversion.result.crf", result.crf()));
+        }
+        if (result.cleanupWarning()) {
+            lines.add(text("conversion.result.cleanupWarning"));
+        } else if (!result.published() && result.candidateBytes() > 0) {
+            lines.add(text("conversion.result.candidateDiscarded"));
+        }
+        appendStageCosts(lines, result.costs());
+        return String.join("\n", lines);
+    }
+
+    private String rejectionReason(Av1ConversionResult result, String rejection, boolean sizesKnown) {
+        if ("NO_SIZE_GAIN".equals(rejection) && sizesKnown) {
+            if (result.candidateBytes() == result.sourceBytes()) {
+                return text("conversion.rejection.sameSize");
+            }
+            if (result.candidateBytes() > result.sourceBytes()) {
+                return text("conversion.rejection.larger");
+            }
+        }
+        String key = "conversion.rejection." + rejection;
+        return text(bundle.containsKey(key) ? key : "conversion.rejection.unknown");
+    }
+
+    private String sizeSaving(long sourceBytes, long candidateBytes) {
+        long savedBytes = sourceBytes - candidateBytes;
+        double fraction = savedBytes / (double) sourceBytes;
+        if (fraction < 0.0001) {
+            return format("conversion.result.gain", fileSize(savedBytes));
+        }
+        NumberFormat percent = NumberFormat.getPercentInstance(locale);
+        percent.setMaximumFractionDigits(2);
+        return format("conversion.result.gainPercent", fileSize(savedBytes), percent.format(fraction));
+    }
+
+    private String resultFileSize(long bytes) {
+        if (bytes <= 0) {
+            return text("conversion.result.sizeUnavailable");
+        }
+        String readable = fileSize(bytes);
+        return bytes < 1024 ? readable : format("conversion.result.sizeWithBytes", readable, bytes);
+    }
+
+    private void appendQualityEvidence(List<String> lines, Av1ConversionResult result, Optional<BigDecimal> score,
+                                       String rejection) {
         lines.add(format("conversion.result.target", result.targetVmaf()));
-        result.vmafScore().ifPresent(score -> lines.add(format("conversion.result.vmaf", formatScore(score, 6))));
-        result.passage().ifPresent(passage -> {
+        boolean partial = "PARTIAL_VMAF_MEASUREMENT".equals(rejection);
+        var reportedScore = score.filter(ignored -> !"MISSING_VMAF_MEASUREMENT".equals(rejection));
+        String measure = reportedScore
+                .map(value -> format(partial ? "conversion.result.partialVmaf" : "conversion.result.vmaf",
+                        formatScore(value, 6)))
+                .orElseGet(() -> text("conversion.result.vmafUnavailable"));
+        lines.add(measure);
+        var reportedPassage = !partial && reportedScore.isPresent() ? result.passage() : Optional.<PassageReport>empty();
+        reportedPassage.ifPresent(passage -> {
             lines.add(format("conversion.result.percentile5", formatScore(passage.percentile5(), 2)));
             String range = format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
                     formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration())));
             boolean belowTarget = passage.worstScore().compareTo(BigDecimal.valueOf(result.targetVmaf())) < 0;
             lines.add(belowTarget ? format("conversion.result.passageReview", range) : range);
         });
-        if (result.published() && result.passage().isEmpty()) {
+        if (result.published() && reportedPassage.isEmpty()) {
             lines.add(text("conversion.result.passageUnavailable"));
         }
-        result.outputAudioCodec().ifPresent(codec -> lines.add(format("conversion.result.audioCodec", audioCodec(codec))));
-        lines.add(format("conversion.result.sizes", result.sourceBytes(), result.candidateBytes()));
-        lines.add(format("conversion.result.crf", result.crf()));
-        if (result.cleanupWarning()) {
-            lines.add(text("conversion.result.cleanupWarning"));
-        }
-        appendStageCosts(lines, result.costs());
-        return String.join("\n", lines);
     }
 
     private void appendStageCosts(List<String> lines, List<StageCost> costs) {

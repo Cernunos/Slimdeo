@@ -7,7 +7,6 @@ import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -21,7 +20,6 @@ import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
-import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
@@ -281,8 +279,25 @@ class MessagesTest {
         var pending = new Update(2, State.NOT_RUN, Optional.empty(), Optional.empty(), Optional.empty());
 
         assertEquals("Vérification de la vidéo entière…", french.batchUpdate(running));
-        assertEquals("Cette destination existe déjà. Choisis un nouveau nom de fichier.", french.batchUpdate(conflict));
+        assertTrue(french.batchUpdate(conflict).startsWith("Le chemin de sortie était déjà occupé."));
+        assertTrue(french.batchUpdate(conflict).contains("Slimdeo a conservé le fichier ou le dossier présent."));
+        assertFalse(french.batchUpdate(conflict).contains("supprimé"));
         assertEquals("Non lancée", french.batchUpdate(pending));
+    }
+
+    @Test
+    void distinguishesSavedPublicationAndAnInterruptedRecoveryWithoutEvidence() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        var archived = new Update(0, State.PUBLISHED, Optional.empty(), Optional.empty(), Optional.empty());
+        var pendingRecovery = new Update(1, State.INTERRUPTED, Optional.empty(), Optional.empty(),
+                Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE)));
+
+        assertTrue(french.batchUpdate(archived).startsWith("La sortie figure comme enregistrée dans le lot."));
+        assertTrue(french.batchUpdate(archived).contains("Le rapport de conversion est indisponible."));
+        assertTrue(english.batchUpdate(pendingRecovery).startsWith("Slimdeo is waiting to verify the output"));
+        assertTrue(english.batchUpdate(pendingRecovery).contains("Final output size and VMAF score are unavailable"));
+        assertFalse(english.batchUpdate(pendingRecovery).contains("as saved"));
     }
 
     @Test
@@ -323,31 +338,6 @@ class MessagesTest {
         assertTrue(report.contains("50 images/s"));
         assertTrue(report.contains("Transfert bt709"));
         assertTrue(report.contains("Données  tmcd"));
-    }
-
-    @Test
-    void restoredSummaryKeepsCompletedAndBlockedRowsSeparateFromThoseToResume() {
-        var root = Path.of("videos").toAbsolutePath();
-        var first = previewEntry(root, "first");
-        var second = previewEntry(root, "second");
-        var third = new BatchPlan.Entry(root.resolve("third.mkv"), Optional.empty(), Optional.empty(),
-                Optional.empty(), Optional.of(Problem.SOURCE_UNAVAILABLE));
-        var completed = new Update(0, State.PUBLISHED, Optional.empty(), Optional.empty(), Optional.empty());
-        var interrupted = new Update(1, State.INTERRUPTED, Optional.empty(), Optional.empty(), Optional.empty());
-        var snapshot = new Snapshot(UUID.randomUUID(), new BatchPlan(List.of(first, second, third)), 97,
-                List.of(completed, interrupted), true);
-
-        assertEquals("Published 1  ·  Rejected or failed 0  ·  Incomplete 1  ·  Blocked in preview 1",
-                new Messages(Locale.ROOT).savedBatchSummary(snapshot));
-        assertEquals("Publiées 1  ·  Refusées ou en erreur 0  ·  Inachevées 1  ·  Bloquées dès l’aperçu 1",
-                new Messages(Locale.FRENCH).savedBatchSummary(snapshot));
-    }
-
-    private static BatchPlan.Entry previewEntry(Path root, String name) {
-        Path source = root.resolve(name + ".mkv");
-        var identity = new FileIdentity(source, Optional.empty(), 1000, Instant.EPOCH, Instant.EPOCH);
-        return new BatchPlan.Entry(source, Optional.of(identity), Optional.of(root),
-                Optional.of(root.resolve(name + "-av1.mkv")), Optional.empty());
     }
 
     @Test
@@ -419,9 +409,49 @@ class MessagesTest {
 
         var report = french.conversionResult(result).lines().toList();
 
-        assertTrue(report.contains("Candidat rejeté. Le score VMAF est inférieur à la cible choisie."));
+        assertEquals("La sortie a été refusée, car le score VMAF est inférieur à la cible choisie.", report.getFirst());
         assertTrue(report.contains("Cible VMAF  99 points"));
         assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997 points"));
+    }
+
+    @Test
+    void distinguishesEqualAndLargerFilesWithoutClaimingSavings() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        var equal = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 14,
+                Optional.of(new BigDecimal("97.15")), 2048, 2048, Optional.of("NO_SIZE_GAIN"), false);
+        var larger = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 14,
+                Optional.of(new BigDecimal("97.15")), 2048, 4096, Optional.of("NO_SIZE_GAIN"), true);
+
+        String report = french.conversionResult(equal);
+        assertTrue(report.startsWith("La sortie a été refusée, car le fichier converti et l’original ont la même taille."));
+        assertTrue(report.contains("Original  2 Kio") && report.contains("Fichier converti  2 Kio"));
+        assertTrue(report.contains("Slimdeo a supprimé le fichier temporaire de conversion."));
+        assertFalse(report.contains("Gain de taille"));
+        String otherReport = english.conversionResult(larger);
+        assertTrue(otherReport.startsWith("Output rejected because the converted file is larger than the original."));
+        assertTrue(otherReport.contains("Converted file  4 KiB (4,096 bytes)"));
+        assertTrue(otherReport.contains("Some temporary files could not be cleaned up."));
+        assertFalse(otherReport.contains("removed the temporary"));
+    }
+
+    @Test
+    void distinguishesPartialEvidenceFromAnOlderReportWithUnavailableMeasurements() {
+        var english = new Messages(Locale.ENGLISH);
+        var partial = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 20, Optional.of(new BigDecimal("97.12")),
+                2048, 1024, Optional.of("PARTIAL_VMAF_MEASUREMENT"), false);
+        var older = new Av1ConversionResult(Path.of("old.mkv"), 95, 0, Optional.empty(),
+                2048, 0, Optional.empty(), false);
+
+        String partialReport = english.conversionResult(partial);
+        assertTrue(partialReport.contains("VMAF measured on part of the video  97.12 points"));
+        assertFalse(partialReport.contains("Full-video VMAF score  97.12"));
+        String olderReport = english.conversionResult(older);
+        assertTrue(olderReport.startsWith("Slimdeo saved the video."));
+        assertTrue(olderReport.contains("Original  2 KiB (2,048 bytes)  ·  Converted file  Unavailable"));
+        assertTrue(olderReport.contains("Full-video VMAF score  Unavailable"));
+        assertFalse(olderReport.contains("File size saved"));
+        assertFalse(olderReport.contains("CRF 0"));
     }
 
     @Test
@@ -435,10 +465,10 @@ class MessagesTest {
                 Optional.of("pcm_s24le"));
 
         assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
-        assertTrue(french.conversionResult(result).contains("5e percentile des scores par image  95,62 points"));
+        assertTrue(french.conversionResult(result).contains("Seuil des 5 % d’images les moins bien notées  95,62 points (5e percentile)"));
         assertTrue(french.conversionResult(result).contains("96,45 points  ·  0:00:01,200 à 0:00:02,200"));
         assertTrue(french.conversionResult(result).contains("À examiner, score sous la cible globale"));
-        assertTrue(french.conversionResult(result).startsWith("Vidéo AV1 vérifiée enregistrée"));
+        assertTrue(french.conversionResult(result).startsWith("Slimdeo a enregistré une vidéo plus légère qui atteint la cible VMAF."));
         assertTrue(english.conversionResult(result).contains("Review suggested, score below the overall target"));
         assertTrue(french.conversionResult(result).contains("Audio de sortie  PCM 24 bits"));
         assertTrue(english.conversionResult(result).contains("Output audio  24-bit PCM"));
@@ -455,7 +485,7 @@ class MessagesTest {
                 Optional.empty());
 
         assertFalse(french.conversionResult(result).contains("À examiner"));
-        assertTrue(french.conversionResult(result).startsWith("Vidéo AV1 vérifiée enregistrée"));
+        assertTrue(french.conversionResult(result).startsWith("Slimdeo a enregistré une vidéo plus légère qui atteint la cible VMAF."));
     }
 
     @Test

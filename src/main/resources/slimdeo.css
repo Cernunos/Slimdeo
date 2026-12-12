@@ -29,6 +29,38 @@
     -fx-text-fill: #17243b;
 }
 
+.batch-results {
+    -fx-padding: 11px 12px;
+    -fx-background-color: white;
+    -fx-background-radius: 6px;
+    -fx-border-color: #d7e0ed;
+    -fx-border-radius: 6px;
+}
+
+.batch-results-chart {
+    -fx-background-color: #eef2f8;
+}
+
+.batch-results-segment {
+    -fx-pref-height: 9px;
+}
+
+.batch-results-swatch {
+    -fx-min-width: 9px;
+    -fx-min-height: 9px;
+    -fx-pref-width: 9px;
+    -fx-pref-height: 9px;
+    -fx-max-height: 9px;
+    -fx-background-radius: 2px;
+}
+
+.batch-outcome-saved      { -fx-background-color: #18796a; }
+.batch-outcome-rejected   { -fx-background-color: #a5631a; }
+.batch-outcome-conflict   { -fx-background-color: #7455aa; }
+.batch-outcome-failed     { -fx-background-color: #ad4244; }
+.batch-outcome-incomplete { -fx-background-color: #4b6c8c; }
+.batch-outcome-blocked    { -fx-background-color: #737d8c; }
+
 .import-problem {
     -fx-text-fill: #8d2929;
 }
