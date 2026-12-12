@@ -33,7 +33,7 @@ Before removing Slimdeo, you can clear its saved data from **Help → Clear all 
 
 ## Convert one or more videos
 
-1. Add one or more files, add a folder, or drop files and folders onto the list. Folder import finds MP4, MOV, Matroska and WebM files. Turn on subfolder scanning before adding a folder to include its descendants.
+1. Add one or more files, add a folder, or drop files and folders onto the list. Folder import finds MP4, MOV, Matroska, WebM, AVI, ASF and WMV files by extension. Turn on **Include subfolders** to scan the entire tree. Use **Search by content** to find renamed files and videos without an extension and see what the preview can establish about them. [Search limits and statuses](docs/qualification-decouverte-contenu.md)
 2. Select a **VMAF target** and an **Audio** policy. The default target is **95**. Files are saved beside their sources by default. You can choose a shared output folder and keep the subfolders of each imported folder. Slimdeo appends `-av1` to each base name by default and lets you change the suffix. The output extension is `.mkv`.
 3. Optionally switch from a suffix to a naming template. For example, `{nom}-{codec}-{cible}-{index}` gives `Holidays-av1-97-1.mkv` at 97 VMAF points. The preview resolves the file names, including the fixed `.mkv` extension, before you approve them.
 4. To change only some videos, select them and open **Settings for selected videos…**. Choose their quality, audio, look, destination or suffix and review the updated paths. The detailed row view shows its approved settings.
@@ -71,7 +71,7 @@ For a separate or portable state folder, launch the app with `--state-dir=<absol
 
 ## Supported media and quality report
 
-Slimdeo accepts one progressive video track at constant frame rate in MP4, MOV, Matroska or WebM, with at most one audio track. SVT-AV1 encodes the qualified 8-bit and 10-bit 4:2:0 SDR profiles. libaom encodes 4:2:2 10-bit video as AV1 Professional, preserving the sampling, bit depth and signal range. The full-video measure uses the native bit depth. HDR, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
+Slimdeo accepts one progressive video track at constant frame rate in qualified MP4, MOV, Matroska and WebM profiles, with at most one audio track. The first archival profiles cover AVI MPEG-4 Part 2 and ASF/WMV2 in SDR 4:2:0 8-bit, including the PCM and WMA 2 combinations in the [qualification matrix](docs/qualification-decouverte-contenu.md#premiers-profils-avi-et-wmv). SVT-AV1 encodes the qualified 8-bit and 10-bit 4:2:0 SDR profiles. libaom encodes 4:2:2 10-bit video as AV1 Professional, preserving the sampling, bit depth and signal range. The full-video measure uses the native bit depth. HDR, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
 
 **Inspect a video** shows declared frame rate, color properties and tracks. For a refused conversion, the row shows the first compatibility check that failed. A supported camera timecode is carried as a video tag in MKV. Slimdeo verifies a ZIP archive containing the original `tmcd` and `rtmd` track data and timestamps. For Sony sources with `rtmd`, it also includes the `nrtm` metadata box if present. The box can contain the camera's embedded LUT. A large ZIP is kept in numbered attachments. Editors can read the original camera file for workflows that require the native track.
 

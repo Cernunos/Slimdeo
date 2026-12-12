@@ -22,7 +22,7 @@ import io.github.cernunos.slimdeo.infrastructure.files.WorkspaceMediaCommand;
 /** Runs the native media tools directly, with cancellation and bounded diagnostics. */
 final class MediaCommands {
     // Excludes playlists and image sequences whose bytes live outside the fingerprinted source file.
-    static final String AV1_INPUT_FORMATS = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2";
+    static final String AV1_INPUT_FORMATS = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf";
 
     private static final int MAX_OUTPUT_BYTES = 1024 * 1024;
     private static final int MAX_ERROR_BYTES = 8192;

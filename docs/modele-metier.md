@@ -45,6 +45,7 @@ Le rapport retient les mesures intégrales exploitables en rendu d’origine. Sl
 ## Périmètre des sources et des sorties
 
 - Entrée locale MP4, MOV, Matroska ou WebM avec une seule piste vidéo progressive à cadence constante. Le moteur utilise SVT-AV1 pour le 4:2:0 SDR en 8 ou 10 bits et libaom pour le 4:2:2 10 bits. Les formats autorisés couvrent les plages pleine et limitée.
+- Entrée locale AVI MPEG-4 Part 2 ou ASF WMV2 pour les premières archives qualifiées en SDR 4:2:0 8 bits, progressives et à cadence constante. La [matrice de qualification](qualification-decouverte-contenu.md#premiers-profils-avi-et-wmv) précise les combinaisons vidéo et audio exercées.
 - Sortie AV1 dans Matroska, avec dimensions, chronologie, profondeur et échantillonnage couleur contrôlés. Le rendu d’origine est conservé par défaut. Une conversion vers Rec.709 peut être demandée avec une LUT externe.
 - Refuser les entrées hors périmètre avec une raison explicite. Les vidéos HDR, entrelacées, à cadence variable, dans un autre format de pixels, les pistes multiples et les sous-titres seront traités dans des incréments qualifiés. Déclarer les métadonnées contrôlées avant d’étendre le périmètre.
 

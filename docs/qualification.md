@@ -48,6 +48,8 @@ La recette graphique du lot 13 sous Linux avec FFmpeg 8.1.4 a importé trois vid
 
 La revue de performance sous Linux avec JavaFX 25 a comparé la reconstruction du tableau quand ses 10 000 lignes étaient sélectionnées. Avec la même arborescence synthétique de six niveaux, cette étape est passée de 3 051 à 77 ms et de 20 002 à 2 notifications de sélection. La mesure part d’un aperçu calculé et s’arrête à la sélection restaurée. L’inventaire sur disque a pris environ 0,4 s dans les deux versions.
 
+La [recette de recherche par contenu et des premiers profils AVI/WMV](qualification-decouverte-contenu.md) couvre les vidéos renommées ou sans extension, les motifs de l’aperçu, les budgets de sondage, l’annulation et les mesures sur 10 240 fichiers.
+
 ## Recette des réglages par sélection
 
 1. Préparer A avec une cible de 99 points, FLAC et un rendu par LUT. Préparer B avec une cible de 95 points, PCM et son rendu d’origine. Donner des dossiers distincts à A et B. Ajouter C, puis sélectionner seulement A et B. Vérifier les états de chaque champ, notamment **Valeurs différentes**. Choisir un suffixe commun et appliquer. Comparer les recettes et les chemins avant et après. Seuls les noms de sortie de A et B doivent porter le nouveau suffixe. Répéter en annulant le dialogue et après un tri et un filtrage du tableau.

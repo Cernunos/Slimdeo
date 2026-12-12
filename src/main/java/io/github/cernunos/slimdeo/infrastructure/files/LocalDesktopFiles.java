@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import io.github.cernunos.slimdeo.application.BatchFiles;
 import io.github.cernunos.slimdeo.application.DesktopFiles;
 
 /** Hands direct, existing paths to the system file association. */
@@ -52,7 +53,7 @@ public final class LocalDesktopFiles implements DesktopFiles {
             if (!LocalPaths.resolvesDirectly(path, realPath) || !Files.isReadable(realPath)) {
                 throw new IOException("The file or folder is redirected or inaccessible");
             }
-            if (!folder && !LocalBatchFiles.hasVideoExtension(realPath)) {
+            if (!folder && !BatchFiles.hasVideoExtension(realPath)) {
                 throw new IOException("This file extension is not supported for opening a video");
             }
             operation.open(realPath.toFile());

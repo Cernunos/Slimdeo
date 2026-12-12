@@ -6,13 +6,23 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
 /** File discovery and destination checks for a conversion batch. */
 public interface BatchFiles {
-    List<String> VIDEO_EXTENSIONS = List.of("mkv", "mp4", "mov", "webm");
+    List<String> VIDEO_EXTENSIONS = List.of("mkv", "mp4", "mov", "webm", "avi", "wmv", "asf");
+
+    static boolean hasVideoExtension(Path path) {
+        if (path.getFileName() == null) {
+            return false;
+        }
+        String fileName = path.getFileName().toString();
+        int dot = fileName.lastIndexOf('.');
+        return dot >= 0 && VIDEO_EXTENSIONS.contains(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
 
     record FileIdentity(Path canonicalPath, Optional<String> fileKey, long sizeBytes,
                         Instant lastModifiedAt, Instant createdAt) {
@@ -41,8 +51,19 @@ public interface BatchFiles {
     }
 
     /** Reports progress on the calling thread, retaining readable siblings when a branch cannot be visited. */
+    default ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
+                            Consumer<ScanProgress> onProgress) throws InterruptedException {
+        return scan(directory, recursive, excludedOutputRoots, onProgress, BatchFiles::hasVideoExtension);
+    }
+
+    @FunctionalInterface
+    interface CandidateSelector {
+        boolean include(Path candidate) throws InterruptedException;
+    }
+
+    /** Applies a content selection rule only to regular files reached by the safe traversal. */
     ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
-                    Consumer<ScanProgress> onProgress) throws InterruptedException;
+                    Consumer<ScanProgress> onProgress, CandidateSelector selector) throws InterruptedException;
 
     default List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
             throws InterruptedException {

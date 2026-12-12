@@ -62,6 +62,7 @@ import io.github.cernunos.slimdeo.application.KeepAwake;
 import io.github.cernunos.slimdeo.application.LanguagePreferences;
 import io.github.cernunos.slimdeo.application.PassagePreview;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch.ContentDiscovery;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 import io.github.cernunos.slimdeo.application.SleepPreference;
 import io.github.cernunos.slimdeo.application.VideoInspector;
@@ -91,11 +92,13 @@ public final class SlimdeoView {
     private final Set<InputOccurrence> excludedOccurrences = new LinkedHashSet<>();
     private final Map<Path, BatchRequest.RowOptions> rowOptions = new HashMap<>();
     private final CheckBox recursive = new CheckBox();
+    private final CheckBox searchByContent = new CheckBox();
     private final Label feedback = new Label();
     private final ProgressBar phaseProgress = new ProgressBar();
     private final Label importProblem = new Label();
     private final Label importSummary = new Label();
     private final HBox importNotice = new HBox(8);
+    private final Button importDetails = new Button();
     private final Button cancelImport = new Button();
     private final Button addFiles = new Button();
     private final Button remove = new Button();
@@ -127,6 +130,7 @@ public final class SlimdeoView {
     private List<ScanIssue> importIssues = List.of();
     private BatchPlan displayedPlan;
     private BatchRecipe displayedRecipe;
+    private ContentDiscovery displayedDiscovery;
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
     private Thread operation;
@@ -248,14 +252,14 @@ public final class SlimdeoView {
         importSummary.setMinWidth(0);
         importSummary.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(importSummary, Priority.ALWAYS);
-        var details = new Button(messages.text("batch.import.details"));
-        details.setId("batch-import-issues");
-        details.setMinWidth(Region.USE_PREF_SIZE);
-        details.setOnAction(event -> dialogs.showImportIssues(importIssues));
+        importDetails.setText(messages.text("batch.import.details"));
+        importDetails.setId("batch-import-issues");
+        importDetails.setMinWidth(Region.USE_PREF_SIZE);
+        importDetails.setOnAction(event -> dialogs.showImportIssues(importIssues));
         importNotice.setId("batch-import-notice");
         importNotice.getStyleClass().add("import-notice");
         importNotice.setAlignment(Pos.CENTER_LEFT);
-        importNotice.getChildren().setAll(importSummary, details);
+        importNotice.getChildren().setAll(importSummary, importDetails);
         show(importNotice, false);
     }
 
@@ -385,7 +389,13 @@ public final class SlimdeoView {
         }));
         recursive.setId("batch-recursive");
         recursive.setText(messages.text("batch.recursive"));
-        return new FlowPane(8, 8, addFiles, addFolder, recursive);
+        searchByContent.setId("batch-search-by-content");
+        searchByContent.setText(messages.text("batch.import.byContent"));
+        String contentHelp = messages.text("batch.import.byContentHelp");
+        searchByContent.setAccessibleHelp(contentHelp);
+        searchByContent.setTooltip(new Tooltip(contentHelp));
+        searchByContent.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
+        return new FlowPane(8, 8, addFiles, addFolder, recursive, searchByContent);
     }
 
     private FlowPane tableControls() {
@@ -633,6 +643,7 @@ public final class SlimdeoView {
         clearAnalysis();
         displayedPlan = null;
         importIssues = List.of();
+        importSummary.setText("");
         if (clearProblem) {
             importProblem.setText("");
         }
@@ -652,7 +663,7 @@ public final class SlimdeoView {
                 .map(directory -> new BatchRequest.Folder(directory, recursive.isSelected())).toList(),
                 settings.outputDirectory(), settings.preserveStructure(), settings.suffix(), excludedSources,
                 settings.nameTemplate(), new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()),
-                excludedOccurrences, rowOptions);
+                excludedOccurrences, rowOptions).withContentSearch(searchByContent.isSelected() && retryDraft == null);
     }
 
     private void previewStarted() {
@@ -663,9 +674,10 @@ public final class SlimdeoView {
     private void showPreview(ImportResult result) {
         displayedPlan = result.plan();
         displayedRecipe = result.defaultRecipe();
+        displayedDiscovery = result.discovery();
         importIssues = result.issues();
-        importSummary.setText(messages.format("batch.import.skipped", importIssues.size()));
-        rows.show(displayedPlan, displayedRecipe);
+        importSummary.setText(messages.importSummary(result));
+        rows.show(displayedPlan, displayedRecipe, displayedDiscovery);
         if (retryDraft != null && !rows.hasSelection()) {
             rows.focusResults();
         }
@@ -747,7 +759,7 @@ public final class SlimdeoView {
 
     private void clearAnalysis() {
         if (rows.hasEstimates()) {
-            rows.show(displayedPlan, displayedRecipe);
+            rows.show(displayedPlan, displayedRecipe, displayedDiscovery);
             feedback.setText(messages.batchPreview(displayedPlan));
         }
     }
@@ -1127,7 +1139,8 @@ public final class SlimdeoView {
         editor.setDisable(busy);
         draftControls.setDisable(!queueAvailable);
         show(draftControls, drafting);
-        show(importNotice, drafting && !importIssues.isEmpty());
+        show(importNotice, drafting && !importSummary.getText().isEmpty());
+        show(importDetails, !importIssues.isEmpty());
         show(imports, retryDraft == null);
         show(retryControls, retryDraft != null);
         leaveRetry.setText(messages.text(savedBehindDraft ? "batch.retry.back" : "batch.retry.cancel"));

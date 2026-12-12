@@ -42,6 +42,7 @@ import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch.ContentDiscovery;
 import io.github.cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
 /** Présente le plan affiché et les résultats des mêmes lignes pendant son exécution. */
@@ -238,19 +239,20 @@ final class BatchTable {
 
     void clear() {
         filter(Optional.empty());
-        show(new BatchPlan(List.of()), List.of(), List.of(), Optional.empty(), false);
+        show(new BatchPlan(List.of()), List.of(), List.of(), Optional.empty(), false, Optional.empty());
     }
 
-    void show(BatchPlan plan, BatchRecipe defaultRecipe) {
+    void show(BatchPlan plan, BatchRecipe defaultRecipe, ContentDiscovery discovery) {
         filter(Optional.empty());
-        show(plan, List.of(), List.of(), Optional.of(defaultRecipe), false);
+        show(plan, List.of(), List.of(), Optional.of(defaultRecipe), false, Optional.of(discovery));
     }
 
     private void show(BatchPlan plan, List<Update> updates, List<UUID> ids, Optional<BatchRecipe> defaultRecipe,
-                      boolean saved) {
+                      boolean saved, Optional<ContentDiscovery> discovery) {
         showExecutionOrder(List.of());
         analysisStatus.setVisible(false);
-        status.setText(messages.text(saved ? "batch.status" : "batch.destinationStatus"));
+        var contentSearch = discovery.filter(ContentDiscovery::enabled);
+        status.setText(messages.text(saved || contentSearch.isPresent() ? "batch.status" : "batch.destinationStatus"));
         var selected = selectedRows();
         Set<UUID> selectedIds = selected.stream().flatMap(row -> row.id.stream())
                 .collect(Collectors.toUnmodifiableSet());
@@ -260,7 +262,8 @@ final class BatchTable {
         var newRows = new ArrayList<Row>(plan.entries().size());
         for (int index = 0; index < plan.entries().size(); index++) {
             var id = ids.isEmpty() ? Optional.<UUID>empty() : Optional.of(ids.get(index));
-            newRows.add(plannedRow(plan.entries().get(index), index, id, defaultRecipe, saved));
+            var entry = plan.entries().get(index);
+            newRows.add(plannedRow(entry, index, id, defaultRecipe, saved, contentSearch));
         }
         updates.forEach(update -> update(newRows.get(update.index()), update));
         waitingCount = newRows.stream().filter(Row::waiting).count();
@@ -296,7 +299,7 @@ final class BatchTable {
     }
 
     void showSaved(BatchPlan plan, List<Update> updates, List<UUID> ids, BatchRecipe defaultRecipe) {
-        show(plan, updates, ids, Optional.of(defaultRecipe), true);
+        show(plan, updates, ids, Optional.of(defaultRecipe), true, Optional.empty());
     }
 
     boolean hasEstimates() {
@@ -327,7 +330,7 @@ final class BatchTable {
     }
 
     private Row plannedRow(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> defaultRecipe,
-                           boolean saved) {
+                           boolean saved, Optional<ContentDiscovery> contentSearch) {
         var row = new Row(entry, index, id, entry.recipeOverride().or(() -> defaultRecipe));
         if (saved && entry.ready()) {
             row.status.set(messages.text("batch.state.NOT_RUN"));
@@ -335,6 +338,10 @@ final class BatchTable {
         } else if (saved) {
             row.status.set(messages.text("batch.blockedAtPreview"));
             row.describe(messages.format("batch.detail.blocked", messages.batchProblem(entry.problem().orElseThrow())));
+        } else if (entry.ready() && contentSearch.isPresent()) {
+            boolean recognized = contentSearch.orElseThrow().recognized().contains(entry.source());
+            row.status.set(messages.text(recognized ? "batch.import.recognized" : "batch.import.notExamined"));
+            row.describe(messages.text(recognized ? "batch.import.recognizedHelp" : "batch.import.notExaminedHelp"));
         } else {
             row.status.set(entry.problem().map(this::plannedStatus)
                     .orElseGet(() -> messages.text("batch.destinationReady")));
@@ -347,6 +354,10 @@ final class BatchTable {
         return switch (problem) {
             case DESTINATION_EXISTS, DUPLICATE_DESTINATION, DESTINATION_OVERLAP -> messages.text("batch.state.CONFLICT");
             case DUPLICATE_SOURCE -> messages.text("batch.duplicate");
+            case SOURCE_PROFILE_UNQUALIFIED -> messages.text("batch.import.profileUnqualified");
+            case SOURCE_CONTENT_UNREADABLE -> messages.text("batch.import.contentUnreadable");
+            case SOURCE_CONTENT_UNCONFIRMED -> messages.text("batch.import.contentUnconfirmed");
+            case SOURCE_NO_VIDEO -> messages.text("batch.import.noVideo");
             default -> messages.text("batch.blocked");
         };
     }

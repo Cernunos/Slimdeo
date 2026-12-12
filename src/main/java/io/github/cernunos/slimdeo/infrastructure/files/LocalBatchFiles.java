@@ -28,7 +28,7 @@ import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reaso
 public final class LocalBatchFiles implements BatchFiles {
     @Override
     public ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
-                           Consumer<ScanProgress> onProgress) throws InterruptedException {
+                           Consumer<ScanProgress> onProgress, CandidateSelector selector) throws InterruptedException {
         checkInterrupted();
         Path root = absolutePath(directory);
         Path realRoot;
@@ -51,7 +51,7 @@ public final class LocalBatchFiles implements BatchFiles {
         Set<Path> excluded = excludedOutputRoots.stream().map(LocalBatchFiles::directDirectoryIfAccessible)
                 .flatMap(Optional::stream).filter(path -> path.startsWith(realRoot) && !path.equals(realRoot))
                 .collect(Collectors.toUnmodifiableSet());
-        var scan = new DirectoryScan(excluded, onProgress);
+        var scan = new DirectoryScan(excluded, onProgress, selector);
         try {
             Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, scan);
         } catch (IOException | SecurityException inaccessible) {
@@ -70,15 +70,17 @@ public final class LocalBatchFiles implements BatchFiles {
 
         private final Set<Path> excluded;
         private final Consumer<ScanProgress> onProgress;
+        private final CandidateSelector selector;
         private final List<Path> videos = new ArrayList<>();
         private final List<ScanIssue> issues = new ArrayList<>();
         private long directoriesVisited;
         private long filesVisited;
         private int visitsSinceUpdate = PROGRESS_INTERVAL - 1;
 
-        private DirectoryScan(Set<Path> excluded, Consumer<ScanProgress> onProgress) {
+        private DirectoryScan(Set<Path> excluded, Consumer<ScanProgress> onProgress, CandidateSelector selector) {
             this.excluded = excluded;
             this.onProgress = onProgress;
+            this.selector = selector;
         }
 
         @Override
@@ -118,8 +120,15 @@ public final class LocalBatchFiles implements BatchFiles {
                 filesVisited++;
                 if (info.isSymbolicLink()) {
                     recordIssue(path, ScanIssue.Reason.REDIRECTED);
-                } else if (info.isRegularFile() && hasVideoExtension(path)) {
-                    videos.add(path);
+                } else if (info.isRegularFile()) {
+                    try {
+                        if (selector.include(path)) {
+                            videos.add(path);
+                        }
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        return FileVisitResult.TERMINATE;
+                    }
                 }
                 reportVisit();
             }
@@ -381,15 +390,6 @@ public final class LocalBatchFiles implements BatchFiles {
     private static boolean isStagingDirectory(Path path) {
         return path.getFileName() != null
                 && path.getFileName().toString().toLowerCase(Locale.ROOT).startsWith(".slimdeo-");
-    }
-
-    static boolean hasVideoExtension(Path path) {
-        if (path.getFileName() == null) {
-            return false;
-        }
-        String fileName = path.getFileName().toString();
-        int dot = fileName.lastIndexOf('.');
-        return dot >= 0 && VIDEO_EXTENSIONS.contains(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
     private static void checkInterrupted() throws InterruptedException {
