@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Slimdeo Store submission 1.0.0.0
+
+on:
+  push:
+    branches:
+      - build/store-submission-1.0.0.0
+
+permissions:
+  contents: read
+
+env:
+  STORE_NAME: Cernunos.Slimdeo
+  STORE_PUBLISHER: CN=BE68E66C-0138-4F04-B262-3B84CC225A23
+  STORE_VERSION: 1.0.0.0
+  STORE_SOURCE: edccc97442ba0d6260489101916b3b7bbf455735
+
+jobs:
+  package:
+    name: Build unsigned x64 MSIX
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the merged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.STORE_SOURCE }}
+          persist-credentials: false
+
+      - name: Download the qualified Windows app image
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48958794175
+          name: slimdeo-beta-windows-x64
+          path: target/store-input
+
+      - name: Verify the image and build the package with MakeAppx
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $inputDirectory = 'target/store-input'
+          $archiveName = 'Slimdeo-windows-x64-app-image.zip'
+          $archive = Join-Path $inputDirectory $archiveName
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "$hash  $archiveName"
+          if (!(Get-Content -LiteralPath "$inputDirectory/SHA256SUMS" | Where-Object { $_ -ceq $expected })) {
+            throw 'The archived application image does not match the qualification checksum.'
+          }
+          Write-Host "Qualified app image SHA-256 $hash"
+          Expand-Archive -LiteralPath $archive -DestinationPath target/store-image
+          python -m unittest discover -s packaging/store -p 'test_*.py'
+          python packaging/store/build.py --app-image target/store-image/Slimdeo --name $env:STORE_NAME --publisher $env:STORE_PUBLISHER --publisher-display-name Cernunos --version $env:STORE_VERSION --output target/store-output/Slimdeo-Store-x64-1.0.0.0.msix
+          "Merged source commit $env:STORE_SOURCE", 'Qualified x64 app image run 48958794175', "App image SHA-256 $hash" |
+            Set-Content -LiteralPath target/store-output/source.txt -Encoding utf8
+
+      - name: Transfer the unsigned candidate
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: slimdeo-store-candidate
+          path: target/store-output
+          retention-days: 1
+          if-no-files-found: error
+
+  qualify:
+    name: Qualify exact MSIX on Windows 11 under x64 emulation
+    needs: package
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - name: Check out the merged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.STORE_SOURCE }}
+          persist-credentials: false
+
+      - name: Retrieve the unsigned candidate
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          name: slimdeo-store-candidate
+          path: target/store-output
+
+      - name: Test installation, full-video conversion and removal
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Only adapt the two allowlisted identity literals on this disposable runner.
+          $script = Get-Content -LiteralPath packaging/store/qualify.ps1 -Raw
+          if (!$script.Contains("'Cernunos.Slimdeo.Test'") -or !$script.Contains("'CN=Slimdeo Packaging Test'")) {
+            throw 'The qualification script no longer defines the expected test identity.'
+          }
+          $runnerScript = Join-Path $env:RUNNER_TEMP 'qualify-store-candidate.ps1'
+          $script.Replace("'Cernunos.Slimdeo.Test'", "'$env:STORE_NAME'").Replace("'CN=Slimdeo Packaging Test'", "'$env:STORE_PUBLISHER'") |
+            Set-Content -LiteralPath $runnerScript -Encoding utf8
+          $package = 'target/store-output/Slimdeo-Store-x64-1.0.0.0.msix'
+          $receipt = 'target/store-output/qualification-msix.txt'
+          & $runnerScript -Package $package -Receipt $receipt
+          Get-Content -LiteralPath $receipt
+          $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $package -Leaf)" | Set-Content -LiteralPath target/store-output/SHA256SUMS -Encoding ascii
+
+      - name: Make the verified submission package available
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: slimdeo-store-submission-x64-1.0.0.0
+          path: target/store-output
+          if-no-files-found: error
