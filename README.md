@@ -4,6 +4,8 @@ Desktop video compression with quality verification for Windows and Linux.
 
 Slimdeo aims to reduce file size while measuring the quality of the resulting video. It runs locally. Windows 11 and Ubuntu 24.04 are the first platforms targeted for installers.
 
+[Feuille de route](docs/feuille-de-route.md) · [Audit du dépôt du 12 décembre 2026](docs/audit-2026-12-12.md) · [Architecture](docs/architecture.md)
+
 ## Télécharger et installer
 
 Ouvre la [page des versions GitHub](https://github.com/Cernunos/Slimdeo/releases), choisis une version et télécharge le fichier correspondant à ton ordinateur dans **Assets**.
@@ -22,7 +24,7 @@ Use [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) to download 
 - **Windows.** Run the installer for the current account and open Slimdeo from its desktop shortcut. Uninstall it through **Installed apps**.
 - **Ubuntu.** Open a terminal in the download folder and run `sudo apt install ./<downloaded-file>.deb`. Open Slimdeo from the application menu. Remove it with `sudo apt remove slimdeo` or `sudo apt purge slimdeo`.
 
-Open Slimdeo after installing and add your videos. The app uses its private media tools and converts offline. **Help → About** shows the media engine version and diagnostic details. Each installer archive includes checksums, qualification results and the corresponding media source archive.
+Open Slimdeo after installing and add your videos. The app uses its private media tools and converts offline. **Help → About** shows the media engine version and diagnostic details. The beta release page links to its qualification run and publishes the checksums and corresponding media source archives alongside the installers.
 
 Before removing Slimdeo, you can clear its recorded queue and journal from **Attempt journal**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
 
