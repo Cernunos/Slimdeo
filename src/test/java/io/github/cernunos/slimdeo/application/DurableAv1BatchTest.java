@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -18,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -36,8 +40,11 @@ import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class DurableAv1BatchTest {
     @TempDir
@@ -132,6 +139,124 @@ class DurableAv1BatchTest {
         assertEquals("external", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
         assertEquals(1, fixture.encoder.encodes);
+    }
+
+    @Test
+    void preservesAnExistingOutputWhenThePreparedProofDidNotSurvive() throws Exception {
+        var fixture = new Fixture();
+        assertThrows(StopProcess.class, () -> fixture.controller(Cut.AFTER_LINK)
+                .start(fixture.plan, 97, update -> { }));
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        try (var locked = store.open()) {
+            var raw = locked.load().orElseThrow();
+            var prepared = raw.rows().getFirst();
+            assertEquals(Phase.PREPARED, prepared.phase());
+            locked.saveRow(raw.id(), 0, new StoredRow(Phase.RUNNING, Optional.empty(), prepared.sourceSha256(),
+                    Optional.empty(), Optional.empty()));
+        }
+
+        var restarted = fixture.controller(Cut.NONE);
+        var recovered = restarted.restore().orElseThrow();
+        assertTrue(recovered.resumable());
+        restarted.resume(recovered.id(), update -> { });
+
+        assertEquals(State.CONFLICT, restarted.restore().orElseThrow().updates().getFirst().state());
+        assertEquals(1, fixture.encoder.encodes);
+        assertEquals("verified", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @Test
+    void retainsThePreparedProofUntilAMissingDestinationIsWritableAgain() throws Exception {
+        var fixture = new Fixture();
+        Path exports = Files.createDirectory(directory.resolve("exports"));
+        assumeTrue(Files.getFileStore(exports).supportsFileAttributeView("posix"));
+        var plan = new PlanAv1Batch(fixture.files).plan(new BatchRequest(List.of(fixture.source), List.of(),
+                Optional.of(exports), false, "-av1"));
+        assertThrows(StopProcess.class, () -> fixture.controller(Cut.BEFORE_LINK)
+                .start(plan, 95, update -> { }));
+        var controller = fixture.controller(Cut.NONE);
+        var permissions = Files.getPosixFilePermissions(exports);
+        try {
+            Files.setPosixFilePermissions(exports, PosixFilePermissions.fromString("r-x------"));
+            assumeFalse(Files.isWritable(exports));
+            var report = controller.restore().orElseThrow();
+            assertTrue(report.resumable());
+            controller.resume(report.id(), update -> { throw new AssertionError("The destination is read-only"); });
+            try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
+                assertEquals(Phase.PREPARED, locked.load().orElseThrow().rows().getFirst().phase());
+            }
+        } finally {
+            Files.setPosixFilePermissions(exports, permissions);
+        }
+
+        assertEquals(1, fixture.encoder.encodes);
+        var ready = controller.restore().orElseThrow();
+        controller.resume(ready.id(), update -> { });
+        assertEquals(State.PUBLISHED, controller.restore().orElseThrow().updates().getFirst().state());
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @Test
+    void observesAMovedOrReplacedOutputWithoutChangingThePublishedVerdict() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 97, update -> { });
+        var recorded = controller.restore().orElseThrow();
+        var historical = recorded.updates().getFirst().result().orElseThrow();
+        assertEquals(Optional.of(PublishedOutputStatus.MATCHES), recorded.updates().getFirst().outputStatus());
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        StoredRow savedRow;
+        try (var locked = store.open()) {
+            savedRow = locked.load().orElseThrow().rows().getFirst();
+        }
+
+        Path moved = Files.move(fixture.output, directory.resolve("export moved.mkv"));
+        var missing = controller.restore().orElseThrow();
+        assertFalse(missing.resumable());
+        assertEquals(State.PUBLISHED, missing.updates().getFirst().state());
+        assertEquals(historical, missing.updates().getFirst().result().orElseThrow());
+        assertEquals(Optional.of(PublishedOutputStatus.MISSING), missing.updates().getFirst().outputStatus());
+
+        Files.writeString(fixture.output, "external");
+        var changed = controller.restore().orElseThrow();
+        assertFalse(changed.resumable());
+        assertEquals(State.PUBLISHED, changed.updates().getFirst().state());
+        assertEquals(Optional.of(PublishedOutputStatus.REPLACED), changed.updates().getFirst().outputStatus());
+        assertEquals(historical, changed.updates().getFirst().result().orElseThrow());
+        controller.resume(changed.id(), update -> { throw new AssertionError("A published row must not be retried"); });
+        assertEquals(1, fixture.encoder.encodes);
+        assertEquals("external", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals("verified", Files.readString(moved));
+        try (var locked = store.open()) {
+            assertEquals(savedRow, locked.load().orElseThrow().rows().getFirst());
+        }
+
+        Files.copy(moved, fixture.output, StandardCopyOption.REPLACE_EXISTING);
+        assertEquals(Optional.of(PublishedOutputStatus.MATCHES),
+                controller.restore().orElseThrow().updates().getFirst().outputStatus());
+    }
+
+    @Test
+    void keepsAnUnavailableOutputVolumeDistinctFromAMissingVideo() throws Exception {
+        var fixture = new Fixture();
+        var exportRoot = Files.createDirectory(directory.resolve("exports"));
+        var plan = new PlanAv1Batch(fixture.files).plan(new BatchRequest(List.of(fixture.source), List.of(),
+                Optional.of(exportRoot), false, "-av1"));
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(plan, 95, update -> { });
+        Path offline = Files.move(exportRoot, directory.resolve("offline"));
+
+        var saved = controller.restore().orElseThrow();
+        assertEquals(State.PUBLISHED, saved.updates().getFirst().state());
+        assertEquals(Optional.of(PublishedOutputStatus.UNAVAILABLE), saved.updates().getFirst().outputStatus());
+        assertFalse(saved.resumable());
+        assertEquals("original bytes", Files.readString(fixture.source));
+
+        Files.move(offline, exportRoot);
+        assertEquals(Optional.of(PublishedOutputStatus.MATCHES),
+                controller.restore().orElseThrow().updates().getFirst().outputStatus());
     }
 
     @Test
@@ -287,6 +412,29 @@ class DurableAv1BatchTest {
         assertEquals(1, fixture.encoder.encodes);
     }
 
+    @Test
+    void restoresAToolCheckTimeoutAndMakesTheRowsReadyOnceToolsRespond() throws Exception {
+        var fixture = new Fixture();
+        var unavailable = fixture.controller(Cut.NONE, () -> {
+            throw ConversionFailure.operation(ConversionFailure.Reason.TIMEOUT, new IOException("probe deadline"));
+        });
+        unavailable.start(fixture.plan, 95, update -> { });
+        var blocked = unavailable.restore().orElseThrow();
+        assertFalse(blocked.resumable());
+        var timeout = assertInstanceOf(ConversionFailure.class, blocked.updates().getFirst().error().orElseThrow());
+        assertEquals(ConvertAv1.Step.VALIDATING, timeout.step());
+        assertEquals(ConversionFailure.Reason.TOOL_CHECK_TIMEOUT, timeout.reason());
+
+        var working = fixture.controller(Cut.NONE);
+        var ready = working.restore().orElseThrow();
+        assertTrue(ready.resumable());
+        assertEquals(State.NOT_RUN, ready.updates().getFirst().state());
+        assertEquals(0, fixture.encoder.encodes);
+        working.resume(ready.id(), update -> { });
+        assertEquals(State.PUBLISHED, working.restore().orElseThrow().updates().getFirst().state());
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
     @ParameterizedTest
     @CsvSource({"TIMECODE_TRACK,", "UNSUPPORTED_PIXEL_FORMAT,", "UNSUPPORTED_PIXEL_FORMAT,yuvj420p"})
     void restoresTheSpecificSourceRefusalAfterReopeningTheLot(UnsupportedSourceException.Reason reason,
@@ -313,6 +461,37 @@ class DurableAv1BatchTest {
         assertEquals(reason, error.reason());
         assertEquals(Optional.ofNullable(pixelFormat), error.detectedPixelFormat());
         assertEquals(0, fixture.encoder.encodes);
+        assertFalse(Files.exists(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ConversionFailure.Reason.class, mode = EnumSource.Mode.EXCLUDE,
+            names = {"PROCESSING", "TOOL_CHECK_TIMEOUT"})
+    void restoresThePhaseAndSpecificOperationalError(ConversionFailure.Reason reason) throws Exception {
+        var fixture = new Fixture();
+        var verifier = new Av1Verifier() {
+            @Override
+            public Duration validateSource(Path source, Path directory) {
+                return Duration.ofSeconds(2);
+            }
+
+            @Override
+            public PublicationEvidence verify(Path source, Path candidate, Path directory) throws IOException {
+                throw ConversionFailure.operation(reason, new IOException("native details"));
+            }
+        };
+        var current = new ArrayList<Update>();
+        fixture.controller(Cut.NONE, Fixture::completeTools, verifier).start(fixture.plan, 95, current::add);
+
+        var observed = assertInstanceOf(ConversionFailure.class, current.getLast().error().orElseThrow());
+        var restored = fixture.controller(Cut.NONE).restore().orElseThrow().updates().getFirst();
+        var error = assertInstanceOf(ConversionFailure.class, restored.error().orElseThrow());
+        assertEquals(State.FAILED, restored.state());
+        assertEquals(ConvertAv1.Step.VERIFYING, error.step());
+        assertEquals(reason, error.reason());
+        assertEquals(observed.issueCode(), error.issueCode());
+        assertNull(error.getCause());
         assertFalse(Files.exists(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
     }

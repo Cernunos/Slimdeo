@@ -19,6 +19,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PassageReport;
@@ -92,8 +93,7 @@ final class BatchTable {
 
     Optional<SelectedPassage> selectedPassage() {
         var selection = table.getSelectionModel();
-        return Optional.ofNullable(selection.getSelectedItem()).flatMap(row -> row.result)
-                .filter(Av1ConversionResult::published).flatMap(Av1ConversionResult::passage)
+        return Optional.ofNullable(selection.getSelectedItem()).flatMap(row -> row.passage)
                 .map(report -> new SelectedPassage(selection.getSelectedIndex(), report));
     }
 
@@ -115,8 +115,10 @@ final class BatchTable {
 
     void update(Update update) {
         var row = table.getItems().get(update.index());
-        row.result = update.result();
-        row.status.set(messages.text("batch.state." + update.state().name()));
+        row.passage = update.outputStatus().filter(status -> status == PublishedOutputStatus.MATCHES)
+                .flatMap(ignored -> update.result()).filter(Av1ConversionResult::published)
+                .flatMap(Av1ConversionResult::passage);
+        row.status.set(messages.batchStatus(update));
         row.describe(messages.batchUpdate(update));
     }
 
@@ -185,7 +187,7 @@ final class BatchTable {
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper details = new ReadOnlyStringWrapper();
-        private Optional<Av1ConversionResult> result = Optional.empty();
+        private Optional<PassageReport> passage = Optional.empty();
 
         private Row(BatchPlan.Entry entry) {
             this.entry = entry;

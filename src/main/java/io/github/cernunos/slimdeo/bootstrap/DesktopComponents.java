@@ -26,7 +26,8 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
                          PlanAv1Batch planner, DurableAv1Batch batches, PassagePreview preview, AnalyzeAv1Batch analyzer) {
     static DesktopComponents create(Optional<Path> stateDirectory) {
         var tools = new FfmpegToolsProbe();
-        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), new LocalConversionWorkspace(), tools);
+        var workspace = new LocalConversionWorkspace(stateDirectory);
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), workspace, tools);
         var files = new LocalBatchFiles();
         var inspector = new Ffprobe();
         var store = stateDirectory.map(LocalBatchStore::new).orElseGet(LocalBatchStore::new);

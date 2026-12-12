@@ -23,11 +23,13 @@ import io.github.cernunos.slimdeo.application.AttemptHistory.VideoProfile;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ChromaReport;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
@@ -299,11 +301,67 @@ class MessagesTest {
         var pendingRecovery = new Update(1, State.INTERRUPTED, Optional.empty(), Optional.empty(),
                 Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE)));
 
-        assertTrue(french.batchUpdate(archived).startsWith("La sortie figure comme enregistrée dans le lot."));
-        assertTrue(french.batchUpdate(archived).contains("Le rapport de conversion est indisponible."));
+        assertEquals("Non vérifiée", french.batchStatus(archived));
+        assertTrue(french.batchUpdate(archived).startsWith("Le lot indique que la sortie a été enregistrée."));
+        assertTrue(french.batchUpdate(archived).contains("Son état actuel reste à vérifier."));
         assertTrue(english.batchUpdate(pendingRecovery).startsWith("Slimdeo is waiting to verify the output"));
         assertTrue(english.batchUpdate(pendingRecovery).contains("Final output size and VMAF score are unavailable"));
         assertFalse(english.batchUpdate(pendingRecovery).contains("as saved"));
+    }
+
+    @Test
+    void publishedOutputStatusPrecedesTheHistoricalMeasurements() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        var result = new Av1ConversionResult(Path.of("export.mkv"), 95, 30, Optional.of(BigDecimal.valueOf(98)),
+                2048, 1024, Optional.empty(), false);
+
+        for (var status : PublishedOutputStatus.values()) {
+            var update = new Update(0, State.PUBLISHED, Optional.empty(), Optional.of(result), Optional.empty(),
+                    OptionalDouble.empty(), OptionalInt.empty(), Optional.of(status));
+            String expected = switch (status) {
+                case MATCHES -> "Enregistrée";
+                case MISSING -> "Sortie absente";
+                case REPLACED -> "Sortie modifiée";
+                case UNAVAILABLE -> "Inaccessible";
+            };
+            assertEquals(expected, french.batchStatus(update));
+            String expectedEnglish = switch (status) {
+                case MATCHES -> "Saved";
+                case MISSING -> "Output missing";
+                case REPLACED -> "Output changed";
+                case UNAVAILABLE -> "Inaccessible";
+            };
+            assertEquals(expectedEnglish, english.batchStatus(update));
+            String fr = french.batchUpdate(update);
+            String en = english.batchUpdate(update);
+            assertTrue(fr.contains("Score VMAF sur toute la vidéo  98 points"));
+            if (status == PublishedOutputStatus.MATCHES) {
+                assertTrue(fr.startsWith("Slimdeo a enregistré une vidéo plus légère"));
+                assertFalse(fr.contains("Mesures enregistrées lors de la conversion"));
+            } else {
+                assertTrue(fr.contains("Mesures enregistrées lors de la conversion"));
+                assertTrue(en.contains("Measurements recorded during conversion"));
+                assertFalse(fr.contains("La sortie a été refusée"));
+                assertFalse(fr.contains("Slimdeo a enregistré une vidéo plus légère"));
+            }
+        }
+    }
+
+    @Test
+    void restoredFailuresShowTheirLocalizedReasonAndStep() {
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+        for (var reason : ConversionFailure.Reason.values()) {
+            var failure = ConversionFailure.fromIssue("FAILURE:VERIFYING:" + reason.name()).orElseThrow();
+            var update = new Update(0, State.FAILED, Optional.empty(), Optional.empty(), Optional.of(failure));
+
+            assertTrue(french.batchUpdate(update).contains("Étape  Vérification intégrale"));
+            assertTrue(english.batchUpdate(update).contains("Step  Full-video verification"));
+            assertFalse(english.batchUpdate(update).contains(reason.name()));
+        }
+        var timeout = ConversionFailure.fromIssue("FAILURE:ENCODING:TIMEOUT").orElseThrow();
+        assertEquals("Cette étape a dépassé le temps imparti.\nÉtape  Encodage", french.conversionError(timeout));
     }
 
     @Test
@@ -416,6 +474,7 @@ class MessagesTest {
         var report = french.conversionResult(result).lines().toList();
 
         assertEquals("La sortie a été refusée, car le score VMAF est inférieur à la cible choisie.", report.getFirst());
+        assertTrue(report.contains("Étape  Vérification intégrale"));
         assertTrue(report.contains("Cible VMAF  99 points"));
         assertTrue(report.contains("Score VMAF sur toute la vidéo  98,997 points"));
     }

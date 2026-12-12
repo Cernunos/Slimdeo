@@ -20,6 +20,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchRequest;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
@@ -28,6 +29,9 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.StageCost;
+import io.github.cernunos.slimdeo.domain.PublicationDecision;
+import io.github.cernunos.slimdeo.domain.PublicationPolicy;
+import io.github.cernunos.slimdeo.domain.QualityTarget;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
@@ -37,11 +41,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,6 +75,43 @@ class Av1ConversionIntegrationTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void restoresThePhaseAndReasonOfANativeEncodingTimeout() throws Exception {
+        Path source = fixture("source.mkv", TEST_PATTERN, false);
+        byte[] sourceBytes = Files.readAllBytes(source);
+        var files = new LocalBatchFiles();
+        var plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(), Optional.empty(),
+                false, "-av1"));
+        Path stateDirectory = directory.resolve("state");
+        var encoder = new Av1Encoder() {
+            @Override
+            public BigDecimal sampleScore(Path input, Duration duration, Path workDirectory, int crf) {
+                return BigDecimal.valueOf(99);
+            }
+
+            @Override
+            public void encode(Path input, Path candidate, int crf) throws IOException, InterruptedException {
+                MediaCommands.run(candidate.getParent(), List.of("ffmpeg", "-v", "error", "-nostdin", "-re",
+                        "-f", "lavfi", "-i", TEST_PATTERN, "-frames:v", "100", "-f", "null", "-"),
+                        Duration.ofMillis(150));
+            }
+        };
+        var runner = new ConvertAv1Batch(conversion(encoder), files);
+        new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(stateDirectory))
+                .start(plan, 95, update -> { });
+
+        var restarted = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(stateDirectory));
+        var restored = restarted.restore().orElseThrow().updates().getFirst();
+
+        assertEquals(State.FAILED, restored.state());
+        var failure = assertInstanceOf(ConversionFailure.class, restored.error().orElseThrow());
+        assertEquals(Step.ENCODING, failure.step());
+        assertEquals(ConversionFailure.Reason.TIMEOUT, failure.reason());
+        assertNull(failure.getCause());
+        assertFalse(Files.exists(directory.resolve("source-av1.mkv")));
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
     }
 
     @Test
@@ -349,6 +393,35 @@ class Av1ConversionIntegrationTest {
         assertTrue(error.getMessage().contains("whitelist"), error::getMessage);
         assertFalse(Files.exists(destination));
         assertDirectoryContainsOnly(video, playlist);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"crop=96:64, DIMENSIONS_CHANGED", "setparams=color_primaries=bt2020, COLOR_CHANGED"})
+    void distinguishesAChangeInDecodedFramesFromATimelineChange(String filter, PublicationDecision reason)
+            throws Exception {
+        Path source = fixture("source.mkv", "testsrc2=size=128x64:rate=25", false);
+        byte[] sourceBytes = Files.readAllBytes(source);
+        encodeSegment(source, "first.mkv", "null");
+        encodeSegment(source, "second.mkv", filter);
+        Path segments = directory.resolve("segments.txt");
+        Files.writeString(segments, "file first.mkv\nfile second.mkv\n");
+        Path candidate = directory.resolve("joined.mkv");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "concat",
+                "-safe", "1", "-i", segments.toString(), "-map", "0:v:0", "-c", "copy", candidate.toString()),
+                Duration.ofSeconds(30));
+
+        var workingDirectory = Files.createDirectory(directory.resolve("verification"));
+        var evidence = new FfmpegAv1Verifier().verify(source, candidate, workingDirectory);
+
+        assertEquals(reason, PublicationPolicy.assess(QualityTarget.VMAF_95, evidence));
+        assertTrue(evidence.measurement().isEmpty());
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+    }
+
+    private void encodeSegment(Path source, String filename, String filter) throws IOException, InterruptedException {
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", source.toString(),
+                "-frames:v", "5", "-vf", filter, "-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "20",
+                "-threads", "2", directory.resolve(filename).toString()), Duration.ofSeconds(30));
     }
 
     private static ConvertAv1 conversion(Av1Encoder encoder) {

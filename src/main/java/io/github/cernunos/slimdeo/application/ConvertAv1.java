@@ -74,6 +74,10 @@ public final class ConvertAv1 {
         return Arrays.stream(QualityTarget.values()).map(QualityTarget::points).toList();
     }
 
+    void recoverWorkspace() throws IOException, InterruptedException {
+        workspace.recover();
+    }
+
     public Av1ConversionResult convert(Path source, Path destination, Consumer<Step> progress)
             throws IOException, InterruptedException {
         return convert(source, destination, DEFAULT_TARGET.points(), progress);

@@ -42,7 +42,7 @@ public final class LocalBatchStore implements BatchStore {
     @Override
     public Locked open() throws IOException {
         try {
-            return new Session(LocalStateFiles.open(directory));
+            return new Session(LocalStateFiles.open(directory), directory);
         } catch (BatchStoreException failure) {
             throw failure;
         } catch (IOException | SecurityException inaccessible) {
@@ -71,11 +71,13 @@ public final class LocalBatchStore implements BatchStore {
     private static final class Session implements Locked {
         private final LocalStateFiles files;
         private final LocalAttemptJournal journal;
+        private final WorkspaceRecovery workspaces;
         private Optional<Snapshot> cachedSnapshot;
 
-        private Session(LocalStateFiles files) {
+        private Session(LocalStateFiles files, Path directory) {
             this.files = files;
             journal = new LocalAttemptJournal(files);
+            workspaces = new WorkspaceRecovery(directory);
         }
 
         @Override
@@ -164,6 +166,7 @@ public final class LocalBatchStore implements BatchStore {
         public void purge() throws IOException {
             discard();
             persist(journal::purge);
+            persist(workspaces::forget);
         }
 
         @Override

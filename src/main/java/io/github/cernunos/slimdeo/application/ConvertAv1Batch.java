@@ -7,11 +7,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.domain.QualityTarget;
@@ -24,13 +26,27 @@ public final class ConvertAv1Batch {
      * The index refers to the original plan, including blocked entries. A running update carries the
      * current step, its measured fraction when available, and the number of the current attempt.
      * Terminal updates may carry a verified result or a reason for failure.
+     * The current availability of a published file is independent of its recorded result.
      */
     public record Update(int index, State state, Optional<ConvertAv1.Step> step,
                          Optional<Av1ConversionResult> result, Optional<IOException> error,
-                         OptionalDouble progress, OptionalInt attempt) {
+                         OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus) {
         public Update(int index, State state, Optional<ConvertAv1.Step> step,
                       Optional<Av1ConversionResult> result, Optional<IOException> error) {
             this(index, state, step, result, error, OptionalDouble.empty(), OptionalInt.empty());
+        }
+
+        public Update(int index, State state, Optional<ConvertAv1.Step> step,
+                      Optional<Av1ConversionResult> result, Optional<IOException> error,
+                      OptionalDouble progress, OptionalInt attempt) {
+            this(index, state, step, result, error, progress, attempt, Optional.empty());
+        }
+
+        public Update {
+            Objects.requireNonNull(outputStatus);
+            if (state != State.PUBLISHED && outputStatus.isPresent()) {
+                throw new IllegalArgumentException("Only a published row has a published output status");
+            }
         }
 
         private static Update step(int index, ConvertAv1.Step step) {
@@ -44,7 +60,10 @@ public final class ConvertAv1Batch {
 
         private static Update result(int index, Av1ConversionResult result) {
             var state = result.published() ? State.PUBLISHED : State.REJECTED;
-            return new Update(index, state, Optional.empty(), Optional.of(result), Optional.empty());
+            var status = result.published() ? Optional.of(PublishedOutputStatus.MATCHES)
+                    : Optional.<PublishedOutputStatus>empty();
+            return new Update(index, state, Optional.empty(), Optional.of(result), Optional.empty(),
+                    OptionalDouble.empty(), OptionalInt.empty(), status);
         }
 
         private static Update error(int index, State state, IOException error) {
@@ -79,6 +98,10 @@ public final class ConvertAv1Batch {
 
     public List<Integer> supportedTargets() {
         return converter.supportedTargets();
+    }
+
+    void recoverWorkspace() throws IOException, InterruptedException {
+        converter.recoverWorkspace();
     }
 
     boolean hasUsableTools() throws InterruptedException {
@@ -119,11 +142,13 @@ public final class ConvertAv1Batch {
                 continue;
             }
             if (toolFailure != null) {
-                finish(Update.error(index, State.FAILED, toolFailure), updates, recording);
+                finish(Update.error(index, State.FAILED,
+                        ConversionFailure.inStep(ConvertAv1.Step.VALIDATING, toolFailure)), updates, recording);
                 continue;
             }
             recording.started(index);
             updates.accept(Update.step(index, ConvertAv1.Step.VALIDATING));
+            var progress = new RowProgress(index, updates);
             Update terminal;
             try {
                 if (tools == null) {
@@ -134,7 +159,7 @@ public final class ConvertAv1Batch {
                         throw failure;
                     }
                 }
-                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, treatment, index, updates, recording, tools));
+                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, treatment, progress, recording, tools));
             } catch (BatchStoreException failure) {
                 throw failure;
             } catch (InterruptedException stopped) {
@@ -145,7 +170,7 @@ public final class ConvertAv1Batch {
             } catch (UnsupportedSourceException unsupported) {
                 terminal = Update.error(index, State.REJECTED, unsupported);
             } catch (IOException failure) {
-                terminal = Update.error(index, State.FAILED, failure);
+                terminal = Update.error(index, State.FAILED, ConversionFailure.inStep(progress.step, failure));
             }
             finish(terminal, updates, recording);
         }
@@ -157,7 +182,7 @@ public final class ConvertAv1Batch {
     }
 
     private Av1ConversionResult convert(Entry entry, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
-                                        int index, Consumer<Update> updates, Recording recording, EncodingToolStatus tools)
+                                        RowProgress progress, Recording recording, EncodingToolStatus tools)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("Batch interrupted");
@@ -168,10 +193,25 @@ public final class ConvertAv1Batch {
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
         var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, treatment, progress -> {
-            if (progress.step() != ConvertAv1.Step.VALIDATING) {
-                updates.accept(Update.progress(index, progress));
+        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, treatment, progress::report,
+                recording.observe(progress.index, source, tools), tools);
+    }
+
+    private static final class RowProgress {
+        private final int index;
+        private final Consumer<Update> updates;
+        private ConvertAv1.Step step = ConvertAv1.Step.VALIDATING;
+
+        private RowProgress(int index, Consumer<Update> updates) {
+            this.index = index;
+            this.updates = updates;
+        }
+
+        private void report(ConvertAv1.Progress update) {
+            step = update.step();
+            if (step != ConvertAv1.Step.VALIDATING) {
+                updates.accept(Update.progress(index, update));
             }
-        }, recording.observe(index, source, tools), tools);
+        }
     }
 }

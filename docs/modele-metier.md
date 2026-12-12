@@ -74,6 +74,8 @@ Le format `yuvj420p` de FFmpeg représente du 4:2:0 8 bits en plage pleine. Slim
 
 Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérification et de publication. L’aperçu devient durable quand l’utilisateur approuve le plan. Les états et preuves alors enregistrés permettent de restaurer le lot après fermeture.
 
+Le verdict de la conversion et la présence de sa sortie ont des durées de vie différentes. Une publication enregistrée reste consultable avec ses mesures. À l’ouverture du lot, une observation indique si les mêmes octets sont encore accessibles au chemin approuvé. Le bilan compte le gain des seules sorties conformes à cette observation. L’utilisateur peut actualiser le lot après avoir reconnecté un disque ou remis la sortie à sa place.
+
 ## Critères d’acceptation
 
 | Situation | Résultat attendu |
@@ -85,6 +87,7 @@ Le suivi de progression décrit les étapes d’analyse, d’encodage, de vérif
 | Lecture ou mesure impossible | Échec de la vérification et aucune publication. |
 | Source modifiée ou destination créée pendant le traitement | Abandon de la publication, sans modification de l’existant par l’application. |
 | Annulation avant publication ou manque d’espace | Aucune sortie finale et original intact. Nettoyage des temporaires créés par l’opération. |
+| Une sortie publiée est ensuite déplacée ou modifiée | Statut actualisé et verdict historique conservé. Le comparatif attend une sortie conforme et aucun réencodage de cette ligne ne se déclenche à la reprise. |
 
 Tester les décisions avec des données simples, puis le parcours complet avec de petits médias synthétiques sur Windows 11 et Ubuntu. Vérifier les octets de l’original et de toute destination préexistante après les scénarios représentatifs.
 

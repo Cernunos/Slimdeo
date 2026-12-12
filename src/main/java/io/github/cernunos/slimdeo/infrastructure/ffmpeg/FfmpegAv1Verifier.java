@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Verifier;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
@@ -151,6 +152,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             }
             long nanos = end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
             return new SourceInspection(tracks, frameReport, Duration.ofNanos(nanos), index);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
         } catch (ArithmeticException tooLong) {
             throw new IOException("The input duration cannot be represented", tooLong);
         }
@@ -207,16 +210,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
                 : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
-        Alignment alignment = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo, lutApplied);
-        if (alignment == null) {
-            return rejected(sourceBytes, candidateBytes, MediaCheck.TIMELINE);
+        var frames = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo, lutApplied);
+        if (frames instanceof FrameMismatch mismatch) {
+            return rejected(sourceBytes, candidateBytes, mismatch.check());
         }
+        var alignment = (Alignment) frames;
         if (original.audio().isPresent() && !compareAudio(source, candidate, workDirectory, alignment,
                 original.audio().orElseThrow(), converted.audio().orElseThrow(), requestedAudio)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
         if (!cameraArchiveMatches(source, workDirectory, original.camera(), converted.attachments(), lutApplied)) {
-            return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
+            return new PublicationEvidence(sourceBytes, candidateBytes, Optional.empty(),
+                    Map.of(MediaCheck.TRACKS, CheckResult.FAILED, MediaCheck.CAMERA_ARCHIVE, CheckResult.FAILED));
         }
 
         BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
@@ -251,12 +256,21 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         var actual = attachments.stream().map(row -> new CameraArchiveParts.Signature(
                 FfmpegCameraTracks.tag(row, "filename").orElse(""),
                 FfmpegCameraTracks.tag(row, "mimetype").orElse(""), row.field("extradata_hash"))).toList();
-        return FfmpegCameraTracks.expectedArchiveParts(source, directory).equals(actual);
+        try {
+            return FfmpegCameraTracks.expectedArchiveParts(source, directory).equals(actual);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.CAMERA_ARCHIVE, failure);
+        }
     }
 
     private static Tracks readTracks(Path input, Path directory, boolean output) throws IOException, InterruptedException {
-        String metadata = MediaCommands.run(directory,
-                probe(input, "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), Duration.ofMinutes(2));
+        String metadata;
+        try {
+            metadata = MediaCommands.run(directory,
+                    probe(input, "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), Duration.ofMinutes(2));
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
+        }
         Row video = null;
         Row audio = null;
         Row container = null;
@@ -290,6 +304,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     throw unsupportedTrack(row);
                 }
             }
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
         if (video == null) {
             throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
@@ -311,8 +327,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         };
     }
 
-    private static Alignment compareFrames(Path originalReport, Path candidate, Path directory, Row original, Row converted,
-                                           boolean lutApplied) throws IOException, InterruptedException {
+    private static FrameComparison compareFrames(Path originalReport, Path candidate, Path directory, Row original,
+                                                 Row converted, boolean lutApplied)
+            throws IOException, InterruptedException {
         Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
         BigDecimal sourceTimeBase = timeBase(original);
         BigDecimal candidateTimeBase = timeBase(converted);
@@ -328,7 +345,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 Row after = conversions.next();
                 if (before == null || after == null) {
                     return before == null && after == null && frames > 0
-                            ? new Alignment(frames, sourceOrigin, candidateOrigin) : null;
+                            ? new Alignment(frames, sourceOrigin, candidateOrigin)
+                            : new FrameMismatch(MediaCheck.TIMELINE);
                 }
                 BigDecimal sourcePts = time(before.number("pts"), sourceTimeBase);
                 BigDecimal candidatePts = time(after.number("pts"), candidateTimeBase);
@@ -336,27 +354,38 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     sourceOrigin = sourcePts;
                     candidateOrigin = candidatePts;
                 }
-                if (!progressiveFrame(before) || !progressiveFrame(after) || !videoFrameSideDataSupported(after)
-                        || !geometry(before).equals(geometry(after))
-                        || !outputColor(before, implicitLimitedRange, lutApplied).equals(color(after, implicitLimitedRange))
+                if (!geometry(before).equals(geometry(after))) {
+                    return new FrameMismatch(MediaCheck.DIMENSIONS);
+                }
+                if (!videoFrameSideDataSupported(after)
+                        || !outputColor(before, implicitLimitedRange, lutApplied).equals(color(after, implicitLimitedRange))) {
+                    return new FrameMismatch(MediaCheck.COLOR);
+                }
+                if (!progressiveFrame(before) || !progressiveFrame(after)
                         || !close(sourcePts.subtract(sourceOrigin), candidatePts.subtract(candidateOrigin), tolerance)
                         || !close(time(positiveDuration(before), sourceTimeBase),
                                 time(positiveDuration(after), candidateTimeBase), tolerance)) {
-                    return null;
+                    return new FrameMismatch(MediaCheck.TIMELINE);
                 }
                 frames++;
             }
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
         }
     }
 
     private static boolean compareAudio(Path source, Path candidate, Path directory, Alignment video,
                                         Row original, Row converted, AudioMode requested) throws IOException, InterruptedException {
         var mode = FfmpegAudio.resolvedMode(requested, original);
-        if (mode != AudioMode.COPY) {
-            return FfmpegAudio.compareTranscoded(source, candidate, directory, original, converted, mode,
-                    video.sourceOrigin(), video.candidateOrigin(), MEDIA_TIMEOUT);
+        try {
+            if (mode != AudioMode.COPY) {
+                return FfmpegAudio.compareTranscoded(source, candidate, directory, original, converted, mode,
+                        video.sourceOrigin(), video.candidateOrigin(), MEDIA_TIMEOUT);
+            }
+            return compareCopiedAudio(source, candidate, directory, video, original, converted);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
-        return compareCopiedAudio(source, candidate, directory, video, original, converted);
     }
 
     private static boolean compareCopiedAudio(Path source, Path candidate, Path directory, Alignment video,
@@ -407,8 +436,12 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private static Path decodeFrameReport(Path input, Path directory, Path report)
             throws IOException, InterruptedException {
-        MediaCommands.runToFile(directory, probe(input, "-err_detect", "explode", "-select_streams", "v:0",
-                "-show_entries", FRAME_FIELDS), MEDIA_TIMEOUT, report);
+        try {
+            MediaCommands.runToFile(directory, probe(input, "-err_detect", "explode", "-select_streams", "v:0",
+                    "-show_entries", FRAME_FIELDS), MEDIA_TIMEOUT, report);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
+        }
         return report;
     }
 
@@ -541,5 +574,10 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
     }
 
-    private record Alignment(long frames, BigDecimal sourceOrigin, BigDecimal candidateOrigin) { }
+    private sealed interface FrameComparison permits Alignment, FrameMismatch { }
+
+    private record Alignment(long frames, BigDecimal sourceOrigin, BigDecimal candidateOrigin)
+            implements FrameComparison { }
+
+    private record FrameMismatch(MediaCheck check) implements FrameComparison { }
 }

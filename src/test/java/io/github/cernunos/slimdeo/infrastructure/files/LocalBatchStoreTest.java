@@ -302,6 +302,10 @@ class LocalBatchStoreTest {
             locked.saveRow(batch.id(), 0, verifiedRow(batch, Phase.PUBLISHED));
             locked.record(attempt(batch));
             Files.writeString(state().resolve("unrelated.properties"), "keep");
+            Path registry = Files.createDirectory(state().resolve("workspaces"));
+            Path workspaceRecord = Files.writeString(registry.resolve("workspace-" + UUID.randomUUID() + ".properties"),
+                    "directory=" + source.toAbsolutePath());
+            Path unrelatedWorkspaceRecord = Files.writeString(registry.resolve("unrelated.properties"), "keep");
             Path export = directory.resolve("rapport.csv");
             locked.export(export);
 
@@ -309,9 +313,11 @@ class LocalBatchStoreTest {
 
             assertTrue(locked.load().isEmpty());
             try (var paths = Files.list(state())) {
-                assertEquals(List.of("state.lock", "unrelated.properties"),
+                assertEquals(List.of("state.lock", "unrelated.properties", "workspaces"),
                         paths.map(path -> path.getFileName().toString()).sorted().toList());
             }
+            assertFalse(Files.exists(workspaceRecord));
+            assertEquals("keep", Files.readString(unrelatedWorkspaceRecord));
             assertEquals("keep", Files.readString(state().resolve("unrelated.properties")));
             assertEquals("source", Files.readString(source));
             assertEquals("video", Files.readString(published));

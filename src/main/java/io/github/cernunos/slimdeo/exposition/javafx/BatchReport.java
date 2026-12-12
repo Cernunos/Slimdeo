@@ -7,9 +7,9 @@ import java.util.Map;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 
-/** Counts recorded outcomes and sums savings for outputs whose measured sizes are known. */
+/** Counts recorded decisions and sums the measured savings of outputs confirmed to be present. */
 record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs, double savedBytes) {
-    enum Outcome { SAVED, REJECTED, CONFLICT, FAILED, INCOMPLETE, BLOCKED }
+    enum Outcome { SAVED, MISSING, REPLACED, UNAVAILABLE, UNVERIFIED, REJECTED, CONFLICT, FAILED, INCOMPLETE, BLOCKED }
 
     BatchReport {
         counts = Map.copyOf(counts);
@@ -29,7 +29,12 @@ record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs,
         double saved = 0;
         for (var update : snapshot.updates()) {
             Outcome outcome = switch (update.state()) {
-                case PUBLISHED -> Outcome.SAVED;
+                case PUBLISHED -> update.outputStatus().map(status -> switch (status) {
+                    case MATCHES -> Outcome.SAVED;
+                    case MISSING -> Outcome.MISSING;
+                    case REPLACED -> Outcome.REPLACED;
+                    case UNAVAILABLE -> Outcome.UNAVAILABLE;
+                }).orElse(Outcome.UNVERIFIED);
                 case REJECTED -> Outcome.REJECTED;
                 case CONFLICT -> Outcome.CONFLICT;
                 case FAILED -> Outcome.FAILED;

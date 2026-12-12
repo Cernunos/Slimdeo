@@ -493,6 +493,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     desktop.launch(launcher, f"--state-dir={state}", f"--purge-local-data={purge}")
     check(read_receipt(purge)["status"] == "purged", "The app did not confirm local data purge")
     check(not list(state.glob("*.properties")), "The local state still contains Slimdeo records")
+    check(not list(state.glob("workspaces/*.properties")), "The local state still contains workspace records")
     verify_preserved(preserved)
     desktop.uninstall(work / "uninstall.log")
     verify_preserved(preserved)

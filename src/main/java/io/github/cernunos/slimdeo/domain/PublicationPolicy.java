@@ -28,6 +28,9 @@ public final class PublicationPolicy {
         Objects.requireNonNull(target, "target");
         boolean incompleteChecks = false;
         for (var check : MediaCheck.values()) {
+            if (!check.requiredForProof() && !evidence.mediaChecks().containsKey(check)) {
+                continue;
+            }
             switch (evidence.mediaChecks().getOrDefault(check, CheckResult.NOT_VERIFIED)) {
                 case NOT_VERIFIED -> incompleteChecks = true;
                 case FAILED -> {
@@ -79,6 +82,7 @@ public final class PublicationPolicy {
             case DIMENSIONS -> PublicationDecision.DIMENSIONS_CHANGED;
             case TIMELINE -> PublicationDecision.TIMELINE_CHANGED;
             case COLOR -> PublicationDecision.COLOR_CHANGED;
+            case CAMERA_ARCHIVE -> PublicationDecision.CAMERA_ARCHIVE_CHANGED;
             case TRACKS -> PublicationDecision.TRACKS_CHANGED;
         };
     }

@@ -281,6 +281,7 @@ public final class SlimdeoView {
         resume.setOnAction(event -> resumeBatch());
         reload.setText(messages.text("batch.reload"));
         reload.setId("batch-reload");
+        reload.setAccessibleHelp(messages.text("batch.refreshSavedHelp"));
         reload.setOnAction(event -> loadSavedBatch(""));
         List.of(cancel, reload, resume, analyze, start).forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
         var controls = new HBox(10, feedback, cancel, reload, resume, analyze, start);
@@ -712,7 +713,8 @@ public final class SlimdeoView {
         show(comparePassage, !treated);
         comparePassage.setDisable(busy || runningBatch || !queueAvailable || savedBatch == null || treated
                 || rows.selectedPassage().isEmpty());
-        show(reload, !queueAvailable && !busy);
+        reload.setText(messages.text(queueAvailable ? "batch.refreshSaved" : "batch.reload"));
+        show(reload, !busy && !runningBatch && (!queueAvailable || savedBatch != null));
     }
 
     private boolean canEditDraft() {

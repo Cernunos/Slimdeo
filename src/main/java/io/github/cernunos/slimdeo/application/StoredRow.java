@@ -59,6 +59,7 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
 
     private static boolean knownIssue(String code) {
         return GENERAL_ISSUES.contains(code) || UnsupportedSourceException.reasonForIssue(code).isPresent()
+                || ConversionFailure.fromIssue(code).isPresent()
                 || Arrays.stream(ConversionPreflightException.Reason.values())
                 .anyMatch(reason -> reason.name().equals(code));
     }

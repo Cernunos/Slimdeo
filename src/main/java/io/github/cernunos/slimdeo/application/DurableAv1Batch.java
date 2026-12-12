@@ -4,17 +4,19 @@ package io.github.cernunos.slimdeo.application;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
+import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -64,6 +66,7 @@ public final class DurableAv1Batch {
     public Optional<Snapshot> restore() throws IOException, InterruptedException {
         try (var locked = store.open()) {
             var active = locked.load();
+            converter.recoverWorkspace();
             if (active.isEmpty()) {
                 return Optional.empty();
             }
@@ -93,8 +96,9 @@ public final class DurableAv1Batch {
 
     public void resume(UUID expectedBatchId, Consumer<Update> updates) throws IOException, InterruptedException {
         try (var locked = store.open()) {
-            var batch = recover(locked, expected(locked, expectedBatchId));
-            run(locked, batch, updates);
+            var batch = expected(locked, expectedBatchId);
+            converter.recoverWorkspace();
+            run(locked, recover(locked, batch), updates);
         }
     }
 
@@ -147,7 +151,9 @@ public final class DurableAv1Batch {
             var sourceIdentity = previewIdentity(source);
             var outputIdentity = previewIdentity(destination);
             requirePreviewMatch(source, row.sourceSha256());
-            requirePreviewMatch(destination, row.outputSha256());
+            if (inspectVerifiedOutput(entry, row) != PublishedOutputStatus.MATCHES) {
+                throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED);
+            }
             var comparison = preview.compare(source, destination, passage.orElseThrow(), position);
             if (!sourceIdentity.equals(previewIdentity(source)) || !outputIdentity.equals(previewIdentity(destination))) {
                 throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_FILES_CHANGED);
@@ -210,30 +216,27 @@ public final class DurableAv1Batch {
     }
 
     private static boolean failedToolCheck(StoredRow row) {
-        return row.phase() == Phase.FAILED && row.issue().filter(TOOL_CHECK_ISSUES::contains).isPresent();
+        return row.phase() == Phase.FAILED && row.issue().filter(code -> TOOL_CHECK_ISSUES.contains(code)
+                || ConversionFailure.fromIssue(code).filter(failure ->
+                        failure.reason() == ConversionFailure.Reason.TOOL_CHECK_TIMEOUT).isPresent()).isPresent();
     }
 
     private StoredRow reconcile(BatchPlan.Entry entry, StoredRow prepared) throws IOException, InterruptedException {
-        Path destination = entry.destination().orElseThrow();
-        var status = files.inspectOutput(entry.outputRoot().orElseThrow(), destination);
-        if (status == OutputStatus.AVAILABLE) {
-            return interrupted(prepared);
-        }
-        if (status == OutputStatus.UNAVAILABLE) {
-            return prepared;
-        }
-        try {
-            if (files.sha256(destination).equals(prepared.outputSha256().orElseThrow())) {
-                return new StoredRow(Phase.PUBLISHED, prepared.result(), prepared.sourceSha256(),
-                        prepared.outputSha256(), Optional.empty());
-            }
-        } catch (NoSuchFileException removed) {
-            return interrupted(prepared);
-        } catch (IOException unreadableOrNotARegularFile) {
-            // An occupied name that cannot be authenticated must remain untouched.
-        }
-        return new StoredRow(Phase.CONFLICT, Optional.empty(), prepared.sourceSha256(), Optional.empty(),
-                Optional.of(EXISTS));
+        return switch (inspectVerifiedOutput(entry, prepared)) {
+            case MATCHES -> new StoredRow(Phase.PUBLISHED, prepared.result(), prepared.sourceSha256(),
+                    prepared.outputSha256(), Optional.empty());
+            case MISSING -> files.inspectOutput(entry.outputRoot().orElseThrow(), entry.destination().orElseThrow())
+                    == OutputStatus.AVAILABLE ? interrupted(prepared) : prepared;
+            case REPLACED -> new StoredRow(Phase.CONFLICT, Optional.empty(), prepared.sourceSha256(), Optional.empty(),
+                    Optional.of(EXISTS));
+            case UNAVAILABLE -> prepared;
+        };
+    }
+
+    private PublishedOutputStatus inspectVerifiedOutput(BatchPlan.Entry entry, StoredRow row)
+            throws InterruptedException {
+        return files.inspectPublishedOutput(entry.outputRoot().orElseThrow(), entry.destination().orElseThrow(),
+                row.outputSha256().orElseThrow(), row.result().orElseThrow().candidateBytes());
     }
 
     private static StoredRow interrupted(StoredRow row) {
@@ -248,7 +251,7 @@ public final class DurableAv1Batch {
         }, updates, recording);
     }
 
-    private static Snapshot snapshot(StoredBatch batch) {
+    private Snapshot snapshot(StoredBatch batch) throws InterruptedException {
         var updates = new ArrayList<Update>();
         for (int index = 0; index < batch.rows().size(); index++) {
             var row = batch.rows().get(index);
@@ -264,12 +267,15 @@ public final class DurableAv1Batch {
                 case FAILED -> State.FAILED;
                 case BLOCKED -> throw new IllegalStateException("Blocked entries cannot have conversion updates");
             };
-            Path destination = batch.plan().entries().get(index).destination().orElseThrow();
+            var entry = batch.plan().entries().get(index);
+            Path destination = entry.destination().orElseThrow();
             Optional<IOException> error = row.phase() == Phase.PREPARED
                     ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
                     : row.issue().map(code -> restoredError(code, destination, row.detectedPixelFormat()));
+            var outputStatus = row.phase() == Phase.PUBLISHED ? Optional.of(inspectVerifiedOutput(entry, row))
+                    : Optional.<PublishedOutputStatus>empty();
             updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
-                    error));
+                    error, OptionalDouble.empty(), OptionalInt.empty(), outputStatus));
         }
         return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, batch.resumable(), batch.audioMode(),
                 batch.videoTreatment());
@@ -279,12 +285,17 @@ public final class DurableAv1Batch {
         return switch (error) {
             case ConversionPreflightException preflight -> preflight.reason().name();
             case UnsupportedSourceException unsupported -> unsupported.issueCode();
+            case ConversionFailure failure -> failure.issueCode();
             case FileAlreadyExistsException conflict -> EXISTS;
             default -> OTHER;
         };
     }
 
     private static IOException restoredError(String code, Path destination, Optional<String> detectedPixelFormat) {
+        var operationalFailure = ConversionFailure.fromIssue(code);
+        if (operationalFailure.isPresent()) {
+            return operationalFailure.orElseThrow();
+        }
         var unsupported = UnsupportedSourceException.reasonForIssue(code);
         if (unsupported.isPresent()) {
             return detectedPixelFormat.map(UnsupportedSourceException::forPixelFormat)

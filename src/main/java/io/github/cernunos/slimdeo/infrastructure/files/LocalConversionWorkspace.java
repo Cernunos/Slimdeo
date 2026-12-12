@@ -9,6 +9,7 @@ import io.github.cernunos.slimdeo.application.ConversionWorkspace;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileStore;
@@ -31,6 +32,23 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 public final class LocalConversionWorkspace implements ConversionWorkspace {
+    private final Optional<WorkspaceRecovery> recovery;
+
+    public LocalConversionWorkspace() {
+        recovery = Optional.empty();
+    }
+
+    public LocalConversionWorkspace(Optional<Path> stateDirectory) {
+        recovery = Optional.of(new WorkspaceRecovery(stateDirectory.orElseGet(LocalBatchStore::defaultDirectory)));
+    }
+
+    @Override
+    public void recover() throws InterruptedException {
+        if (recovery.isPresent()) {
+            recovery.orElseThrow().recover();
+        }
+    }
+
     @Override
     public Staging open(Path source, Path destination) throws IOException, InterruptedException {
         checkInterrupted();
@@ -40,15 +58,29 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         FileStore volume = checkDestinationSpace(parent);
         Path directory = createStagingDirectory(parent, volume);
         DirectoryIdentity identity = readStagingIdentity(directory);
+        WorkspaceRecovery.Registration registration = null;
         try {
             probePublication(directory, identity, volume);
+            if (recovery.isPresent()) {
+                try {
+                    registration = recovery.orElseThrow().register(directory);
+                } catch (IOException | SecurityException unavailable) {
+                    // This run can still clean its own workspace when it returns normally.
+                    checkInterrupted();
+                    identity.requireMatch(directory);
+                }
+            }
             SourceFile sourceFile = SourceFile.inspect(source);
             requireAbsent(finalPath);
             checkInterrupted();
-            return new LocalStaging(sourceFile, finalPath, directory, identity);
+            return new LocalStaging(sourceFile, finalPath, directory, identity, registration);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
-                deleteOwnedDirectory(directory, identity);
+                if (registration == null) {
+                    deleteOwnedDirectory(directory, identity);
+                } else {
+                    registration.close();
+                }
             } catch (IOException | SecurityException cleanupFailure) {
                 failure.addSuppressed(cleanupFailure);
             }
@@ -404,15 +436,28 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
     private static final class LocalStaging extends LocalSourceStaging implements Staging {
         private final Path destination;
+        private final WorkspaceRecovery.Registration registration;
 
-        private LocalStaging(SourceFile source, Path destination, Path directory, DirectoryIdentity directoryIdentity) {
+        private LocalStaging(SourceFile source, Path destination, Path directory, DirectoryIdentity directoryIdentity,
+                             WorkspaceRecovery.Registration registration) {
             super(source, directory, directoryIdentity);
             this.destination = destination;
+            this.registration = registration;
         }
 
         @Override
         public void publish(Path candidate) throws IOException {
             Path file = requireOwnedCandidate(candidate);
+            FileIdentity before = FileIdentity.read(file);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Conversion interrupted before publication");
+            }
+            try (var channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                channel.force(true);
+            }
+            if (!before.equals(FileIdentity.read(requireOwnedCandidate(candidate)))) {
+                throw new IOException("The candidate changed before publication");
+            }
             requireUnredirectedParent(destination);
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Conversion interrupted before publication");
@@ -428,6 +473,15 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         @Override
         public void discard(Path candidate) throws IOException {
             Files.delete(requireOwnedCandidate(candidate));
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (registration == null) {
+                super.close();
+            } else {
+                registration.close();
+            }
         }
 
         private Path requireOwnedCandidate(Path candidate) throws IOException {

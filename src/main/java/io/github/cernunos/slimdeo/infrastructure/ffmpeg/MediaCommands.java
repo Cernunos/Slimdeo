@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
+import io.github.cernunos.slimdeo.application.ConversionFailure;
+import io.github.cernunos.slimdeo.infrastructure.files.WorkspaceMediaCommand;
 
 /** Runs the native media tools directly, with cancellation and bounded diagnostics. */
 final class MediaCommands {
@@ -60,10 +62,22 @@ final class MediaCommands {
             throw new InterruptedException();
         }
         long deadline = System.nanoTime() + timeout.toNanos();
-        Process process = new ProcessBuilder(absoluteCommand(command))
-                .directory(workingDirectory.toFile())
-                .redirectOutput(outputRedirect)
-                .start();
+        try (var workspaceCommand = WorkspaceMediaCommand.open(workingDirectory)) {
+            Process process = new ProcessBuilder(absoluteCommand(command))
+                    .directory(workingDirectory.toFile())
+                    .redirectOutput(outputRedirect)
+                    .start();
+            try {
+                workspaceCommand.started(process);
+                return collect(process, command, timeout, deadline, updates);
+            } finally {
+                stop(process);
+            }
+        }
+    }
+
+    private static byte[] collect(Process process, List<String> command, Duration timeout, long deadline,
+                                  FrameUpdates updates) throws IOException, InterruptedException {
         var stdout = new FutureTask<>(() -> updates == null ? readOutput(process.getInputStream())
                 : updates.read(process.getInputStream()));
         var stderr = new FutureTask<>(() -> readDiagnostic(process.getErrorStream()));
@@ -85,9 +99,9 @@ final class MediaCommands {
         } catch (ExecutionException error) {
             throw new IOException("Could not read the " + command.getFirst() + " output", error.getCause());
         } catch (TimeoutException error) {
-            throw new IOException(command.getFirst() + " timed out after " + timeout, error);
+            var failure = new IOException(command.getFirst() + " timed out after " + timeout, error);
+            throw ConversionFailure.operation(ConversionFailure.Reason.TIMEOUT, failure);
         } finally {
-            stop(process);
             stdout.cancel(true);
             stderr.cancel(true);
         }

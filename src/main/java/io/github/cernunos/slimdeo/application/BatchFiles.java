@@ -18,6 +18,8 @@ public interface BatchFiles {
 
     enum OutputStatus { AVAILABLE, EXISTS, UNAVAILABLE }
 
+    enum PublishedOutputStatus { MATCHES, MISSING, REPLACED, UNAVAILABLE }
+
     List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
             throws IOException, InterruptedException;
 
@@ -30,6 +32,10 @@ public interface BatchFiles {
 
     /** Checks a proposed path without creating any files or directories. */
     OutputStatus inspectOutput(Path root, Path destination) throws IOException;
+
+    /** Rechecks an approved destination against the verified content recorded for the row. */
+    PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256, long expectedBytes)
+            throws InterruptedException;
 
     /** Validates the approved path again and creates missing directories below its root. */
     void prepareOutput(Path root, Path destination) throws IOException, InterruptedException;

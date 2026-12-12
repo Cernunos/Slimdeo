@@ -104,7 +104,7 @@ class PublicationPolicyTest {
 
     @ParameterizedTest
     @CsvSource({"READABILITY, UNREADABLE_CANDIDATE", "DIMENSIONS, DIMENSIONS_CHANGED", "TIMELINE, TIMELINE_CHANGED",
-            "COLOR, COLOR_CHANGED", "TRACKS, TRACKS_CHANGED"})
+            "COLOR, COLOR_CHANGED", "CAMERA_ARCHIVE, CAMERA_ARCHIVE_CHANGED", "TRACKS, TRACKS_CHANGED"})
     void rejectsEachFailedCheckWithItsOwnReason(MediaCheck check, PublicationDecision decision) {
         var checks = passedChecks();
         checks.put(check, CheckResult.FAILED);
