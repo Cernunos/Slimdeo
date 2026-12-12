@@ -47,7 +47,7 @@ class RowOptionsEditTest {
         var plan = preview(List.of(a, b, c), defaults, options);
         assertEquals(List.of(first, second, second), plan.entries().stream().map(row -> row.recipeOr(defaults)).toList());
         assertEquals(List.of(firstFolder.resolve("A-compact.mkv"), secondFolder.resolve("B-compact.mkv"),
-                        root.resolve("C-original.mkv")),
+                        c.toRealPath().resolveSibling("C-original.mkv")),
                 plan.entries().stream().map(row -> row.destination().orElseThrow()).toList());
 
         assertTrue(new RowOptionsEdit(keep(), inherit(), keep(), keep(), keep()).applyTo(options, List.of(a)));

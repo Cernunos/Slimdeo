@@ -147,7 +147,7 @@ class SonyAv1WorkflowIntegrationTest {
         var preview = mixedPlan(planner, sources, defaults, options);
         var firstOutput = outputA.resolve("A caméra-léger.mkv");
         var secondOutput = outputB.resolve("B caméra-léger.mkv");
-        assertEquals(List.of(firstOutput, secondOutput, occupied),
+        assertEquals(List.of(firstOutput, secondOutput, occupied.toRealPath()),
                 preview.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
         assertEquals(BatchPlan.Problem.DESTINATION_EXISTS, preview.entries().getLast().problem().orElseThrow());
         assertEquals(List.of(recipeA, recipeB, defaults),
