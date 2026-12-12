@@ -6,11 +6,11 @@ import java.io.IOException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-final class LocalPaths {
+public final class LocalPaths {
     private LocalPaths() {
     }
 
-    static boolean resolvesDirectly(Path path, Path realPath) throws IOException {
+    public static boolean resolvesDirectly(Path path, Path realPath) throws IOException {
         // Both lookups expand Windows short names. Only the followed lookup resolves directory links.
         return path.equals(realPath) || path.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(realPath);
     }

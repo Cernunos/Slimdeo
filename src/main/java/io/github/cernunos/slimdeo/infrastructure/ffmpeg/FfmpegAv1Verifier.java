@@ -24,6 +24,7 @@ import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
+import io.github.cernunos.slimdeo.domain.LegacyVideoProfile;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
 import io.github.cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
@@ -39,8 +40,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
     private static final String STREAM_FIELDS = "stream=index,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
-            + "sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
-            + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name:format_tags";
+            + "start_pts,duration_ts,sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
+            + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name,start_time:format_tags";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=side_data_type";
     private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
@@ -88,7 +89,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             throws IOException, InterruptedException {
         Tracks tracks = readTracks(source, workDirectory, false);
         Row video = tracks.video();
-        boolean implicitLimitedRange = "h264".equals(video.field("codec_name"));
+        boolean implicitLimitedRange = usesImplicitLimitedRange(tracks);
         var format = FfmpegPictureFormat.from(video).requireSupported();
         FfmpegAv1Encoder.requireAvailable(format, workDirectory);
         boolean lutApplied = treatment.lut().isPresent();
@@ -112,23 +113,23 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             Row audio = tracks.audio().orElseThrow();
             FfmpegAudio.requireTranscodable(audio, FfmpegAudio.resolvedMode(requestedAudio, audio));
         }
-        BigDecimal period = ratio(video.field("r_frame_rate"), "source frame rate");
-        period = BigDecimal.ONE.divide(period, MathContext.DECIMAL128);
+        BigDecimal period = framePeriod(video);
         BigDecimal timeBase = timeBase(video);
         BigDecimal tolerance = timeBase.min(MAX_TICK);
+        var legacyTiming = LegacyVideoTiming.read(tracks, timeBase, period);
+        var fallbackFrameDuration = legacyTiming.flatMap(LegacyVideoTiming::fallbackFrameDuration);
         decodeFrameReport(source, workDirectory, frameReport);
         try (var frames = new ProbeRows(frameReport, "frame")) {
             Row first = frames.next();
             if (first == null) {
                 throw new UnsupportedSourceException(Reason.NO_DECODABLE_FRAMES, "The input has no decodable video frames.");
             }
-            long firstPts = first.number("pts");
+            BigDecimal sourceOrigin = time(first.number("pts"), timeBase);
             long index = 0;
             BigDecimal end = BigDecimal.ZERO;
             for (Row frame = first; frame != null; frame = frames.next()) {
-                long duration = positiveDuration(frame);
-                BigDecimal start = time(frame.number("pts"), timeBase).subtract(time(firstPts, timeBase));
-                BigDecimal actualDuration = time(duration, timeBase);
+                BigDecimal start = time(frame.number("pts"), timeBase).subtract(sourceOrigin);
+                BigDecimal actualDuration = frameDuration(frame, timeBase, fallbackFrameDuration);
                 if (!"0".equals(frame.field("interlaced_frame"))) {
                     throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input has interlaced frames.");
                 }
@@ -149,6 +150,10 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 }
                 end = start.add(actualDuration);
                 index++;
+            }
+            if (legacyTiming.isPresent() && !legacyTiming.orElseThrow().covers(sourceOrigin, sourceOrigin.add(end), tolerance)) {
+                throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
+                        "The decoded archive video does not cover its declared timeline.");
             }
             long nanos = end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
             return new SourceInspection(tracks, frameReport, Duration.ofNanos(nanos), index);
@@ -203,14 +208,14 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (!geometry(originalVideo).equals(geometry(convertedVideo))) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.DIMENSIONS);
         }
-        boolean implicitLimitedRange = "h264".equals(originalVideo.field("codec_name"));
+        boolean implicitLimitedRange = usesImplicitLimitedRange(original);
         if (!outputColor(originalVideo, implicitLimitedRange, lutApplied).equals(color(convertedVideo, implicitLimitedRange))
                 || !convertedVideo.sideData().isEmpty()) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
                 : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
-        var frames = compareFrames(originalFrames, candidate, workDirectory, originalVideo, convertedVideo, lutApplied);
+        var frames = compareFrames(originalFrames, candidate, workDirectory, original, convertedVideo, lutApplied);
         if (frames instanceof FrameMismatch mismatch) {
             return rejected(sourceBytes, candidateBytes, mismatch.check());
         }
@@ -224,8 +229,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     Map.of(MediaCheck.TRACKS, CheckResult.FAILED, MediaCheck.CAMERA_ARCHIVE, CheckResult.FAILED));
         }
 
-        BigDecimal period = BigDecimal.ONE.divide(ratio(originalVideo.field("r_frame_rate"), "source frame rate"),
-                MathContext.DECIMAL128);
+        BigDecimal period = framePeriod(originalVideo);
         Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         var report = VmafScorer.measureFullVideo(source, candidate, workDirectory, MEDIA_TIMEOUT, framePeriod,
@@ -310,10 +314,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (video == null) {
             throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
         }
-        boolean matroska = container != null && container.field("format_name").startsWith("matroska");
+        String containerName = container == null ? "" : container.field("format_name");
+        var legacyProfile = LegacyVideoProfile.forContainer(containerName);
+        var audioTrack = Optional.ofNullable(audio);
+        if (!output && legacyProfile.isPresent() && !legacyProfile.orElseThrow().matches(video.field("codec_name"),
+                video.field("pix_fmt"), audioTrack.map(track -> track.field("codec_name")))) {
+            throw new UnsupportedSourceException("The video codec, picture format or audio track is outside the "
+                    + "qualified archive profile for this container.");
+        }
         var camera = output ? FfmpegCameraTracks.metadata(video, container, cameraTracks)
                 : FfmpegCameraTracks.sourceMetadata(input, video, container, cameraTracks);
-        return new Tracks(video, Optional.ofNullable(audio), matroska, camera, List.copyOf(attachments));
+        String containerStart = container == null ? "" : container.field("start_time");
+        return new Tracks(video, audioTrack, containerName.startsWith("matroska"), legacyProfile, containerStart,
+                camera, List.copyOf(attachments));
     }
 
     private static UnsupportedSourceException unsupportedTrack(Row row) {
@@ -327,24 +340,31 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         };
     }
 
-    private static FrameComparison compareFrames(Path originalReport, Path candidate, Path directory, Row original,
+    private static FrameComparison compareFrames(Path originalReport, Path candidate, Path directory, Tracks source,
                                                  Row converted, boolean lutApplied)
             throws IOException, InterruptedException {
+        Row original = source.video();
         Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
         BigDecimal sourceTimeBase = timeBase(original);
         BigDecimal candidateTimeBase = timeBase(converted);
         BigDecimal tolerance = tolerance(sourceTimeBase, candidateTimeBase);
-        boolean implicitLimitedRange = "h264".equals(original.field("codec_name"));
+        boolean implicitLimitedRange = usesImplicitLimitedRange(source);
+        BigDecimal period = framePeriod(original);
+        var legacyTiming = LegacyVideoTiming.read(source, sourceTimeBase, period);
+        var fallbackFrameDuration = legacyTiming.flatMap(LegacyVideoTiming::fallbackFrameDuration);
         try (var originals = new ProbeRows(originalReport, "frame");
              var conversions = new ProbeRows(convertedReport, "frame")) {
             long frames = 0;
             BigDecimal sourceOrigin = BigDecimal.ZERO;
+            BigDecimal sourceEnd = BigDecimal.ZERO;
             BigDecimal candidateOrigin = BigDecimal.ZERO;
             for (;;) {
                 Row before = originals.next();
                 Row after = conversions.next();
                 if (before == null || after == null) {
-                    return before == null && after == null && frames > 0
+                    boolean complete = legacyTiming.isEmpty()
+                            || legacyTiming.orElseThrow().covers(sourceOrigin, sourceEnd, tolerance);
+                    return before == null && after == null && frames > 0 && complete
                             ? new Alignment(frames, sourceOrigin, candidateOrigin)
                             : new FrameMismatch(MediaCheck.TIMELINE);
                 }
@@ -361,12 +381,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                         || !outputColor(before, implicitLimitedRange, lutApplied).equals(color(after, implicitLimitedRange))) {
                     return new FrameMismatch(MediaCheck.COLOR);
                 }
+                BigDecimal sourceDuration = frameDuration(before, sourceTimeBase, fallbackFrameDuration);
+                BigDecimal sourceOffset = sourcePts.subtract(sourceOrigin);
+                boolean constantLegacyCadence = legacyTiming.isEmpty()
+                        || (close(sourceOffset, period.multiply(BigDecimal.valueOf(frames)), tolerance)
+                        && close(sourceDuration, period, tolerance));
                 if (!progressiveFrame(before) || !progressiveFrame(after)
-                        || !close(sourcePts.subtract(sourceOrigin), candidatePts.subtract(candidateOrigin), tolerance)
-                        || !close(time(positiveDuration(before), sourceTimeBase),
+                        || !constantLegacyCadence || !close(sourceOffset, candidatePts.subtract(candidateOrigin), tolerance)
+                        || !close(sourceDuration,
                                 time(positiveDuration(after), candidateTimeBase), tolerance)) {
                     return new FrameMismatch(MediaCheck.TIMELINE);
                 }
+                sourceEnd = sourcePts.add(sourceDuration);
                 frames++;
             }
         } catch (IOException failure) {
@@ -471,11 +497,15 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     }
 
     private static PictureColor color(Row row, boolean implicitLimitedRange) {
-        // H.264 Annex E infers limited range when video_full_range_flag is absent.
         String range = FfmpegPictureFormat.effectiveRange(row.field("pix_fmt"), row.field("color_range"), implicitLimitedRange);
         return new PictureColor(FfmpegPictureFormat.normalizedPixels(row.field("pix_fmt")), range,
                 row.field("color_space"), row.field("color_transfer"),
                 row.field("color_primaries"), row.field("chroma_location"));
+    }
+
+    private static boolean usesImplicitLimitedRange(Tracks tracks) {
+        // H.264 Annex E and FFmpeg's qualified legacy YUV decoders use limited range when unspecified.
+        return "h264".equals(tracks.video().field("codec_name")) || tracks.legacyProfile().isPresent();
     }
 
     private static PictureColor outputColor(Row original, boolean implicitLimitedRange, boolean lutApplied) {
@@ -514,6 +544,18 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return duration;
     }
 
+    private static BigDecimal frameDuration(Row frame, BigDecimal timeBase, Optional<BigDecimal> fallback)
+            throws IOException {
+        if (fallback.isPresent() && frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty()) {
+            return fallback.orElseThrow();
+        }
+        return time(positiveDuration(frame), timeBase);
+    }
+
+    private static BigDecimal framePeriod(Row stream) throws IOException {
+        return BigDecimal.ONE.divide(ratio(stream.field("r_frame_rate"), "source frame rate"), MathContext.DECIMAL128);
+    }
+
     private static BigDecimal ratio(String value, String name) throws IOException {
         String[] parts = value.split("/", -1);
         try {
@@ -550,8 +592,35 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }
 
-    private record Tracks(Row video, Optional<Row> audio, boolean matroska, FfmpegCameraTracks.Metadata camera,
-                          List<Row> attachments) { }
+    private record Tracks(Row video, Optional<Row> audio, boolean matroska, Optional<LegacyVideoProfile> legacyProfile,
+                          String containerStart, FfmpegCameraTracks.Metadata camera, List<Row> attachments) { }
+
+    private record LegacyVideoTiming(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {
+        private static Optional<LegacyVideoTiming> read(Tracks source, BigDecimal timeBase, BigDecimal period)
+                throws UnsupportedSourceException {
+            if (source.legacyProfile().isEmpty()) {
+                return Optional.empty();
+            }
+            try {
+                boolean asf = source.legacyProfile().orElseThrow() == LegacyVideoProfile.ASF_WMV2;
+                BigDecimal start = time(source.video().number("start_pts"), timeBase);
+                // FFmpeg exposes ASF's presentation duration against the container clock, even for an offset track.
+                BigDecimal origin = asf ? new BigDecimal(source.containerStart()) : start;
+                BigDecimal end = origin.add(time(source.video().number("duration_ts"), timeBase));
+                if (end.compareTo(start) > 0) {
+                    return Optional.of(new LegacyVideoTiming(start, end, asf ? Optional.of(period) : Optional.empty()));
+                }
+            } catch (IOException | NumberFormatException missingTimeline) {
+                // Archive sources need a declared interval to verify that decoding did not silently stop early.
+            }
+            throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
+                    "Archive video verification requires a valid declared timeline.");
+        }
+
+        private boolean covers(BigDecimal observedStart, BigDecimal observedEnd, BigDecimal tolerance) {
+            return close(start, observedStart, tolerance) && close(end, observedEnd, tolerance);
+        }
+    }
 
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount) { }
 

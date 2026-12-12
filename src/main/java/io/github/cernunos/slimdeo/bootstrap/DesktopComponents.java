@@ -21,6 +21,7 @@ import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPassagePreview;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
+import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
@@ -39,8 +40,8 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
         var store = stateDirectory.map(LocalBatchStore::new).orElseGet(LocalBatchStore::new);
         var batches = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, store,
                 new LocalDesktopFiles());
-        return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files), batches, new FfmpegPassagePreview(),
-                new AnalyzeAv1Batch(converter, files));
+        return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files, new FfprobeDiscovery()), batches,
+                new FfmpegPassagePreview(), new AnalyzeAv1Batch(converter, files));
     }
 
     record DesktopPower(KeepAwake keepAwake, boolean mayDeferLock) {

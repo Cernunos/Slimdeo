@@ -4,6 +4,8 @@
 
 Slimdeo est une application de bureau libre de compression vidéo. La lecture des vidéos, leur conversion et les mesures de qualité s’effectuent sur ton ordinateur. Toutes ces fonctions sont disponibles hors ligne.
 
+La recherche facultative par contenu lit un échantillon de 4 Mio au maximum dans chaque fichier candidat. Slimdeo le place dans un fichier temporaire local le temps du sondage, puis le retire. Un arrêt brutal du programme peut laisser ce fichier dans le dossier temporaire du système.
+
 Slimdeo enregistre localement le lot en cours, les rapports archivés et le journal technique des essais. Le lot et ses rapports contiennent les chemins des fichiers que tu as sélectionnés, leurs empreintes, les réglages et les résultats. Le journal contient des caractéristiques techniques et les mesures de conversion. Tu choisis si tu veux en exporter une copie CSV. L’export exclut les chemins et les empreintes des fichiers.
 
 Slimdeo enregistre sur ton ordinateur tes choix de langue et de maintien de l’ordinateur éveillé. **Aide → Effacer toutes les données locales…** efface aussi ces préférences.
@@ -17,6 +19,8 @@ Les demandes concernant Slimdeo peuvent être adressées au mainteneur depuis le
 ## English
 
 Slimdeo is a free and open-source desktop application for video compression. Video decoding, conversion and quality measurements take place on your computer. These features are available offline.
+
+The optional content search reads a sample of up to 4 MiB from each candidate file. Slimdeo puts it in a local temporary file while the probe runs, then removes it. Terminating the application abruptly can leave that file in the operating system’s temporary folder.
 
 Slimdeo stores the current batch, archived reports and the attempt journal on your computer. Batches and their reports include the paths and fingerprints of the files you select, settings and results. The journal includes technical media properties and conversion measurements. You can choose to export a CSV copy of it. The export excludes file paths and fingerprints.
 

@@ -100,13 +100,15 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
-        var format = FfmpegPictureFormat.read(source, workDirectory);
+        var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
+        var format = sourcePicture.picture();
         // Change the recipe version when its encoding options or picture preparation change.
         if (format.isTenBit422()) {
             String id = format.isUhd422() ? "libaom-av1-422-uhd-v1" : "libaom-av1-422-v1";
             return new Recipe(OptionalInt.of(aomSpeed(format)), Optional.of(id));
         }
-        String id = "svt-av1-420-lp" + format.encodingParallelism() + "-v1";
+        String id = "svt-av1-420-lp" + format.encodingParallelism()
+                + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "") + "-v1";
         return new Recipe(preset(), Optional.of(id));
     }
 
@@ -148,7 +150,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal weightedScore = BigDecimal.ZERO;
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
-                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false, null);
+                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false,
+                            false, null);
                     var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT, format);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
@@ -207,15 +210,16 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     public void encode(Path source, Path candidate, int crf, AudioMode audioMode, VideoTreatment treatment,
                        LongConsumer encodedFrames) throws IOException, InterruptedException {
         Path workDirectory = candidate.toAbsolutePath().getParent();
-        var format = FfmpegPictureFormat.read(source, workDirectory);
+        var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
+        var format = sourcePicture.picture();
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         Duration timeout = format.isUhd422() ? UHD_422_ENCODE_TIMEOUT : ENCODE_TIMEOUT;
-        encode(source, candidate, crf, audioMode, timeout, format, lut, true, encodedFrames);
+        encode(source, candidate, crf, audioMode, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
                                FfmpegPictureFormat format, Optional<FfmpegLut> lut, boolean includeCameraTracks,
-                               LongConsumer encodedFrames)
+                               boolean usesDemuxerClock, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
             throw new IllegalArgumentException("Expected an AV1 CRF between 1 and 63");
@@ -230,6 +234,9 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         command.addAll(List.of("-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"));
+        if (usesDemuxerClock) {
+            command.addAll(List.of("-enc_time_base:v", "demux"));
+        }
         addEncodingOptions(command, format, crf);
         addPictureOptions(command, format, lut);
         command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));

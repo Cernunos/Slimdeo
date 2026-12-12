@@ -40,6 +40,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
@@ -201,6 +202,20 @@ final class Messages {
 
     String batchProblem(BatchPlan.Problem problem) {
         return text("batch.problem." + problem.name());
+    }
+
+    String importSummary(ImportResult result) {
+        var lines = new ArrayList<String>();
+        if (result.discovery().unavailable()) {
+            lines.add(text("batch.import.contentUnavailable"));
+        }
+        if (result.discovery().limited()) {
+            lines.add(text("batch.import.contentLimited"));
+        }
+        if (!result.issues().isEmpty()) {
+            lines.add(format("batch.import.skipped", result.issues().size()));
+        }
+        return String.join("\n", lines);
     }
 
     String analysisSummary(List<Estimate> estimates) {

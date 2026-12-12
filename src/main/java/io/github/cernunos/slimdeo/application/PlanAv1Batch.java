@@ -24,9 +24,15 @@ import io.github.cernunos.slimdeo.domain.Av1OutputNaming;
 /** Builds the preview without creating directories or opening an encoder. */
 public final class PlanAv1Batch {
     private final BatchFiles files;
+    private final VideoContentProbe contentProbe;
 
     public PlanAv1Batch(BatchFiles files) {
+        this(files, ignored -> new VideoContentProbe.Observation(VideoContentProbe.Result.UNAVAILABLE, false));
+    }
+
+    public PlanAv1Batch(BatchFiles files, VideoContentProbe contentProbe) {
         this.files = files;
+        this.contentProbe = contentProbe;
     }
 
     public boolean isImportDirectory(Path input) throws IOException {
@@ -42,9 +48,14 @@ public final class PlanAv1Batch {
         Set<Path> excludedOutputRoots = outputRoot.map(Set::of).orElseGet(Set::of);
         Set<Path> excluded = request.excludedSources().stream().map(PlanAv1Batch::absolute)
                 .collect(Collectors.toUnmodifiableSet());
+        var content = request.contentSearch() ? Optional.of(new ContentSearch(contentProbe)) : Optional.<ContentSearch>empty();
         var sources = new ArrayList<Source>();
         for (Path file : request.files()) {
-            sources.add(new Source(absolute(file), Optional.empty()));
+            Path source = absolute(file);
+            if (content.isPresent() && !excluded.contains(source)) {
+                content.orElseThrow().inspect(source, true);
+            }
+            sources.add(new Source(source, Optional.empty()));
         }
         var issues = new ArrayList<ScanIssue>();
         var imported = new ScanProgress(0, 0, 0);
@@ -53,7 +64,13 @@ public final class PlanAv1Batch {
             Path directory = absolute(folder.directory());
             ScanProgress previous = imported;
             var scan = files.scan(directory, folder.recursive(), excludedOutputRoots,
-                    progress -> onProgress.accept(previous.plus(progress)));
+                    progress -> onProgress.accept(previous.plus(progress)), path -> {
+                        if (content.isEmpty()) {
+                            return BatchFiles.hasVideoExtension(path);
+                        }
+                        Path source = absolute(path);
+                        return !excluded.contains(source) && content.orElseThrow().inspect(source, false);
+                    });
             imported = previous.plus(scan.progress());
             issues.addAll(scan.issues());
             for (Path file : scan.sources()) {
@@ -81,7 +98,8 @@ public final class PlanAv1Batch {
                 }
             }
             var options = request.rowOptions().getOrDefault(source.path(), BatchRequest.RowOptions.INHERITED);
-            Entry entry = preview(source, request, outputRoot, validSuffix, template, options, entries.size() + 1);
+            var problem = content.flatMap(search -> search.problem(source.path()));
+            Entry entry = preview(source, request, outputRoot, validSuffix, template, options, entries.size() + 1, problem);
             if (!options.isInherited()) {
                 entry = entry.withRecipe(options.resolveRecipe(request.defaultRecipe()));
             }
@@ -89,7 +107,7 @@ public final class PlanAv1Batch {
                 FileIdentity identity = entry.sourceIdentity().orElseThrow();
                 boolean newPath = distinctPaths.add(identity.canonicalPath());
                 boolean newFile = identity.fileKey().map(distinctKeys::add).orElse(true);
-                if (!newPath || !newFile) {
+                if ((!newPath || !newFile) && problem.isEmpty()) {
                     entry = entry.withProblem(Problem.DUPLICATE_SOURCE);
                 }
             }
@@ -97,15 +115,19 @@ public final class PlanAv1Batch {
         }
         markDestinationConflicts(entries);
         checkCancelled();
-        return new ImportResult(new BatchPlan(entries), issues, request.defaultRecipe());
+        return new ImportResult(new BatchPlan(entries), issues, request.defaultRecipe(),
+                content.map(ContentSearch::report).orElse(ContentDiscovery.OFF));
     }
 
     private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix,
                           Optional<Av1OutputNaming.Template> template, BatchRequest.RowOptions options,
-                          int index) {
+                          int index, Optional<Problem> contentProblem) {
         Optional<FileIdentity> sourceIdentity = readIdentity(source.path());
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
+        }
+        if (contentProblem.isPresent()) {
+            return blocked(source, sourceIdentity, contentProblem.orElseThrow());
         }
         var rowSuffix = options.suffix();
         if (rowSuffix.isEmpty() && request.nameTemplate().isPresent() && template.isEmpty()) {
@@ -207,9 +229,19 @@ public final class PlanAv1Batch {
     }
 
     /** Keeps import diagnostics with the draft preview, outside the persisted conversion plan. */
-    public record ImportResult(BatchPlan plan, List<ScanIssue> issues, BatchRecipe defaultRecipe) {
+    public record ImportResult(BatchPlan plan, List<ScanIssue> issues, BatchRecipe defaultRecipe,
+                               ContentDiscovery discovery) {
         public ImportResult {
             issues = List.copyOf(issues);
+        }
+    }
+
+    public record ContentDiscovery(boolean enabled, Set<Path> recognized, int probesStarted,
+                                   boolean limited, boolean unavailable) {
+        private static final ContentDiscovery OFF = new ContentDiscovery(false, Set.of(), 0, false, false);
+
+        public ContentDiscovery {
+            recognized = Set.copyOf(recognized);
         }
     }
 }

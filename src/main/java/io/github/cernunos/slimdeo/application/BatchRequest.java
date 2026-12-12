@@ -14,7 +14,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
                            boolean preserveStructure, String suffix, Set<Path> excludedSources,
                            Optional<String> nameTemplate, BatchRecipe defaultRecipe, Set<InputOccurrence> excludedOccurrences,
-                           Map<Path, RowOptions> rowOptions) {
+                           Map<Path, RowOptions> rowOptions, boolean contentSearch) {
     public static final String DEFAULT_SUFFIX = Av1OutputNaming.DEFAULT_SUFFIX;
     public static final List<String> NAME_TOKENS = Av1OutputNaming.NAME_TOKENS;
 
@@ -26,6 +26,19 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
         rowOptions = Map.copyOf(rowOptions);
         Objects.requireNonNull(nameTemplate);
         Objects.requireNonNull(defaultRecipe);
+    }
+
+    public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
+                        boolean preserveStructure, String suffix, Set<Path> excludedSources,
+                        Optional<String> nameTemplate, BatchRecipe defaultRecipe, Set<InputOccurrence> excludedOccurrences,
+                        Map<Path, RowOptions> rowOptions) {
+        this(files, folders, outputDirectory, preserveStructure, suffix, excludedSources, nameTemplate,
+                defaultRecipe, excludedOccurrences, rowOptions, false);
+    }
+
+    public BatchRequest withContentSearch(boolean enabled) {
+        return new BatchRequest(files, folders, outputDirectory, preserveStructure, suffix, excludedSources,
+                nameTemplate, defaultRecipe, excludedOccurrences, rowOptions, enabled);
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,

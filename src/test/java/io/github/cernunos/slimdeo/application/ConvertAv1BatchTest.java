@@ -177,7 +177,7 @@ class ConvertAv1BatchTest {
 
         @Override
         public ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
-                               Consumer<ScanProgress> onProgress) {
+                               Consumer<ScanProgress> onProgress, CandidateSelector selector) {
             throw new AssertionError("Running a frozen plan must not scan for more files");
         }
 

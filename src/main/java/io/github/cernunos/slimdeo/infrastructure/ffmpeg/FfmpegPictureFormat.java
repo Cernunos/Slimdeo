@@ -22,16 +22,35 @@ record FfmpegPictureFormat(String pixels, String range, String chromaLocation, i
     private static final Set<String> CHROMA_LOCATIONS = Set.of("left", "center", "topleft", "top", "bottomleft", "bottom");
 
     static FfmpegPictureFormat read(Path source, Path directory) throws IOException, InterruptedException {
+        return readSource(source, directory).picture();
+    }
+
+    static Source readSource(Path source, Path directory) throws IOException, InterruptedException {
         String metadata = MediaCommands.run(directory, List.of(
                 "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-select_streams", "V:0", "-show_entries", "stream=pix_fmt,color_range,chroma_location,width,height",
+                "-select_streams", "V:0", "-show_entries", "stream=pix_fmt,color_range,chroma_location,width,height:format=format_name",
                 "-of", "xml", "-i", source.toAbsolutePath().toString()), Duration.ofMinutes(2));
-        try (var rows = new ProbeRows(metadata, "stream")) {
-            Row video = rows.next();
+        try (var rows = new ProbeRows(metadata, "stream", "format")) {
+            Row video = null;
+            String container = "";
+            for (Row row; (row = rows.next()) != null; ) {
+                if ("stream".equals(row.name())) {
+                    video = row;
+                } else {
+                    container = row.field("format_name");
+                }
+            }
             if (video == null) {
                 throw new UnsupportedSourceException(Reason.NO_VIDEO, "The input has no video track.");
             }
-            return from(video).requireSupported();
+            return new Source(from(video).requireSupported(), container);
+        }
+    }
+
+    record Source(FfmpegPictureFormat picture, String container) {
+        boolean usesDemuxerClock() {
+            // ASF audio can place the first video frame between two ticks of the nominal video cadence.
+            return "asf".equals(container);
         }
     }
 

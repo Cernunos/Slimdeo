@@ -26,7 +26,7 @@ public final class AnalyzeAv1Batch {
     }
 
     public static boolean canAnalyze(Entry entry) {
-        return entry.sourceIdentity().isPresent() && !entry.problem().equals(Optional.of(Problem.DUPLICATE_SOURCE));
+        return entry.sourceIdentity().isPresent() && entry.problem().filter(Problem::preventsSourceAnalysis).isEmpty();
     }
 
     public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Integer> progress)
