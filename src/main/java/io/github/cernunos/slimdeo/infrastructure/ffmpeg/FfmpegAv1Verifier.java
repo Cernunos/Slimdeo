@@ -47,6 +47,10 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
             + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
 
+    public static boolean supportsSourceTransfer(String transfer) {
+        return SDR_TRANSFERS.contains(transfer) || LOG_TRANSFERS.contains(transfer);
+    }
+
     @Override
     public Duration validateSource(Path source, Path workDirectory) throws IOException, InterruptedException {
         return validateSource(source, workDirectory, AudioMode.COPY);
@@ -94,8 +98,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         FfmpegAv1Encoder.requireAvailable(format, workDirectory);
         boolean lutApplied = treatment.lut().isPresent();
         String transfer = video.field("color_transfer");
-        boolean explicitLog = LOG_TRANSFERS.contains(transfer) && (tracks.camera().declaresSLog3() || lutApplied);
-        if (!SDR_TRANSFERS.contains(transfer) && !explicitLog) {
+        boolean logWithoutContext = LOG_TRANSFERS.contains(transfer) && !lutApplied && !tracks.camera().declaresSLog3();
+        if (!supportsSourceTransfer(transfer) || logWithoutContext) {
             throw new UnsupportedSourceException(Reason.UNSUPPORTED_COLOR_TRANSFER,
                     "The input declares a transfer characteristic outside the qualified SDR or S-Log3 profile.");
         }

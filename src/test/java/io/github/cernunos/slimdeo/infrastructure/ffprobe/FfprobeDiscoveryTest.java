@@ -104,6 +104,56 @@ class FfprobeDiscoveryTest {
 
     @Test
     @EnabledIfSystemProperty(named = "media.integration", matches = "true")
+    void identifiesUnsupportedPixelsInARenamedMp4() throws Exception {
+        Path source = directory.resolve("vidéo 4-4-4.data");
+        ffmpeg(source, List.of("-f", "lavfi", "-i", "testsrc2=size=128x96:rate=25", "-t", "2",
+                "-c:v", "libx264", "-pix_fmt", "yuv444p", "-f", "mp4"));
+
+        assertEquals(new Observation(Result.UNQUALIFIED, true), probe.probe(source));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "media.integration", matches = "true")
+    void identifiesUnsupportedHdrTransferInARenamedMp4() throws Exception {
+        Path source = directory.resolve("vidéo PQ.data");
+        ffmpeg(source, List.of("-f", "lavfi", "-i", "testsrc2=size=128x96:rate=25", "-t", "2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p10le",
+                "-x264-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc", "-f", "mp4"));
+
+        assertEquals(new Observation(Result.UNQUALIFIED, true), probe.probe(source));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "media.integration", matches = "true")
+    void identifiesSubtitlesAndChaptersInRenamedMatroskaVideos() throws Exception {
+        Path video = video("video.mp4", "mpeg4", "mp4");
+        Path subtitles = Files.writeString(directory.resolve("subtitles.srt"),
+                "1\n00:00:00,000 --> 00:00:01,000\nSubtitle\n");
+        Path chapters = Files.writeString(directory.resolve("chapters.ffmeta"),
+                ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Chapter\n");
+        Path withSubtitles = directory.resolve("vidéo sous-titrée");
+        Path withChapters = directory.resolve("vidéo avec chapitre");
+        ffmpeg(withSubtitles, List.of("-i", video.toString(), "-i", subtitles.toString(),
+                "-map", "0:v", "-map", "1:s", "-c", "copy", "-f", "matroska"));
+        ffmpeg(withChapters, List.of("-i", video.toString(), "-f", "ffmetadata", "-i", chapters.toString(),
+                "-map_chapters", "1", "-c", "copy", "-f", "matroska"));
+
+        assertEquals(new Observation(Result.UNQUALIFIED, true), probe.probe(withSubtitles));
+        assertEquals(new Observation(Result.UNQUALIFIED, true), probe.probe(withChapters));
+    }
+
+    @Test
+    void retainsQualifiedCameraDataTracksInTheSearch() {
+        assertEquals(Result.VIDEO, FfprobeDiscovery.classify("""
+                stream|codec_name=h264|codec_type=video|width=128|height=96|pix_fmt=yuv422p10le|nb_read_packets=1
+                stream|codec_type=data|codec_tag_string=tmcd
+                stream|codec_type=data|codec_tag_string=rtmd
+                format|format_name=mov,mp4,m4a,3gp,3g2,mj2
+                """));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "media.integration", matches = "true")
     void doesNotTreatAnAudioCoverAsATimedVideoTrack() throws Exception {
         Path audio = directory.resolve("audio avec pochette.mp4");
         ffmpeg(audio, List.of("-f", "lavfi", "-i", "sine=frequency=370:sample_rate=44100",

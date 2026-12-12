@@ -5,7 +5,7 @@
 | État dans l’aperçu | Ce qu’il indique |
 | --- | --- |
 | **Vidéo reconnue** | Le sondage a identifié une piste vidéo à partir du contenu. Slimdeo vérifie la source et la sortie intégrales avant toute publication. |
-| **Profil non qualifié** | Une piste vidéo a été identifiée et sa combinaison de conteneur, de codec ou de pistes demande une autre qualification. |
+| **Profil non qualifié** | Une piste vidéo a été identifiée. Le sondage a relevé une caractéristique hors du périmètre, par exemple un codec d’archive différent, du 4:4:4, du HDR PQ, des sous-titres ou des chapitres. |
 | **Fichier illisible** | Le média attendu est inaccessible, son en-tête ne correspond pas au périmètre ou les octets lus en entier ne donnent pas un rapport exploitable. |
 | **Vidéo non vérifiée** | Le sondage est non concluant, par exemple si les données nécessaires se trouvent après la limite de lecture. Pour essayer une conversion d’un fichier que tu connais, désactive la recherche par contenu et ajoute ce fichier directement. Les contrôles complets s’appliquent au lancement. |
 | **Aucune vidéo** | Aucun flux vidéo animé éligible au sondage n’a été observé. Une pochette audio ou une vignette ne compte pas comme vidéo. |
@@ -47,7 +47,7 @@ Chaque conversion mesure les 50 images et applique une cible de 97. Les deux jeu
 
 Sur `60b79bc`, la racine d’essai contenait deux dossiers et cinq vidéos vérifiées avec ffprobe. Le parcours de `LocalBatchFiles` n’a retourné que le MP4 au nom conventionnel. L’assertion qui attendait aussi le H.264 sans extension, le H.264 nommé `.dat`, l’AVI MPEG-4 Part 2 et le WMV2 échouait. Le moteur de la même révision refusait les deux nouveaux conteneurs à sa liste d’entrées autorisées.
 
-1. Préparer cette racine et un dossier imbriqué avec un lien, un dossier de travail Slimdeo et le dossier de sortie. Lancer l’aperçu rapide puis l’aperçu avec **Chercher par contenu**. Ajouter un MP4 tronqué, un document ou une playlist portant une extension vidéo, une piste audio avec pochette et un ASF à codec WMV hors profil. Vérifier les lignes trouvées, leur état et les exclusions. La CI Windows exerce les contraintes de jonction du parcours de fichiers.
+1. Préparer cette racine et un dossier imbriqué avec un lien, un dossier de travail Slimdeo et le dossier de sortie. Lancer l’aperçu rapide puis l’aperçu avec **Chercher par contenu**. Ajouter un MP4 tronqué, un document ou une playlist portant une extension vidéo, une piste audio avec pochette et un ASF à codec WMV hors profil. Exercer des MP4 renommés en 4:4:4 ou HDR PQ, un MKV avec sous-titre et un MKV avec chapitres. Vérifier les lignes trouvées, leur état et les exclusions. La CI Windows exerce les contraintes de jonction du parcours de fichiers.
 2. À 760 × 660, activer la recherche au clavier, lancer l’aperçu, sélectionner une ligne reconnue puis une ligne bloquée et lire leur détail. Exercer l’arrêt et le retour du focus. Répéter avec les libellés longs, puis vérifier les douze catalogues.
 3. Qualifier les sorties à la cible 97. La sortie complète doit être plus petite et passer le VMAF intégral ainsi que les contrôles des caractéristiques. Vérifier les empreintes des fichiers protégés. Fermer puis reprendre un lot sauvegardé et constater que ses lignes, ses réglages et son ordre approuvés restent utilisables. Rejouer aussi les tests qui lisent les anciens schémas.
 

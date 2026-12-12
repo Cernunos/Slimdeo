@@ -12,7 +12,7 @@ import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** FFmpeg's representation of the sample layout and color properties needed by its filters and encoders. */
-record FfmpegPictureFormat(String pixels, String range, String chromaLocation, int width, int height) {
+public record FfmpegPictureFormat(String pixels, String range, String chromaLocation, int width, int height) {
     private static final String FULL_RANGE_ALIAS = "yuvj420p";
     private static final String TEN_BIT_PIXELS = "yuv420p10le";
     private static final String TEN_BIT_422_PIXELS = "yuv422p10le";
@@ -59,8 +59,12 @@ record FfmpegPictureFormat(String pixels, String range, String chromaLocation, i
                 Math.toIntExact(video.number("width")), Math.toIntExact(video.number("height")));
     }
 
+    public static boolean supportsPixelFormat(String pixels) {
+        return SUPPORTED_PIXELS.contains(pixels);
+    }
+
     FfmpegPictureFormat requireSupported() throws UnsupportedSourceException {
-        if (!SUPPORTED_PIXELS.contains(pixels)) {
+        if (!supportsPixelFormat(pixels)) {
             throw UnsupportedSourceException.forPixelFormat(pixels);
         }
         if (usesFullRangeAlias() && !"pc".equals(declaredRange())) {

@@ -27,6 +27,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import io.github.cernunos.slimdeo.application.VideoContentProbe;
 import io.github.cernunos.slimdeo.domain.LegacyVideoProfile;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCameraTracks;
+import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPictureFormat;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalPaths;
 
@@ -42,8 +45,9 @@ public final class FfprobeDiscovery implements VideoContentProbe {
     private static final Set<String> MOV_BOXES = Set.of("ftyp", "moov", "mdat");
     private static final Set<String> MOV_PADDING = Set.of("free", "skip", "wide");
     private static final String DEMUXERS = "avi,asf,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2";
-    private static final String REPORT_FIELDS = "stream=codec_type,codec_name,width,height,field_order,pix_fmt,"
-            + "nb_read_packets:stream_disposition=attached_pic,timed_thumbnails,still_image:format=format_name";
+    private static final String REPORT_FIELDS = "stream=codec_type,codec_name,codec_tag_string,width,height,field_order,pix_fmt,"
+            + "color_transfer,nb_read_packets:stream_disposition=attached_pic,timed_thumbnails,still_image"
+            + ":chapter=id:format=format_name";
 
     // Keep at most one process alive even when one scan is cancelled while another starts.
     private final Semaphore permit = new Semaphore(1);
@@ -230,11 +234,14 @@ public final class FfprobeDiscovery implements VideoContentProbe {
     static Result classify(String report) {
         var streams = new ArrayList<Map<String, String>>();
         String format = "";
+        boolean chapters = false;
         for (String line : report.split("\\R")) {
             if (line.startsWith("stream|")) {
                 streams.add(fields(line));
             } else if (line.startsWith("format|")) {
                 format = fields(line).getOrDefault("format_name", "");
+            } else if (line.startsWith("chapter|")) {
+                chapters = true;
             }
         }
         if (format.isBlank() || streams.isEmpty()) {
@@ -245,7 +252,8 @@ public final class FfprobeDiscovery implements VideoContentProbe {
             return Result.NOT_VIDEO;
         }
         var audioTracks = streams.stream().filter(stream -> "audio".equals(stream.get("codec_type"))).toList();
-        if (videos.size() != 1 || audioTracks.size() > 1) {
+        if (videos.size() != 1 || audioTracks.size() > 1 || chapters
+                || !streams.stream().allMatch(FfprobeDiscovery::supportedTrack)) {
             return Result.UNQUALIFIED;
         }
         var video = videos.getFirst();
@@ -253,9 +261,17 @@ public final class FfprobeDiscovery implements VideoContentProbe {
             return Result.INCONCLUSIVE;
         }
         String codec = video.getOrDefault("codec_name", "");
+        String pixels = video.getOrDefault("pix_fmt", "");
         String fieldOrder = video.getOrDefault("field_order", "unknown");
         if (codec.isBlank() || !positive(video.get("width")) || !positive(video.get("height"))
                 || !("progressive".equals(fieldOrder) || "unknown".equals(fieldOrder))) {
+            return Result.UNQUALIFIED;
+        }
+        if (pixels.isEmpty()) {
+            return Result.INCONCLUSIVE;
+        }
+        if (!FfmpegPictureFormat.supportsPixelFormat(pixels)
+                || !FfmpegAv1Verifier.supportsSourceTransfer(declaredTransfer(video))) {
             return Result.UNQUALIFIED;
         }
         var legacyProfile = LegacyVideoProfile.forContainer(format);
@@ -264,7 +280,7 @@ public final class FfprobeDiscovery implements VideoContentProbe {
         }
         var audioCodec = audioTracks.stream().map(audio -> audio.getOrDefault("codec_name", "")).findFirst();
         boolean qualified = streams.size() == audioTracks.size() + 1
-                && legacyProfile.orElseThrow().matches(codec, video.getOrDefault("pix_fmt", ""), audioCodec);
+                && legacyProfile.orElseThrow().matches(codec, pixels, audioCodec);
         return qualified ? Result.VIDEO : Result.UNQUALIFIED;
     }
 
@@ -283,6 +299,19 @@ public final class FfprobeDiscovery implements VideoContentProbe {
         return "video".equals(stream.get("codec_type")) && !"1".equals(stream.get("disposition:attached_pic"))
                 && !"1".equals(stream.get("disposition:timed_thumbnails"))
                 && !"1".equals(stream.get("disposition:still_image"));
+    }
+
+    private static boolean supportedTrack(Map<String, String> stream) {
+        String type = stream.getOrDefault("codec_type", "");
+        return timedVideo(stream) || "audio".equals(type)
+                || FfmpegCameraTracks.supportsSourceDataTrack(type, stream.getOrDefault("codec_tag_string", ""));
+    }
+
+    private static String declaredTransfer(Map<String, String> video) {
+        return switch (video.getOrDefault("color_transfer", "")) {
+            case "N/A", "unknown", "unspecified" -> "";
+            case String transfer -> transfer;
+        };
     }
 
     private static boolean positive(String value) {

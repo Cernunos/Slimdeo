@@ -27,7 +27,7 @@ import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Preserves camera data that has no native Matroska track as a checked archival attachment. */
-final class FfmpegCameraTracks {
+public final class FfmpegCameraTracks {
     private static final Duration METADATA_TIMEOUT = Duration.ofMinutes(2);
     private static final Duration DATA_TIMEOUT = Duration.ofHours(2);
     private static final Pattern SMPTE_START = Pattern.compile("[0-9]{2}:[0-5][0-9]:[0-5][0-9][:;][0-9]{2}");
@@ -63,8 +63,11 @@ final class FfmpegCameraTracks {
     }
 
     static boolean supportedTrack(Row row) {
-        return "data".equals(row.field("codec_type"))
-                && SUPPORTED_TAGS.contains(row.field("codec_tag_string"));
+        return supportsSourceDataTrack(row.field("codec_type"), row.field("codec_tag_string"));
+    }
+
+    public static boolean supportsSourceDataTrack(String type, String codecTag) {
+        return "data".equals(type) && SUPPORTED_TAGS.contains(codecTag);
     }
 
     static boolean knownAttachment(Row row) {
