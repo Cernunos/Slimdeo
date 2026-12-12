@@ -18,15 +18,15 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
-import javafx.stage.Stage;
+import javafx.stage.Window;
 import io.github.cernunos.slimdeo.application.PassagePreview.Comparison;
 import io.github.cernunos.slimdeo.application.PassageReport;
 
 final class PassageDialog {
-    private final Stage owner;
+    private final Window owner;
     private final Messages messages;
 
-    PassageDialog(Stage owner, Messages messages) {
+    PassageDialog(Window owner, Messages messages) {
         this.owner = owner;
         this.messages = messages;
     }

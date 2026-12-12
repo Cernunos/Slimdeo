@@ -14,6 +14,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
 import org.junit.jupiter.api.Test;
@@ -122,6 +123,31 @@ class DurableAv1BatchTest {
         restarted.resume(recovered.id(), update -> { });
         assertEquals(1, fixture.encoder.encodes);
         assertEquals("verified", Files.readString(fixture.output));
+    }
+
+    @Test
+    void archivesTheVerifiedOutputAfterACutBeforeThePublishedVerdictWasSaved() throws Exception {
+        var fixture = new Fixture();
+        assertThrows(StopProcess.class, () -> fixture.controller(Cut.AFTER_LINK)
+                .start(fixture.plan, 97, update -> { }));
+        UUID id;
+        try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
+            var active = locked.load().orElseThrow();
+            assertEquals(Phase.PREPARED, active.rows().getFirst().phase());
+            id = active.id();
+        }
+
+        var restarted = fixture.controller(Cut.NONE);
+        restarted.archive(id);
+
+        assertTrue(restarted.restore().isEmpty());
+        var archived = restarted.restoreArchived(id);
+        assertFalse(archived.resumable());
+        assertEquals(State.PUBLISHED, archived.updates().getFirst().state());
+        assertEquals(Optional.of(PublishedOutputStatus.MATCHES), archived.updates().getFirst().outputStatus());
+        assertEquals("verified", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals(1, fixture.encoder.encodes);
     }
 
     @Test
@@ -326,7 +352,7 @@ class DurableAv1BatchTest {
     }
 
     @Test
-    void doesNotAllowAReplacementOfAnUnfinishedPlanOrDiscardOfADifferentPlan() throws Exception {
+    void doesNotAllowAReplacementOfAnUnfinishedPlanOrArchiveOfADifferentPlan() throws Exception {
         var fixture = new Fixture();
         var firstRun = fixture.controller(Cut.BEFORE_LINK);
         assertThrows(StopProcess.class, () -> firstRun.start(fixture.plan, 97, update -> { }));
@@ -335,10 +361,11 @@ class DurableAv1BatchTest {
 
         var unfinished = assertThrows(BatchStoreException.class, () -> restarted.start(fixture.plan, 95, update -> { }));
         assertEquals(BatchStoreException.Reason.UNFINISHED, unfinished.reason());
-        assertThrows(BatchStoreException.class, () -> restarted.discard(java.util.UUID.randomUUID()));
+        assertThrows(BatchStoreException.class, () -> restarted.archive(UUID.randomUUID()));
         assertEquals(recovered.id(), restarted.restore().orElseThrow().id());
-        restarted.discard(recovered.id());
+        restarted.archive(recovered.id());
         assertTrue(restarted.restore().isEmpty());
+        assertEquals(recovered.id(), restarted.restoreArchived(recovered.id()).id());
         assertEquals("original bytes", Files.readString(fixture.source));
     }
 

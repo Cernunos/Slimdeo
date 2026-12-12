@@ -9,6 +9,10 @@ import java.text.DecimalFormatSymbols;
 import java.text.MessageFormat;
 import java.text.NumberFormat;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -21,7 +25,9 @@ import io.github.cernunos.slimdeo.application.AttemptHistory.Report;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
+import io.github.cernunos.slimdeo.application.BatchActionException;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
+import io.github.cernunos.slimdeo.application.BatchHistory;
 import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
@@ -315,10 +321,58 @@ final class Messages {
     }
 
     String savedBatchSettings(Snapshot snapshot) {
+        return batchSettings("batch.saved", snapshot);
+    }
+
+    String archivedBatchSettings(Snapshot snapshot) {
+        return batchSettings("batch.history.saved", snapshot);
+    }
+
+    private String batchSettings(String key, Snapshot snapshot) {
         String rendering = snapshot.videoTreatment().lut()
                 .map(lut -> format("batch.rendering.savedLut", lut.path().getFileName()))
                 .orElseGet(() -> text("batch.rendering.savedOriginal"));
-        return format("batch.saved", snapshot.targetVmaf(), audioMode(snapshot.audioMode()), rendering);
+        return format(key, snapshot.targetVmaf(), audioMode(snapshot.audioMode()), rendering);
+    }
+
+    String archiveDate(Instant instant) {
+        return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+                .withLocale(locale).withZone(ZoneId.systemDefault()).format(instant);
+    }
+
+    String archivedVideos(BatchHistory.Entry entry) {
+        return switch (entry.rowCount()) {
+            case 0 -> text("batch.history.noVideos");
+            case 1 -> entry.firstSourceName();
+            default -> format("batch.history.videoCount", entry.firstSourceName(), entry.rowCount());
+        };
+    }
+
+    String archiveLabel(BatchHistory.Entry entry) {
+        return format("batch.history.label", archiveDate(entry.archivedAt()), archivedVideos(entry));
+    }
+
+    String archivedDecisions(BatchHistory.Entry entry) {
+        var counts = new ArrayList<String>();
+        for (var outcome : BatchHistoryFilter.values()) {
+            int count = outcome.count(entry);
+            if (outcome != BatchHistoryFilter.ALL && count > 0) {
+                counts.add(format("batch.results.outcome." + outcome.name(), count));
+            }
+        }
+        return String.join(" · ", counts);
+    }
+
+    String batchActionError(Throwable error) {
+        if (error instanceof BatchActionException failure) {
+            return text("batch.action.error." + failure.reason().name());
+        }
+        return error instanceof BatchStoreException ? queueError(error) : text("batch.action.error.unexpected");
+    }
+
+    String batchHistoryError(Throwable error) {
+        return error instanceof BatchStoreException failure && failure.reason() == BatchStoreException.Reason.CHANGED
+                ? text("batch.history.changed") : batchActionError(error);
     }
 
     String lutError(Throwable error) {

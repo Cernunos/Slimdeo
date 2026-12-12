@@ -26,7 +26,7 @@ Use [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) to download 
 
 Open Slimdeo after installing and add your videos. The app uses its private media tools and converts offline. **Help → About** shows the media engine version and diagnostic details. The beta release page links to its qualification run and publishes the checksums and corresponding media source archives alongside the installers.
 
-Before removing Slimdeo, you can clear its recorded queue and journal from **Attempt journal**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
+Before removing Slimdeo, you can clear its recorded batches and journal from **Help → Clear all local data**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. Packaging and upgrade checks are described in [qualification](docs/qualification.md).
 
 ## Current development build
 
@@ -60,7 +60,11 @@ Slimdeo saves the approved batch, including its target, exact output paths and r
 
 On reopening, Slimdeo checks whether published files still match their recorded fingerprints. A missing, changed or inaccessible file keeps its original conversion report. Select **Refresh status** after reconnecting a drive or returning a file to its original location.
 
-The local history records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal → Export technical log (CSV)** exports this history to UTF-8 without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. You can also clear the local recorded batch and history from that menu. Your media and separate CSV exports remain on disk.
+Use **Actions** on a selected row to open its source or verified output, show the output folder or copy an approved path. To retry files that need attention, select the rows and choose **Prepare retry**. Slimdeo opens a new preview with the recorded settings and suggests the editable suffix `-av1-2`. Review the paths and adjust the suffix or destination if a name is taken, then start the conversion.
+
+Open **Batch history** to find previous reports by file name or outcome. Starting a new batch archives the previous report. An archived report shows its original decisions and rechecks the files when you open it. A retry links to the report it came from. You can remove an individual archived report from the history.
+
+The attempt journal records sampled and full-video attempts separately, with actual tool versions, settings, elapsed time and the evidence available for each attempt. **Attempt journal → Export technical log (CSV)** exports this history to UTF-8 without source or destination paths or fingerprints. An empty journal displays a status message. Choose an export location on a volume that supports hard links, such as NTFS or ext4. The **Attempt journal** menu can clear only the technical journal. Clearing all local data is a separate action in **Help**. Your media and separate CSV exports remain on disk.
 
 **Attempt journal → Observed settings** shows how many distinct source files were measured across their full duration for each recorded setting, how many qualify at the displayed VMAF target and the median size reduction for the qualifying results. The view separates source profiles, audio policies, encoder recipes, tool versions and VMAF models. It uses full measurements from the original rendering with recorded recipe provenance. Earlier journal entries remain available in the CSV. Different settings may have been measured on different files. The view leaves automatic setting selection to the existing converter.
 

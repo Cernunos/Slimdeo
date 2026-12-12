@@ -43,6 +43,23 @@ class PlanAv1BatchTest {
         assertEquals(Optional.of(Problem.DUPLICATE_SOURCE), plan.entries().getLast().problem());
     }
 
+    @Test
+    void removingAnOverlappingImportRetainsTheReadyOccurrenceAndRecalculatesIndexes() throws Exception {
+        Path first = createFile("vacances/Les Pyrénées.mov");
+        Path second = createFile("autre/Le lac.webm");
+        var imports = List.of(new Folder(first.getParent(), false), new Folder(second.getParent(), false));
+        var removed = Set.of(new BatchRequest.InputOccurrence(first, 2));
+        var request = new BatchRequest(List.of(first), imports, Optional.empty(), false, "-av1", Set.of(),
+                Optional.of("{index}-{nom}"), 95, removed);
+
+        var plan = planner.plan(request);
+
+        assertEquals(2, plan.readyCount());
+        assertEquals(List.of(first, second), plan.entries().stream().map(Entry::source).toList());
+        assertEquals(List.of("1-Les Pyrénées.mkv", "2-Le lac.mkv"),
+                plan.entries().stream().map(entry -> entry.destination().orElseThrow().getFileName().toString()).toList());
+    }
+
     @ParameterizedTest
     @CsvSource({"Vidéo, VIDÉO", "κόσμος, κόσμοσ"})
     void flagsDestinationCollisionsWithoutChoosingAnAutomaticWinner(String firstName, String secondName) throws Exception {

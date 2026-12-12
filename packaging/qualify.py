@@ -467,11 +467,14 @@ def upgrade_cycle(desktop, installer, previous, image, work):
                    (camera, work / "4-2-2-AV1.mkv", work / "4-2-2-report.txt"),
                    (lut_source, work / "LUT-AV1.mkv", work / "LUT-report.txt"))
     qualified_formats = {full_range: FULL_RANGE_VIDEO, camera: PROFESSIONAL_VIDEO, lut_source: PROFESSIONAL_VIDEO}
+    archived_ids = set()
     for input_file, output, report in conversions:
         receipt = convert(desktop, launcher, state, input_file, output, report, previous=True,
                           expected_video=qualified_formats.get(input_file), lut=lut if input_file == lut_source else None)
         check((receipt["batchResumed"] == "true") == (input_file == source),
               "Expected the previous batch to resume and each other sample to start a new batch")
+        if receipt["batchResumed"] == "false":
+            archived_ids.add(receipt["previousBatch"])
         if input_file == camera:
             verify_camera_timecode(ffmpeg, ffprobe, camera, output)
         elif input_file == lut_source:
@@ -486,6 +489,11 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append("The 10-bit AV1 output retains the original full signal range and BT.709 color specifications.")
     lines.append("The 4:2:2 conversion retains 10 bits, is encoded as AV1 Professional and archives the timecode track.")
     lines.append("The installed tool applies the selected test LUT and verifies the transformed result.")
+    check(len(archived_ids) == len(conversions) - 1
+          and {file.stem.removeprefix("archive-") for file in state.glob("archive-*.properties")} == archived_ids
+          and {file.stem.removeprefix("report-") for file in state.glob("report-*.properties")} == archived_ids,
+          "The installed app did not preserve each previous batch in its history")
+    lines.append(f"The installed app retained {len(archived_ids)} previous batches after starting new ones.")
     preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
     preserved[lut] = digest(lut)
 

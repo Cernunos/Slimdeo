@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package io.github.cernunos.slimdeo.exposition.javafx;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Consumer;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.Tooltip;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.util.StringConverter;
+import io.github.cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
+
+/** Result actions follow the selected plan identities whenever the table is sorted or filtered. */
+final class BatchResultControls {
+    private final BatchTable rows;
+    private final ChoiceBox<Optional<Outcome>> filter = new ChoiceBox<>();
+    private final MenuButton actions = new MenuButton();
+    private final MenuItem source = new MenuItem();
+    private final MenuItem open = new MenuItem();
+    private final MenuItem folder = new MenuItem();
+    private final MenuItem copySource = new MenuItem();
+    private final MenuItem copyOutput = new MenuItem();
+    private final MenuItem retry = new MenuItem();
+    private final Button compare = new Button();
+    private final HBox bar;
+
+    BatchResultControls(Messages messages, BatchTable rows, Consumer<UUID> openSource, Consumer<UUID> openOutput,
+                        Consumer<UUID> showFolder, Consumer<List<UUID>> prepareRetry, Runnable comparePassage,
+                        Consumer<Boolean> clipboardFeedback) {
+        this.rows = rows;
+        var choices = new ArrayList<Optional<Outcome>>();
+        choices.add(Optional.empty());
+        for (var outcome : Outcome.values()) {
+            choices.add(Optional.of(outcome));
+        }
+        filter.getItems().setAll(choices);
+        filter.setId("batch-result-filter");
+        filter.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Optional<Outcome> value) {
+                return value == null ? "" : messages.text("batch.filter." + value.map(Outcome::name).orElse("ALL"));
+            }
+
+            @Override
+            public Optional<Outcome> fromString(String value) {
+                throw new UnsupportedOperationException("The choice is read-only");
+            }
+        });
+        filter.getSelectionModel().selectFirst();
+        filter.valueProperty().addListener((property, previous, next) -> rows.filter(next == null ? Optional.empty() : next));
+        var filterLabel = new Label(messages.text("batch.filter.label"));
+        filterLabel.setLabelFor(filter);
+
+        source.setId("batch-result-source");
+        source.setText(messages.text("batch.action.source"));
+        source.setOnAction(event -> primarySelection().map(BatchTable.SelectedRow::id).ifPresent(openSource));
+        open.setId("batch-result-open");
+        open.setText(messages.text("batch.action.open"));
+        open.setOnAction(event -> primarySelection().map(BatchTable.SelectedRow::id).ifPresent(openOutput));
+        folder.setId("batch-result-folder");
+        folder.setText(messages.text("batch.action.folder"));
+        folder.setOnAction(event -> primarySelection().map(BatchTable.SelectedRow::id).ifPresent(showFolder));
+        copySource.setId("batch-result-copy-source");
+        copySource.setText(messages.text("batch.action.copySource"));
+        copySource.setOnAction(event -> primarySelection().ifPresent(row ->
+                clipboardFeedback.accept(copy(row.entry().source()))));
+        copyOutput.setId("batch-result-copy-output");
+        copyOutput.setText(messages.text("batch.action.copyOutput"));
+        copyOutput.setOnAction(event -> primarySelection().flatMap(row -> row.entry().destination()).ifPresent(path ->
+                clipboardFeedback.accept(copy(path))));
+        retry.setId("batch-result-retry");
+        retry.setText(messages.text("batch.action.retry"));
+        retry.setOnAction(event -> prepareRetry.accept(rows.selectedResults().stream()
+                .map(BatchTable.SelectedRow::id).toList()));
+
+        actions.setText(messages.text("batch.action.menu"));
+        actions.setId("batch-result-actions");
+        actions.setAccessibleText(messages.text("batch.action.help"));
+        actions.setTooltip(new Tooltip(messages.text("batch.action.help")));
+        actions.getItems().setAll(open, source, folder, new SeparatorMenuItem(), copySource, copyOutput,
+                new SeparatorMenuItem(), retry);
+
+        compare.setId("batch-compare-passage");
+        compare.setText(messages.text("passage.compare"));
+        compare.setAccessibleHelp(messages.text("passage.compareHelp"));
+        compare.setOnAction(event -> comparePassage.run());
+        var spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        bar = new HBox(8, filterLabel, filter, spacer, actions, compare);
+        bar.setId("batch-result-controls");
+        bar.setAlignment(Pos.CENTER_LEFT);
+    }
+
+    HBox control() {
+        return bar;
+    }
+
+    Button compareButton() {
+        return compare;
+    }
+
+    void resetFilter() {
+        filter.getSelectionModel().selectFirst();
+    }
+
+    void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo) {
+        var selected = rows.selectedResults();
+        var primary = primarySelection();
+        source.setDisable(busy || primary.isEmpty());
+        open.setDisable(busy || primary.filter(row -> row.outcome() == Outcome.SAVED).isEmpty());
+        folder.setDisable(busy || primary.filter(row -> row.entry().destination().isPresent()).isEmpty());
+        copySource.setDisable(busy || primary.isEmpty());
+        copyOutput.setDisable(busy || primary.flatMap(row -> row.entry().destination()).isEmpty());
+        retry.setDisable(busy || !allowsRetry || selected.isEmpty()
+                || selected.stream().anyMatch(row -> !retryable(row.outcome())));
+        actions.setDisable(source.isDisable() && retry.isDisable());
+        filter.setDisable(busy);
+        compare.setVisible(!treatsVideo);
+        compare.setManaged(!treatsVideo);
+        compare.setDisable(busy || treatsVideo || rows.selectedPassage().isEmpty());
+    }
+
+    private Optional<BatchTable.SelectedRow> primarySelection() {
+        var selection = rows.selectedResults();
+        return selection.size() == 1 ? Optional.of(selection.getFirst()) : Optional.empty();
+    }
+
+    private static boolean copy(Path path) {
+        var content = new ClipboardContent();
+        content.putString(path.toString());
+        return Clipboard.getSystemClipboard().setContent(content);
+    }
+
+    private static boolean retryable(Outcome outcome) {
+        return switch (outcome) {
+            case MISSING, REPLACED, REJECTED, CONFLICT, FAILED, INCOMPLETE, BLOCKED -> true;
+            case SAVED, UNAVAILABLE, UNVERIFIED -> false;
+        };
+    }
+}

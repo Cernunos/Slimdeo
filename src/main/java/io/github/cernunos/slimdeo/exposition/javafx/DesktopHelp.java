@@ -7,6 +7,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
@@ -31,14 +32,18 @@ final class DesktopHelp {
         this.dialogs = dialogs;
     }
 
-    MenuButton menu(Runnable showAbout) {
+    MenuButton menu(Runnable showAbout, Runnable purgeData) {
         var quality = new MenuItem(explain("help.quality", QUALITY_HELP));
         quality.setOnAction(event -> showQuality());
         var keyboard = new MenuItem(messages.text("help.keyboard"));
         keyboard.setOnAction(event -> dialogs.showReport("help.keyboard", keyboardHelp()));
         var about = new MenuItem(messages.text("help.about"));
         about.setOnAction(event -> showAbout.run());
-        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about);
+        var purge = new MenuItem(messages.text("batch.data.purge"));
+        purge.setId("batch-purge-all");
+        purge.setOnAction(event -> purgeData.run());
+        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about,
+                new SeparatorMenuItem(), purge);
         menu.setId("desktop-help");
         return menu;
     }

@@ -33,7 +33,12 @@ import io.github.cernunos.slimdeo.application.VideoTreatment;
 /** Explicit, versioned encoding of the approved paths and their durable states. */
 final class BatchStateCodec {
     static final int MAX_ROWS = 50_000;
+    // Older plans at the 64 MiB limit acquire an explicit UUID per row when saved again.
+    static final int MAX_SNAPSHOT_BYTES = 72 * 1024 * 1024;
+    static final int MAX_ROW_BYTES = 64 * 1024;
+    private static final String IDENTIFIED_ROWS = "4";
     private static final String LUT_SNAPSHOT = "3";
+    private static final String APPLY_LUT = "batch.applyLut";
     private static final String LUT_PATH = "batch.lut.path";
     private static final String LUT_SHA256 = "batch.lut.sha256";
 
@@ -49,18 +54,20 @@ final class BatchStateCodec {
             throw new IOException("The batch exceeds the supported number of rows");
         }
         Properties data = newDocument();
+        put(data, "schema", IDENTIFIED_ROWS);
         put(data, "batch.id", batch.id());
         put(data, "batch.generation", snapshot.generation());
         put(data, "batch.target", batch.targetVmaf());
         put(data, "batch.audio", batch.audioMode());
+        put(data, APPLY_LUT, batch.videoTreatment().lut().isPresent());
+        putOptional(data, "batch.retryOf", batch.retryOf());
         batch.videoTreatment().lut().ifPresent(lut -> {
-            // A version without LUT support must refuse the plan rather than resume it with different colors.
-            put(data, "schema", LUT_SNAPSHOT);
             put(data, LUT_PATH, lut.path());
             put(data, LUT_SHA256, lut.sha256());
         });
         put(data, "batch.rows", batch.rows().size());
         for (int index = 0; index < batch.rows().size(); index++) {
+            put(data, index + ".entry.id", batch.rowIds().get(index));
             writeEntry(data, index + ".entry.", batch.plan().entries().get(index));
             writeRow(data, index + ".row.", batch.rows().get(index));
         }
@@ -68,28 +75,36 @@ final class BatchStateCodec {
     }
 
     static Snapshot decodeSnapshot(Properties data) throws IOException {
-        boolean usesLut = LUT_SNAPSHOT.equals(data.getProperty("schema"));
-        if (!usesLut) {
+        String schema = data.getProperty("schema");
+        boolean identifiedRows = IDENTIFIED_ROWS.equals(schema);
+        boolean legacyLut = LUT_SNAPSHOT.equals(schema);
+        if (!identifiedRows && !legacyLut) {
             requireSchema(data);
         }
         try {
             UUID id = UUID.fromString(required(data, "batch.id"));
             UUID generation = UUID.fromString(required(data, "batch.generation"));
             int target = integer(data, "batch.target");
-            AudioMode audio = "1".equals(data.getProperty("schema"))
+            AudioMode audio = "1".equals(schema)
                     ? AudioMode.COPY : AudioMode.valueOf(required(data, "batch.audio"));
-            VideoTreatment treatment = readTreatment(data, usesLut);
+            VideoTreatment treatment = readTreatment(data, identifiedRows ? booleanValue(data, APPLY_LUT) : legacyLut);
             int count = integer(data, "batch.rows");
             if (count < 0 || count > MAX_ROWS) {
                 throw new IllegalArgumentException("Invalid row count");
             }
             var entries = new ArrayList<Entry>(count);
             var rows = new ArrayList<StoredRow>(count);
+            var rowIds = identifiedRows ? new ArrayList<UUID>(count) : StoredBatch.legacyRowIds(id, count);
             for (int index = 0; index < count; index++) {
                 entries.add(readEntry(data, index + ".entry."));
                 rows.add(readRow(data, index + ".row."));
+                if (identifiedRows) {
+                    rowIds.add(UUID.fromString(required(data, index + ".entry.id")));
+                }
             }
-            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio, treatment));
+            var retryOf = identifiedRows ? optional(data, "batch.retryOf", UUID::fromString) : Optional.<UUID>empty();
+            return new Snapshot(generation, new StoredBatch(id, target, new BatchPlan(entries), rows, audio,
+                    treatment, rowIds, retryOf));
         } catch (IllegalArgumentException | DateTimeException malformed) {
             throw new IOException("Invalid batch snapshot", malformed);
         }
@@ -106,19 +121,28 @@ final class BatchStateCodec {
         return VideoTreatment.PRESERVE;
     }
 
-    static Properties encodeRow(UUID id, int index, StoredRow row) {
+    static Properties encodeRow(UUID id, int index, UUID rowId, StoredRow row) {
         Properties data = newDocument();
+        put(data, "schema", IDENTIFIED_ROWS);
         put(data, "batch.id", id);
         put(data, "row.index", index);
+        put(data, "row.id", rowId);
         writeRow(data, "row.", row);
         return data;
     }
 
-    static StoredRow decodeRow(Properties data, UUID id, int index) throws IOException {
-        requireSchema(data);
+    static StoredRow decodeRow(Properties data, UUID id, int index, UUID rowId) throws IOException {
+        boolean identifiedRow = IDENTIFIED_ROWS.equals(data.getProperty("schema"));
+        if (!identifiedRow) {
+            requireSchema(data);
+        }
         try {
             if (!id.equals(UUID.fromString(required(data, "batch.id"))) || index != integer(data, "row.index")) {
                 throw new IllegalArgumentException("The state does not belong to this row");
+            }
+            if ((identifiedRow || data.containsKey("row.id"))
+                    && !rowId.equals(UUID.fromString(required(data, "row.id")))) {
+                throw new IllegalArgumentException("The state does not match the row's identity");
             }
             return readRow(data, "row.");
         } catch (IllegalArgumentException | DateTimeException malformed) {
