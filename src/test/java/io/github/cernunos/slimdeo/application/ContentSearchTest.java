@@ -98,14 +98,22 @@ class ContentSearchTest {
             file("scan/unknown-" + index + ".dat");
         }
         var standard = file("scan/standard.mkv");
-        var planner = new PlanAv1Batch(new LocalBatchFiles(), path -> new Observation(Result.VIDEO, true));
-        var result = planner.plan(folderRequest().withContentSearch(true), ignored -> { });
+        var calls = new AtomicInteger();
+        var planner = new PlanAv1Batch(new LocalBatchFiles(), path -> {
+            calls.incrementAndGet();
+            return new Observation(Result.VIDEO, true);
+        });
+        var request = folderRequest().withContentSearch(true);
+        var result = planner.plan(request, ignored -> { });
 
         assertEquals(ContentSearch.MAX_PROCESSES, result.discovery().probesStarted());
         assertTrue(result.discovery().limited());
         assertTrue(result.plan().entries().stream().anyMatch(entry -> entry.source().equals(standard) && entry.ready()));
         assertTrue(result.plan().readyCount() >= ContentSearch.MAX_PROCESSES);
         assertTrue(result.plan().readyCount() <= ContentSearch.MAX_PROCESSES + 1);
+        var reused = planner.plan(request, Optional.of(result.inventory()), ignored -> { });
+        assertEquals(result, reused);
+        assertEquals(ContentSearch.MAX_PROCESSES, calls.get());
     }
 
     @Test
@@ -117,12 +125,17 @@ class ContentSearchTest {
             calls.incrementAndGet();
             return new Observation(Result.UNAVAILABLE, false);
         });
-        var result = planner.plan(folderRequest().withContentSearch(true), ignored -> { });
+        var request = folderRequest().withContentSearch(true);
+        var result = planner.plan(request, ignored -> { });
 
         assertEquals(List.of(standard), result.plan().entries().stream().map(Entry::source).toList());
         assertEquals(1, calls.get());
         assertEquals(0, result.discovery().probesStarted());
         assertTrue(result.discovery().unavailable());
+        assertEquals(result, planner.plan(request, Optional.of(result.inventory()), ignored -> { }));
+        assertEquals(1, calls.get());
+        assertTrue(planner.plan(request, ignored -> { }).discovery().unavailable());
+        assertEquals(2, calls.get());
     }
 
     @Test

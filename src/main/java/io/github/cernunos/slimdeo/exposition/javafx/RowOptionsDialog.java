@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -82,21 +83,28 @@ final class RowOptionsDialog {
 
         var rendering = renderingRow(dialog, content, selection, batchRecipe.videoTreatment());
         var folder = folderRow(dialog, content, selection, batchOutput);
-        var suffix = suffixRow(content, selection, batchTemplate, batchSuffix);
+        var naming = namingRow(content, selection, batchTemplate, batchSuffix);
+        Runnable fitDialog = () -> Platform.runLater(() -> {
+            if (dialog.isShowing()) {
+                pane.getScene().getWindow().sizeToScene();
+            }
+        });
+        naming.choice().valueProperty().addListener((property, previous, next) -> fitDialog.run());
+        naming.invalid().addListener((property, previous, next) -> fitDialog.run());
 
         var apply = new ButtonType(messages.text("batch.selection.apply"), ButtonData.OK_DONE);
         var cancel = new ButtonType(messages.text("batch.selection.cancel"), ButtonData.CANCEL_CLOSE);
         pane.getButtonTypes().setAll(apply, cancel);
         var untouched = Bindings.createBooleanBinding(
-                () -> List.of(target, audio, rendering.choice(), folder, suffix.choice()).stream()
+                () -> List.of(target, audio, rendering.choice(), folder, naming.choice()).stream()
                         .allMatch(field -> field.getSelectionModel().getSelectedIndex() == 0),
                 target.valueProperty(), audio.valueProperty(), rendering.choice().valueProperty(),
-                folder.valueProperty(), suffix.choice().valueProperty());
-        pane.lookupButton(apply).disableProperty().bind(untouched.or(suffix.invalid()).or(rendering.busy()));
+                folder.valueProperty(), naming.choice().valueProperty());
+        pane.lookupButton(apply).disableProperty().bind(untouched.or(naming.invalid()).or(rendering.busy()));
         dialog.setOnShown(event -> target.requestFocus());
         dialog.setResultConverter(action -> action == apply ? new RowOptionsEdit(
                 selectedEdit(target), selectedEdit(audio), selectedEdit(rendering.choice()), selectedEdit(folder),
-                selectedEdit(suffix.choice())) : null);
+                naming.suffixEdit(), naming.templateEdit()) : null);
         return dialog.showAndWait();
     }
 
@@ -148,33 +156,56 @@ final class RowOptionsDialog {
         return folder;
     }
 
-    private SuffixControls suffixRow(GridPane content, List<RowOptions> selection, Optional<String> batchTemplate,
+    private NamingControls namingRow(GridPane content, List<RowOptions> selection, Optional<String> batchTemplate,
                                      String batchSuffix) {
         var suffix = new TextField(commonValue(selection, RowOptions::suffix).orElse(batchSuffix));
         suffix.setId("batch-selection-suffix");
         suffix.setMinWidth(80);
         suffix.setPrefColumnCount(12);
-        var suffixMode = this.<String>choice("batch-selection-suffix-mode", List.of(), Function.identity());
+        var template = new TextField(commonValue(selection, RowOptions::nameTemplate)
+                .or(() -> batchTemplate).orElse(BatchSettings.DEFAULT_NAME_TEMPLATE));
+        template.setId("batch-selection-name-template");
+        template.setMinWidth(80);
+
+        var mode = this.<String>choice("batch-selection-suffix-mode", List.of(), Function.identity());
         var customSuffix = new Choice<>(messages.text("batch.selection.customSuffix"),
                 () -> FieldEdit.set(suffix.getText()));
-        suffixMode.getItems().add(customSuffix);
-        suffix.disableProperty().bind(suffixMode.valueProperty().isNotEqualTo(customSuffix));
+        var customTemplate = new Choice<>(messages.text("batch.customName"),
+                () -> FieldEdit.set(template.getText()));
+        mode.getItems().addAll(List.of(customSuffix, customTemplate));
+        var usingSuffix = mode.valueProperty().isEqualTo(customSuffix);
+        var usingTemplate = mode.valueProperty().isEqualTo(customTemplate);
         var suffixInvalid = Bindings.createBooleanBinding(
-                () -> suffixMode.getValue() == customSuffix && !BatchRequest.validSuffix(suffix.getText()),
-                suffixMode.valueProperty(), suffix.textProperty());
-        var invalidSuffix = new Label(messages.text("batch.selection.invalidSuffix"));
-        invalidSuffix.setWrapText(true);
-        invalidSuffix.visibleProperty().bind(suffixInvalid);
-        invalidSuffix.managedProperty().bind(suffixInvalid);
-        suffix.accessibleHelpProperty().bind(Bindings.when(suffixInvalid).then(invalidSuffix.getText()).otherwise(""));
+                () -> usingSuffix.get() && !BatchRequest.validSuffix(suffix.getText()), usingSuffix, suffix.textProperty());
+        var templateInvalid = Bindings.createBooleanBinding(
+                () -> usingTemplate.get() && !BatchRequest.validNameTemplate(template.getText()),
+                usingTemplate, template.textProperty());
+        String suffixError = messages.text("batch.selection.invalidSuffix");
+        String templateError = messages.text("batch.problem.INVALID_NAME_TEMPLATE");
+        var invalid = suffixInvalid.or(templateInvalid);
+        var error = new Label();
+        error.setWrapText(true);
+        error.textProperty().bind(Bindings.when(suffixInvalid).then(suffixError).otherwise(templateError));
+        error.visibleProperty().bind(invalid);
+        error.managedProperty().bind(invalid);
+        suffix.accessibleHelpProperty().bind(Bindings.when(suffixInvalid).then(suffixError).otherwise(""));
+        template.accessibleHelpProperty().bind(Bindings.when(templateInvalid).then(templateError).otherwise(""));
         suffix.setAccessibleText(messages.text("batch.suffix"));
-        suffix.visibleProperty().bind(suffix.disableProperty().not());
-        suffix.managedProperty().bind(suffix.visibleProperty());
-        String defaultSuffix = batchTemplate.map(template -> messages.text("batch.nameTemplate") + " · " + template)
-                .orElse(batchSuffix);
-        addRow(content, 4, "batch.suffix", current(selection, RowOptions::suffix, defaultSuffix, Function.identity()),
-                new VBox(4, suffixMode, suffix, invalidSuffix), suffixMode);
-        return new SuffixControls(suffixMode, suffixInvalid);
+        template.setAccessibleText(messages.text("batch.nameTemplate"));
+        suffix.visibleProperty().bind(usingSuffix);
+        suffix.managedProperty().bind(usingSuffix);
+        var templateInput = BatchSettings.templateInput(messages, template);
+        templateInput.visibleProperty().bind(usingTemplate);
+        templateInput.managedProperty().bind(usingTemplate);
+
+        String templateLabel = messages.text("batch.nameTemplate");
+        Function<String, String> displayTemplate = value -> templateLabel + " · " + value;
+        String defaultNaming = batchTemplate.map(displayTemplate).orElse(batchSuffix);
+        String status = current(selection,
+                options -> options.nameTemplate().map(displayTemplate).or(options::suffix), defaultNaming, Function.identity());
+        addLabelledRow(content, 4, messages.text("batch.suffix") + " / " + templateLabel, status,
+                new VBox(4, mode, suffix, templateInput, error), mode);
+        return new NamingControls(mode, customSuffix, customTemplate, invalid);
     }
 
     private void chooseLut(Dialog<RowOptionsEdit> dialog, ChoiceBox<Choice<VideoTreatment>> look,
@@ -224,7 +255,11 @@ final class RowOptionsDialog {
     }
 
     private void addRow(GridPane content, int index, String key, String status, Node controls, Node focus) {
-        var label = new Label(messages.text(key));
+        addLabelledRow(content, index, messages.text(key), status, controls, focus);
+    }
+
+    private void addLabelledRow(GridPane content, int index, String caption, String status, Node controls, Node focus) {
+        var label = new Label(caption);
         label.setLabelFor(focus);
         label.setWrapText(true);
         var current = new Label(status);
@@ -286,7 +321,15 @@ final class RowOptionsDialog {
     private record RenderingControls(ChoiceBox<Choice<VideoTreatment>> choice, SimpleBooleanProperty busy) {
     }
 
-    private record SuffixControls(ChoiceBox<Choice<String>> choice, BooleanBinding invalid) {
+    private record NamingControls(ChoiceBox<Choice<String>> choice, Choice<String> customSuffix,
+                                  Choice<String> customTemplate, BooleanBinding invalid) {
+        FieldEdit<String> suffixEdit() {
+            return choice.getValue() == customTemplate ? FieldEdit.inherit() : selectedEdit(choice);
+        }
+
+        FieldEdit<String> templateEdit() {
+            return choice.getValue() == customSuffix ? FieldEdit.inherit() : selectedEdit(choice);
+        }
     }
 
     private record Choice<T>(String label, Supplier<FieldEdit<T>> edit) {

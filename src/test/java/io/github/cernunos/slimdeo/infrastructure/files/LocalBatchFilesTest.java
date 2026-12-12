@@ -21,14 +21,18 @@ import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
+import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class LocalBatchFilesTest {
@@ -84,6 +88,14 @@ class LocalBatchFilesTest {
 
             assertEquals(List.of(source), scan.sources());
             assertEquals(List.of(new ScanIssue(inaccessible, ScanIssue.Reason.UNAVAILABLE)), scan.issues());
+
+            var planner = new PlanAv1Batch(files);
+            var request = new BatchRequest(List.of(), List.of(new BatchRequest.Folder(directory, true)),
+                    Optional.empty(), false, "-av1");
+            var initial = planner.plan(request, ignoredProgress -> { });
+            var reuse = planner.plan(request, Optional.of(initial.inventory()), progress -> fail("Unexpected scan"));
+            assertEquals(initial.issues(), reuse.issues());
+            assertEquals(initial.plan(), reuse.plan());
         } finally {
             Files.setPosixFilePermissions(inaccessible, permissions);
         }
@@ -288,6 +300,14 @@ class LocalBatchFilesTest {
             assumeTrue(command.exitValue() == 0, "Directory junctions are unavailable on this volume");
             assertFalse(files.isImportDirectory(junction));
             assertEquals(List.of(), files.scan(sourceDirectory, true, Optional.empty()));
+            var planner = new PlanAv1Batch(files);
+            var folders = List.of(new BatchRequest.Folder(sourceDirectory, true));
+            var initial = planner.plan(new BatchRequest(List.of(), folders, Optional.empty(), false, "-av1"),
+                    ignored -> { });
+            var withJunctionOutput = new BatchRequest(List.of(), folders, Optional.of(junction), false, "-av1");
+            var reused = planner.plan(withJunctionOutput, Optional.of(initial.inventory()), progress -> fail("Unexpected scan"));
+            assertSame(initial.inventory(), reused.inventory());
+            assertTrue(reused.plan().entries().isEmpty());
             assertUnavailable(sourceDirectory, junction.resolve("new folder").resolve("output.mkv"));
             assertEquals(PublishedOutputStatus.UNAVAILABLE,
                     files.inspectPublishedOutput(sourceDirectory, junction.resolve(video.getFileName()),

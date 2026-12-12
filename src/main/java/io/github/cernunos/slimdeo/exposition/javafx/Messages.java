@@ -201,6 +201,9 @@ final class Messages {
     }
 
     String batchProblem(BatchPlan.Problem problem) {
+        if (problem == BatchPlan.Problem.SOURCE_CHANGED) {
+            return text("preflight.SOURCE_CHANGED");
+        }
         return text("batch.problem." + problem.name());
     }
 

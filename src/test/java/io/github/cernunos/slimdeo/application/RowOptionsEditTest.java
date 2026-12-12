@@ -19,6 +19,7 @@ import static io.github.cernunos.slimdeo.application.RowOptionsEdit.FieldEdit.ke
 import static io.github.cernunos.slimdeo.application.RowOptionsEdit.FieldEdit.set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RowOptionsEditTest {
@@ -69,6 +70,44 @@ class RowOptionsEditTest {
         assertEquals(Optional.of(95), options.get(source).targetVmaf());
         assertTrue(new RowOptionsEdit(inherit(), keep(), keep(), keep(), keep()).applyTo(options, List.of(source)));
         assertTrue(options.isEmpty());
+    }
+
+    @Test
+    void settingASelectionNameTemplateReplacesItsSuffixAndCanBeReversed() {
+        var source = root.resolve("vidéo.mp4");
+        var untouched = root.resolve("autre.mp4");
+        var options = new HashMap<>(Map.of(source, new RowOptions(Optional.of(99), Optional.empty(),
+                Optional.empty(), Optional.of(root), Optional.of("-previous")), untouched,
+                new RowOptions(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.of("-untouched"))));
+        var template = new RowOptionsEdit(keep(), keep(), keep(), keep(), keep(), set("{nom}-{cible}-{index}"));
+
+        assertTrue(template.applyTo(options, List.of(source)));
+        assertFalse(template.applyTo(options, List.of(source)));
+        assertEquals(Optional.empty(), options.get(source).suffix());
+        assertEquals(Optional.of("{nom}-{cible}-{index}"), options.get(source).nameTemplate());
+        assertEquals(Optional.of(99), options.get(source).targetVmaf());
+        assertEquals(Optional.of(root), options.get(source).outputDirectory());
+        assertEquals(Optional.of("-untouched"), options.get(untouched).suffix());
+
+        assertTrue(new RowOptionsEdit(keep(), keep(), keep(), keep(), set("-new")).applyTo(options, List.of(source)));
+        assertEquals(Optional.of("-new"), options.get(source).suffix());
+        assertEquals(Optional.empty(), options.get(source).nameTemplate());
+
+        assertTrue(template.applyTo(options, List.of(source)));
+        assertTrue(new RowOptionsEdit(keep(), keep(), keep(), keep(), inherit(), inherit())
+                .applyTo(options, List.of(source)));
+        assertEquals(Optional.empty(), options.get(source).suffix());
+        assertEquals(Optional.empty(), options.get(source).nameTemplate());
+        assertEquals(Optional.of(99), options.get(source).targetVmaf());
+    }
+
+    @Test
+    void aRowCannotSpecifyBothNamingModes() {
+        assertThrows(IllegalArgumentException.class, () -> new RowOptions(Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.of("-new"), Optional.of("{nom}-{cible}")));
+        assertThrows(IllegalArgumentException.class, () -> new RowOptionsEdit(keep(), keep(), keep(), keep(),
+                set("-new"), set("{nom}-{cible}")));
     }
 
     @Test

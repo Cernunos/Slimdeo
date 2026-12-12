@@ -65,6 +65,11 @@ public interface BatchFiles {
     ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
                     Consumer<ScanProgress> onProgress, CandidateSelector selector) throws InterruptedException;
 
+    /** Resolves the output exclusion that can actually affect this folder traversal. */
+    default Optional<Path> scanOutputExclusion(Path directory, boolean recursive, Optional<Path> outputRoot) {
+        return outputRoot.filter(path -> recursive && path.startsWith(directory) && !path.equals(directory));
+    }
+
     default List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot)
             throws InterruptedException {
         return scan(directory, recursive, excludedOutputRoot.map(Set::of).orElseGet(Set::of), ignored -> {}).sources();

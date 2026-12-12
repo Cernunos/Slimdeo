@@ -12,13 +12,23 @@ import io.github.cernunos.slimdeo.application.BatchRequest.RowOptions;
 /** An edit of a draft selection. An untouched field keeps its current explicit value or its inheritance. */
 public record RowOptionsEdit(FieldEdit<Integer> targetVmaf, FieldEdit<AudioMode> audioMode,
                              FieldEdit<VideoTreatment> videoTreatment, FieldEdit<Path> outputDirectory,
-                             FieldEdit<String> suffix) {
+                             FieldEdit<String> suffix, FieldEdit<String> nameTemplate) {
     public RowOptionsEdit {
         Objects.requireNonNull(targetVmaf);
         Objects.requireNonNull(audioMode);
         Objects.requireNonNull(videoTreatment);
         Objects.requireNonNull(outputDirectory);
         Objects.requireNonNull(suffix);
+        Objects.requireNonNull(nameTemplate);
+        if (suffix.override().isPresent() && nameTemplate.override().isPresent()) {
+            throw new IllegalArgumentException("Choose a suffix or a name template for the selection");
+        }
+    }
+
+    public RowOptionsEdit(FieldEdit<Integer> targetVmaf, FieldEdit<AudioMode> audioMode,
+                          FieldEdit<VideoTreatment> videoTreatment, FieldEdit<Path> outputDirectory,
+                          FieldEdit<String> suffix) {
+        this(targetVmaf, audioMode, videoTreatment, outputDirectory, suffix, FieldEdit.keep());
     }
 
     public boolean applyTo(Map<Path, RowOptions> draft, Collection<Path> selected) {
@@ -39,9 +49,13 @@ public record RowOptionsEdit(FieldEdit<Integer> targetVmaf, FieldEdit<AudioMode>
     }
 
     public RowOptions applyTo(RowOptions previous) {
+        Optional<String> resolvedSuffix = nameTemplate.override().isPresent()
+                ? Optional.empty() : suffix.resolve(previous.suffix());
+        Optional<String> resolvedTemplate = suffix.override().isPresent()
+                ? Optional.empty() : nameTemplate.resolve(previous.nameTemplate());
         return new RowOptions(targetVmaf.resolve(previous.targetVmaf()), audioMode.resolve(previous.audioMode()),
                 videoTreatment.resolve(previous.videoTreatment()), outputDirectory.resolve(previous.outputDirectory()),
-                suffix.resolve(previous.suffix()));
+                resolvedSuffix, resolvedTemplate);
     }
 
     public record FieldEdit<T>(boolean changed, Optional<T> override) {

@@ -417,7 +417,8 @@ public final class SlimdeoView {
             schedulePreview(true);
         });
         refresh.setText(messages.text("batch.refresh"));
-        refresh.setOnAction(event -> schedulePreview(true));
+        refresh.setId("batch-refresh");
+        refresh.setOnAction(event -> schedulePreview(true, true));
         editRows.setText(messages.text("batch.selection.edit"));
         editRows.setId("batch-selection-settings");
         editRows.disableProperty().bind(remove.disableProperty());
@@ -637,6 +638,10 @@ public final class SlimdeoView {
     }
 
     private void schedulePreview(boolean clearProblem) {
+        schedulePreview(clearProblem, false);
+    }
+
+    private void schedulePreview(boolean clearProblem, boolean refreshInventory) {
         if (!canEditDraft()) {
             return;
         }
@@ -648,12 +653,12 @@ public final class SlimdeoView {
             importProblem.setText("");
         }
         if (files.isEmpty() && folders.isEmpty()) {
-            draftPreview.cancel();
+            draftPreview.discard();
             rows.clear();
             feedback.setText("");
         } else {
             feedback.setText(messages.text("batch.planning"));
-            draftPreview.schedule(previewRequest());
+            draftPreview.schedule(previewRequest(), refreshInventory);
         }
         refreshActions();
     }
@@ -693,7 +698,7 @@ public final class SlimdeoView {
     }
 
     private void cancelPreview() {
-        draftPreview.cancel();
+        draftPreview.discard();
         rows.clear();
         feedback.setText(messages.text("batch.import.cancelled"));
         refreshActions();
@@ -705,6 +710,7 @@ public final class SlimdeoView {
         var recipe = displayedRecipe;
         var retry = retryDraft;
         displayedPlan = null;
+        draftPreview.discard();
         rows.showSaved(plan, List.of(), List.of(), recipe);
         runBatch(plan, List.of(), (updates, control) -> {
             if (retry == null) {
@@ -907,6 +913,7 @@ public final class SlimdeoView {
         if (!window.isShowing()) {
             return;
         }
+        draftPreview.discard();
         queueAvailable = false;
         feedback.setText(messages.text("batch.restoring"));
         startOperation(background(batch::restore), snapshot -> {
@@ -972,6 +979,7 @@ public final class SlimdeoView {
     }
 
     private void showRetryDraft(RetryDraft retry) {
+        draftPreview.discard();
         savedBehindDraft |= savedBatch != null;
         savedBatch = null;
         retryDraft = retry;

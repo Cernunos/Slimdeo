@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 /** Local volume recipe for recursive import, using the same planner as the desktop. */
 class MeasureContentDiscovery {
@@ -59,7 +60,7 @@ class MeasureContentDiscovery {
         }
         System.out.printf("Médianes rapides %.3f ms, approfondies %.3f ms%n", median(fast), median(deep));
         for (int attempt = 1; attempt <= 3; attempt++) {
-            measureCancellation(planner, request.withContentSearch(true), attempt);
+            measureCancellation(progress -> planner.plan(request.withContentSearch(true), progress), attempt);
         }
     }
 
@@ -114,14 +115,22 @@ class MeasureContentDiscovery {
                 discovery.probesStarted(), discovery.limited(), discovery.unavailable());
     }
 
-    private static void measureCancellation(PlanAv1Batch planner, BatchRequest request, int attempt) throws Exception {
+    @FunctionalInterface
+    interface ScanAction {
+        void scan(Consumer<ScanProgress> progress) throws InterruptedException;
+    }
+
+    record Cancellation(double plannerMillis, double probeMillis) {
+    }
+
+    static Cancellation measureCancellation(ScanAction scan, int attempt) throws Exception {
         var visitedEnough = new CountDownLatch(1);
         var progress = new AtomicReference<ScanProgress>();
         var ended = new AtomicLong();
         var cause = new AtomicReference<Throwable>();
         var worker = Thread.ofPlatform().daemon().start(() -> {
             try {
-                planner.plan(request, update -> {
+                scan.scan(update -> {
                     progress.set(update);
                     if (update.filesVisited() >= CANCEL_AFTER_FILES) {
                         visitedEnough.countDown();
@@ -149,8 +158,10 @@ class MeasureContentDiscovery {
             if (nativeProbe.isAlive()) {
                 throw new AssertionError("Une sonde est restée en cours après l’annulation");
             }
+            var measured = new Cancellation(elapsedMillis(start, ended.get()), Math.max(0, elapsedMillis(start, reapedAt)));
             System.out.printf("Annulation %d %.3f ms, sonde arrêtée en %.3f ms, dernier progrès partiel %s%n",
-                    attempt, elapsedMillis(start, ended.get()), Math.max(0, elapsedMillis(start, reapedAt)), partial);
+                    attempt, measured.plannerMillis(), measured.probeMillis(), partial);
+            return measured;
         } finally {
             worker.interrupt();
         }
