@@ -43,10 +43,12 @@ Le [modèle métier](modele-metier.md) décrit les données et les règles qui c
 
 ## Progression et critères de validation
 
+La [feuille de route](feuille-de-route.md) indique l’état des lots et leurs dépendances. Les critères ci-dessous décrivent les capacités à qualifier.
+
 | Incrément | Critère de validation |
 | --- | --- |
-| Analyse locale | Sélectionner un fichier et afficher les caractéristiques lues dans le rapport XML de `ffprobe`, accessible sur le `PATH`. Signaler un outil absent ou une analyse en échec. Couvrir les cas de lecture et d’erreur par des tests. [Documentation ffprobe](https://ffmpeg.org/ffprobe.html) |
-| Diagnostic AV1 | Interroger le build FFmpeg accessible sur le `PATH` et signaler séparément l’encodeur `libsvtav1` et le filtre `libvmaf`. |
+| Analyse locale | Sélectionner un fichier et afficher les caractéristiques lues dans le rapport XML de `ffprobe`. Les paquets utilisent le couple d’outils embarqués. Le lancement depuis les sources utilise le `PATH`. Signaler un outil absent ou une analyse en échec. [Documentation ffprobe](https://ffmpeg.org/ffprobe.html) |
+| Diagnostic AV1 | Vérifier les versions des outils résolus et la présence de l’encodeur `libsvtav1` et du filtre `libvmaf`. |
 | Conversion AV1 sûre à 95, 97 ou 99 | Convertir un premier profil d’entrée SDR 4:2:0 à cadence constante. Chercher un réglage sur des extraits, puis mesurer l’ensemble du fichier produit et confirmer la présence des pistes attendues. Publier uniquement si la sortie respecte la cible choisie et réduit la taille totale. Tester chaque cible avec de vrais outils sur Windows et Ubuntu. [FFmpeg et SVT-AV1](https://ffmpeg.org/general.html) · [Calcul de VMAF avec FFmpeg](https://github.com/Netflix/vmaf/blob/master/resource/doc/ffmpeg.md) |
 | Aperçu et traitement d’un lot AV1 | Afficher chaque source, destination et motif de blocage. Revalider les chemins approuvés et traiter les lignes prêtes en séquence. Vérifier la répartition des résultats après un refus, une collision et une annulation. |
 | Reprise et journal AV1 | Restaurer le plan et ses résultats. Vérifier une coupure avant et après le lien final, l’identité de la source à la reprise et un conflit concurrent. Exporter les tentatives locales sans chemins ni empreintes. |
