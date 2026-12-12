@@ -59,17 +59,30 @@ class DurableAv1BatchTest {
         var controller = fixture.controller(Cut.NONE);
         var orders = new ArrayList<List<Integer>>();
         var control = new BatchRunControl(orders::add);
-        controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> {
-            if (update.index() == 0 && update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
-                control.movePending(0, Move.LATER);
-                control.movePending(2, Move.EARLIER);
-                control.finishAfterCurrent();
-            }
-        }, control);
+        var acquired = new AtomicInteger();
+        var active = new AtomicInteger();
+        var inhibitor = new KeepAwake(reason -> {
+            acquired.incrementAndGet();
+            assertEquals(1, active.incrementAndGet());
+            return Optional.of(active::decrementAndGet);
+        });
+        inhibitor.during(true, "Slimdeo", () -> {
+            controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> {
+                if (update.index() == 0 && update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                    control.movePending(0, Move.LATER);
+                    control.movePending(2, Move.EARLIER);
+                    control.finishAfterCurrent();
+                    assertEquals(1, active.get());
+                }
+            }, control);
+            return null;
+        }, state -> { });
 
         assertEquals(List.of(List.of(0, 1, 2), List.of(0, 2, 1)), orders);
+        assertEquals(0, active.get());
         var reopened = fixture.controller(Cut.NONE);
         var paused = reopened.restore().orElseThrow();
+        assertEquals(1, acquired.get());
         assertEquals(List.of(State.PUBLISHED, State.NOT_RUN, State.NOT_RUN),
                 paused.updates().stream().map(Update::state).toList());
         assertEquals(List.of(0, 2, 1), paused.executionOrder());
@@ -78,11 +91,17 @@ class DurableAv1BatchTest {
         assertEquals("verified", Files.readString(plan.entries().getFirst().destination().orElseThrow()));
 
         var started = new ArrayList<Integer>();
-        reopened.resume(paused.id(), update -> {
-            if (update.step().orElse(null) == ConvertAv1.Step.VALIDATING) {
-                started.add(update.index());
-            }
-        });
+        inhibitor.during(true, "Slimdeo", () -> {
+            reopened.resume(paused.id(), update -> {
+                if (update.step().orElse(null) == ConvertAv1.Step.VALIDATING) {
+                    assertEquals(1, active.get());
+                    started.add(update.index());
+                }
+            });
+            return null;
+        }, state -> { });
+        assertEquals(2, acquired.get());
+        assertEquals(0, active.get());
         var completed = reopened.restore().orElseThrow();
         assertEquals(List.of(2, 1), started);
         assertEquals(paused.rowIds(), completed.rowIds());

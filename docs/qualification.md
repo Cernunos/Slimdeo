@@ -83,6 +83,10 @@ La recette graphique Linux sous Xvfb a ouvert le comparatif de la mire synthéti
 
 Observer une conversion assez longue pour distinguer l’encodage et la comparaison VMAF. Contrôler que la barre affiche une activité pendant les contrôles sans mesure directe, puis un pourcentage d’images traitées pour la phase mesurée. Vérifier que le compteur reste un nombre de vidéos du lot. Annuler pendant l’encodage et contrôler l’original, l’absence de publication et le retrait des fichiers temporaires.
 
+## Recette du maintien en activité
+
+Vérifier la préférence désactivée au premier lancement, l’état réel pendant l’opération et la libération après tous les modes d’arrêt et de reprise. Relever séparément le cycle de vie du lot, la demande dans l’API système et le comportement physique de la veille. [Recette Windows et Ubuntu](qualification-maintien-activite.md)
+
 ## Recette de l’analyse et des coûts
 
 1. Importer plusieurs vidéos, dont une entrée avec une destination occupée, un format de pixels incompatible et un doublon. Lancer **Analyser le lot**. Vérifier le verdict de chaque ligne dans **Analyse sur extraits** et le conflit dans **État de la sortie**. Vérifier les scores, la taille vidéo estimée hors audio, les coûts ou le format de pixels détecté dans le détail de la ligne. Vérifier les octets des fichiers source et l’absence de création ou de modification au chemin de destination. Modifier le réglage pour effacer les anciens résultats, relancer et exercer l’annulation au clavier.

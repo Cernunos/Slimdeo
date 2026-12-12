@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -57,10 +58,12 @@ import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
+import io.github.cernunos.slimdeo.application.KeepAwake;
 import io.github.cernunos.slimdeo.application.LanguagePreferences;
 import io.github.cernunos.slimdeo.application.PassagePreview;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
+import io.github.cernunos.slimdeo.application.SleepPreference;
 import io.github.cernunos.slimdeo.application.VideoInspector;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
 
@@ -74,6 +77,9 @@ public final class SlimdeoView {
     private final PassagePreview passagePreview;
     private final Messages messages;
     private final LanguagePreferences languagePreferences;
+    private final KeepAwake keepAwake;
+    private final SleepPreference sleepPreference;
+    private final KeepAwakeControls awakeControls;
     private final BatchTable rows;
     private final BatchResults batchResults;
     private final BatchResultControls resultControls;
@@ -135,7 +141,8 @@ public final class SlimdeoView {
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
                        DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
                        boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
-                       Optional<Locale> configuredLanguage) {
+                       Optional<Locale> configuredLanguage, KeepAwake keepAwake, SleepPreference sleepPreference,
+                       boolean keepAwakeEnabled, boolean awakeMayDeferLock) {
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -145,7 +152,10 @@ public final class SlimdeoView {
         this.passagePreview = passagePreview;
         this.languagePreferences = languagePreferences;
         this.configuredLanguage = configuredLanguage;
+        this.keepAwake = keepAwake;
+        this.sleepPreference = sleepPreference;
         messages = new Messages(locale, bundledTools);
+        awakeControls = new KeepAwakeControls(messages, keepAwakeEnabled, awakeMayDeferLock);
         draftPreview = new DraftPreview(planner, messages, this::previewStarted, feedback::setText,
                 this::showPreview, this::previewFailed);
         rows = new BatchTable(messages);
@@ -498,12 +508,33 @@ public final class SlimdeoView {
         reload.setOnAction(event -> loadSavedBatch(""));
         List.of(cancelImport, finishCurrent, cancel, reload, resume, analyze, start)
                 .forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
-        var controls = new FlowPane(10, 6, cancelImport, finishCurrent, cancel, reload, resume, analyze, start);
+        awakeControls.preference().setOnAction(event -> saveSleepPreference());
+        var controls = new FlowPane(10, 6, awakeControls.preference(), cancelImport, finishCurrent, cancel,
+                reload, resume, analyze, start);
         controls.setAlignment(Pos.CENTER_RIGHT);
         phaseProgress.setId("batch-phase-progress");
         phaseProgress.setMaxWidth(Double.MAX_VALUE);
         phaseProgress.setAccessibleText(messages.text("batch.progress.accessible"));
-        return new VBox(6, phaseProgress, feedback, controls);
+        return new VBox(6, phaseProgress, feedback, awakeControls.status(), controls);
+    }
+
+    private void saveSleepPreference() {
+        var preference = awakeControls.preference();
+        boolean enabled = preference.isSelected();
+        boolean restoreFocus = preference.isFocused();
+        startOperation(background(() -> {
+            sleepPreference.save(enabled);
+            return null;
+        }), ignored -> {
+            if (restoreFocus) {
+                preference.requestFocus();
+            }
+        }, failure -> {
+            awakeControls.preferenceUnavailable();
+            if (restoreFocus) {
+                preference.requestFocus();
+            }
+        });
     }
 
     private void installDropTarget() {
@@ -675,6 +706,7 @@ public final class SlimdeoView {
     private void analyzeBatch() {
         BatchPlan plan = displayedPlan;
         var recipe = displayedRecipe;
+        boolean stayAwake = awakeControls.preference().isSelected();
         clearAnalysis();
         runningAnalysis = true;
         phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -685,10 +717,12 @@ public final class SlimdeoView {
         var task = new Task<List<Estimate>>() {
             @Override
             protected List<Estimate> call() throws Exception {
-                return analyzer.analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), index -> {
-                    Path source = plan.entries().get(index).source();
-                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
-                });
+                return duringVideoWork(stayAwake,
+                        () -> analyzer.analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(),
+                                index -> {
+                                    Path source = plan.entries().get(index).source();
+                                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
+                                }));
             }
         };
         task.messageProperty().addListener((property, previous, message) -> {
@@ -727,6 +761,7 @@ public final class SlimdeoView {
     }
 
     private void runBatch(BatchPlan plan, List<Update> previous, BatchRun.Work work) {
+        boolean stayAwake = awakeControls.preference().isSelected();
         runningBatch = true;
         finishRequested = false;
         closeAfterRun = false;
@@ -751,7 +786,10 @@ public final class SlimdeoView {
             refreshQueueControls();
         });
         activeRun = run;
-        startOperation(run.start(work), done -> {
+        startOperation(run.start((updates, control) -> duringVideoWork(stayAwake, () -> {
+            work.run(updates, control);
+            return null;
+        })), done -> {
             if (!finishBatchUi(run, null)) {
                 loadSavedBatch("");
             }
@@ -766,6 +804,15 @@ public final class SlimdeoView {
                 loadSavedBatch(messages.queueError(failure));
             }
         });
+    }
+
+    private <T> T duringVideoWork(boolean stayAwake, KeepAwake.Work<T> work) throws Exception {
+        Thread worker = Thread.currentThread();
+        return keepAwake.during(stayAwake, messages.text("awake.reason"), work, state -> Platform.runLater(() -> {
+            if (operation == worker) {
+                awakeControls.show(state);
+            }
+        }));
     }
 
     private boolean finishBatchUi(BatchRun run, Throwable failure) {
@@ -985,6 +1032,7 @@ public final class SlimdeoView {
             return null;
         }), ignored -> {
             configuredLanguage = Optional.empty();
+            awakeControls.preference().setSelected(false);
             resetDraft();
             importProblem.setText("");
             feedback.setText(messages.text("batch.data.purged"));
@@ -1066,6 +1114,7 @@ public final class SlimdeoView {
         operation = null;
         runningBatch = false;
         runningAnalysis = false;
+        awakeControls.show(KeepAwake.Status.INACTIVE);
         refreshActions();
     }
 
@@ -1074,6 +1123,7 @@ public final class SlimdeoView {
         boolean hasInputs = !files.isEmpty() || !folders.isEmpty();
         boolean drafting = savedBatch == null && !runningBatch;
         boolean reviewing = queueAvailable && savedBatch != null && !runningBatch;
+        awakeControls.preference().setDisable(busy);
         editor.setDisable(busy);
         draftControls.setDisable(!queueAvailable);
         show(draftControls, drafting);

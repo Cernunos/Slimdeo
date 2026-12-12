@@ -6,7 +6,7 @@ Slimdeo est une application de bureau libre de compression vidéo. La lecture de
 
 Slimdeo enregistre localement le lot en cours, les rapports archivés et le journal technique des essais. Le lot et ses rapports contiennent les chemins des fichiers que tu as sélectionnés, leurs empreintes, les réglages et les résultats. Le journal contient des caractéristiques techniques et les mesures de conversion. Tu choisis si tu veux en exporter une copie CSV. L’export exclut les chemins et les empreintes des fichiers.
 
-Si tu choisis une langue dans l’application, Slimdeo enregistre ce choix sur ton ordinateur. **Aide → Effacer toutes les données locales…** efface aussi cette préférence.
+Slimdeo enregistre sur ton ordinateur tes choix de langue et de maintien de l’ordinateur éveillé. **Aide → Effacer toutes les données locales…** efface aussi ces préférences.
 
 Pendant une conversion, un registre privé garde le chemin du dossier de travail et l’identifiant du processus qui l’utilise. Il sert à reconnaître les fichiers temporaires abandonnés après un arrêt brutal.
 
@@ -20,7 +20,7 @@ Slimdeo is a free and open-source desktop application for video compression. Vid
 
 Slimdeo stores the current batch, archived reports and the attempt journal on your computer. Batches and their reports include the paths and fingerprints of the files you select, settings and results. The journal includes technical media properties and conversion measurements. You can choose to export a CSV copy of it. The export excludes file paths and fingerprints.
 
-If you choose a language in the app, Slimdeo saves that choice on your computer. **Help → Clear all local data…** also clears this preference.
+Slimdeo stores your language and keep-awake preferences on your computer. **Help → Clear all local data…** also clears these preferences.
 
 During a conversion, a private registry keeps the staging directory path and the identity of the process using it. Slimdeo uses it to recognize staging files left after an abrupt stop.
 

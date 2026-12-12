@@ -39,9 +39,17 @@ jobs:
       - name: Prepare FFmpeg with SVT-AV1 and VMAF
         uses: ./.github/actions/qualified-ffmpeg
 
+      - name: Prepare the Ubuntu session bus test
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v dbus-run-session >/dev/null || ! /usr/bin/python3 -c 'from gi.repository import Gio, GLib'; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends dbus python3-gi
+          fi
+
       - name: Verify the build and AV1 integration on Ubuntu
         if: runner.os == 'Linux'
-        run: ./mvnw --batch-mode --no-transfer-progress -Dmedia.integration=true -Dav1.integration=true verify
+        run: ./mvnw --batch-mode --no-transfer-progress -Dmedia.integration=true -Dav1.integration=true -Dslimdeo.requireLinuxPowerPeer=true verify
 
       - name: Verify the build and AV1 integration on Windows
         if: runner.os == 'Windows'

@@ -2,7 +2,6 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
-import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalDouble;
@@ -20,7 +19,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 final class BatchRun {
     @FunctionalInterface
     interface Work {
-        void run(Consumer<Update> updates, BatchRunControl control) throws IOException, InterruptedException;
+        void run(Consumer<Update> updates, BatchRunControl control) throws Exception;
     }
 
     record Progress(String text, OptionalDouble fraction) {
@@ -63,7 +62,7 @@ final class BatchRun {
         refresh.start();
         return new Task<>() {
             @Override
-            protected Void call() throws IOException, InterruptedException {
+            protected Void call() throws Exception {
                 work.run(pending::add, control);
                 return null;
             }
