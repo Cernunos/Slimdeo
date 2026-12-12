@@ -147,7 +147,8 @@ class BatchHistoryIntegrationTest {
         restarted.openPublished(archived.id(), row);
         restarted.showDestinationFolder(archived.id(), row);
         assertEquals(List.of(selectedSource.toRealPath(), selectedOutput), desktop.videos);
-        assertEquals(List.of(outputs.toRealPath()), desktop.folders);
+        assertEquals(List.of(selectedOutput.getParent()), desktop.folders);
+        assertTrue(Files.isSameFile(outputs, desktop.folders.getFirst()));
         var passage = restarted.comparePublished(archived.id(), row, (source, output, report, position) -> {
             assertEquals(selectedSource.toRealPath(), source);
             assertEquals(selectedOutput, output);
