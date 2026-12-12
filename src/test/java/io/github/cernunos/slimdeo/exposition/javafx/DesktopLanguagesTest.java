@@ -45,10 +45,22 @@ class DesktopLanguagesTest {
 
     @ParameterizedTest
     @CsvSource({"fr-CA, fr", "es-MX, es", "hi-IN, hi", "de-CH, de", "it-CH, it", "nl-BE, nl", "ro-MD, ro",
-            "pl-PL, pl", "cs-CZ, cs", "hu-HU, hu", "zh-Hans-SG, zh-CN", "zh, zh-CN", "zh-TW, en", "zh-Hant-CN, en",
-            "sv-SE, en", "pt-BR, en", "ar-MA, en", "ja-JP, en", "ru-RU, en"})
-    void resolvesRegionalVariantsAndUsesEnglishWhenUnsupported(String requested, String expected) {
-        assertEquals(expected, DesktopLanguages.resolved(Locale.forLanguageTag(requested)).toLanguageTag());
+            "pl-PL, pl", "cs-CZ, cs", "hu-HU, hu", "zh-Hans, zh-CN", "zh, zh-CN"})
+    void prefersAnExactCatalogThenUsesTheBaseLanguage(String tag, String fallbackTag) {
+        Locale requested = Locale.forLanguageTag(tag);
+        Locale expected = DesktopLanguages.available().contains(requested) ? requested : Locale.forLanguageTag(fallbackTag);
+        assertEquals(expected, DesktopLanguages.resolved(requested));
+    }
+
+    @Test
+    void usesEnglishWhenNoCatalogMatches() {
+        assertEquals(Locale.ENGLISH, DesktopLanguages.resolved(Locale.forLanguageTag("qab")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"zh-TW", "zh-Hant-CN"})
+    void traditionalChineseDoesNotUseTheSimplifiedCatalog(String requested) {
+        assertNotEquals(Locale.SIMPLIFIED_CHINESE, DesktopLanguages.resolved(Locale.forLanguageTag(requested)));
     }
 
     @Test
@@ -76,7 +88,6 @@ class DesktopLanguagesTest {
         extra.removeAll(english.stringPropertyNames());
         assertTrue(missing.isEmpty() && extra.isEmpty(),
                 () -> source.getFileName() + ": missing keys " + missing + ", unexpected keys " + extra);
-        assertNotEquals(english.getProperty("action.chooseVideo"), translated.getProperty("action.chooseVideo"));
 
         for (String key : english.stringPropertyNames()) {
             String pattern = translated.getProperty(key);

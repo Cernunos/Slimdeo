@@ -43,7 +43,7 @@ The progress bar shows the current stage. Encoding and the full-video VMAF compa
 
 After conversion, **Batch results** shows how many outputs are present, unavailable, rejected, in conflict, failed, incomplete or blocked in the preview. The outcome bar shows their proportions. The reported size reduction includes verified outputs that are still present. Select a row to see the current output status, the reason for the original decision and the measurements available.
 
-The folder scan skips links, Slimdeo's temporary folders, and designated output folders inside the imported folder. It shows progress, keeps files found in readable branches and explains exclusions in **Details**. You can cancel the current scan and refresh the preview later. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
+The folder scan skips links, Slimdeo's temporary folders, and designated output folders inside the imported folder. It shows progress, keeps files found in readable branches and explains exclusions under **Show details…**. You can cancel the current scan and refresh the preview later. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
 ## Estimate a batch before conversion
 
