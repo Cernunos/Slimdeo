@@ -63,13 +63,6 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Check out the previous desktop release sources
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 42760167309f6a46489addc68331e4ed89cba510
-          path: _prior
-          persist-credentials: false
-
       - name: Download the Linux media payload
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
@@ -81,14 +74,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fakeroot xauth xvfb
 
-      - name: Build the DEB and the upgrade fixture
+      - name: Download and verify the public DEB upgrade fixture
+        run: |
+          mkdir -p target/beta-prior/installers
+          fixture=target/beta-prior/installers/slimdeo_0.1.6_amd64.deb
+          curl --disable --fail --location --silent --show-error --retry 3 --output "$fixture" \
+            https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/slimdeo_0.1.6_amd64.deb
+          echo "9fec1f67f48460e9932b5bf798695101244235165969e884e58821bcd70d0d13  $fixture" | sha256sum --strict --check
+
+      - name: Build the candidate DEB
         env:
           # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
           MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
         run: |
           python3 -m unittest discover -s packaging -p 'test_package.py'
           python3 packaging/package.py --type deb --media-dir target/private-media/payload --output-dir target/beta-build
-          python3 _prior/packaging/package.py --type deb --output-dir target/beta-prior
 
       - name: Qualify the exact DEB
         run: python3 packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-ubuntu
@@ -118,13 +118,6 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Check out the previous desktop release sources
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 42760167309f6a46489addc68331e4ed89cba510
-          path: _prior
-          persist-credentials: false
-
       - name: Download the Windows media payload
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
@@ -143,14 +136,24 @@ jobs:
           }
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $wixBin -Encoding utf8
 
-      - name: Build the EXE and the upgrade fixture
+      - name: Download and verify the public EXE upgrade fixture
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force target/beta-prior/installers | Out-Null
+          $fixture = 'target/beta-prior/installers/Slimdeo-0.1.6.exe'
+          curl.exe --disable --fail --location --silent --show-error --retry 3 --output $fixture `
+            https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/Slimdeo-0.1.6.exe
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '8f8bea277ee4939fc0d43e9588b95501700cff02636bd78c1aa2d07e843acdfc') {
+            throw 'Unexpected public beta EXE SHA-256.'
+          }
+
+      - name: Build the candidate EXE
         env:
           PYTHONPATH: packaging
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m unittest windows.test_resources
           python packaging/package.py --type exe --media-dir target/private-media/payload --output-dir target/beta-build
-          python _prior/packaging/package.py --type exe --output-dir target/beta-prior
 
       - name: Qualify the exact EXE on Windows x64
         run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-windows

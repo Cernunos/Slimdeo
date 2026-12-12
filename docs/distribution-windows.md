@@ -1,5 +1,27 @@
 # Distribution Windows avec une identité vérifiée
 
+## Installer la bêta publique
+
+Sur **Windows 11 x64**, télécharge `Slimdeo-0.1.6.exe` depuis la bêta officielle GitHub. Le fichier est non signé et SmartScreen peut afficher un avertissement. Pour vérifier le téléchargement, ouvre PowerShell dans son dossier et compare le résultat à la ligne `Slimdeo-0.1.6.exe` du fichier `SHA256SUMS` de la release. [Bêta 0.1.6 et empreintes](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1)
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\Slimdeo-0.1.6.exe
+```
+
+Si Windows et la politique de ton poste autorisent l’exécution, ouvre l’installateur puis lance **Slimdeo** depuis **Démarrer** ou le raccourci Bureau. Java, FFmpeg et ffprobe sont inclus. Pour mettre à jour, ferme Slimdeo puis utilise le paquet d’une version plus récente du même canal. Pour le retirer, ouvre **Paramètres → Applications → Applications installées**. Dans cette bêta, **Journal des essais → Effacer les données locales…** permet d’effacer les données Slimdeo séparément.
+
+Le maintien éveillé arrive dans le code après cette bêta. Les paquets de CI qui l’incluent servent à la qualification. [Matrice des paquets](qualification-distribution.md)
+
+## English
+
+On **Windows 11 x64**, download `Slimdeo-0.1.6.exe` from the official GitHub beta. It is unsigned, so SmartScreen may show a warning. Run `Get-FileHash -Algorithm SHA256 .\Slimdeo-0.1.6.exe` in PowerShell from the download folder and compare the result with the `Slimdeo-0.1.6.exe` line in `SHA256SUMS`. [GitHub beta and checksums](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1)
+
+If Windows and your device policy allow it, run the installer and open **Slimdeo** from **Start** or the desktop shortcut. Java, FFmpeg and ffprobe are included. Close Slimdeo before installing a newer package from the same channel. To uninstall, use **Settings → Apps → Installed apps**. **Attempt journal → Clear local data…** removes this beta’s saved application data separately. The public beta predates the keep-awake option. [Package qualification](qualification-distribution.md)
+
+The public Microsoft Store listing is currently unavailable. To use the Store channel, wait until the listing shows **Slimdeo** by **Cernunos** and offers installation. Migration from the GitHub EXE to the Store package needs its own qualification. [Microsoft Store listing](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=en-US&gl=US)
+
+## Canaux et confiance
+
 Le choix du canal détermine comment Windows établit la confiance avant le premier lancement. L’empreinte SHA-256 permet de comparer deux fichiers. L’identité de l’éditeur vient d’une signature de code approuvée par Windows et la réputation SmartScreen peut évoluer séparément. [Réputation SmartScreen](https://learn.microsoft.com/fr-fr/windows/apps/package-and-deploy/smartscreen-reputation)
 
 | Canal | Installation et confiance | Dépendance de publication |
@@ -16,7 +38,7 @@ Pour un EXE distribué hors Store, Azure Artifact Signing Public Trust accepte l
 
 Slimdeo est réservé sous l’identité `Cernunos.Slimdeo`. La première soumission concerne le MSIX Windows 11 x64, version Store `1.0.0.0`, construit depuis `edccc97442ba0d6260489101916b3b7bbf455735`. Le parcours CI a installé et désinstallé une copie du paquet signée pour le test sur Windows 11 Arm en émulation x64. Il a converti une vidéo avec les outils embarqués et contrôlé la taille, le VMAF intégral et l’empreinte de l’original. [Construction et recette du MSIX soumis](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719)
 
-Le 12 décembre 2026, Partner Center indiquait que la soumission était en prétraitement avec publication automatique après certification. Les liens GitHub de la fiche ont été ouverts sans authentification. La fiche Store renvoyait vers un produit indisponible.
+Le contrôle public du 12 décembre 2026 redirigeait vers « produit introuvable » en France et aux États-Unis. Cette observation porte sur l’accès public à la fiche. La recette de soumission et l’empreinte du paquet avant certification figurent dans la matrice. [Microsoft Store](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=fr-FR&gl=FR) · [Matrice des paquets](qualification-distribution.md)
 
 Quand Microsoft publie Slimdeo, ouvrir `https://apps.microsoft.com/detail/9NVKMW8DTQ3N` sans session Partner Center et vérifier le nom **Slimdeo**, l’éditeur **Cernunos** et la disponibilité dans les marchés choisis. Sur un PC Windows 11 x64 avec un compte standard, suivre le parcours client depuis la fiche, cliquer sur **Installer**, puis ouvrir Slimdeo depuis **Démarrer**. Effectuer la [recette avant distribution](qualification.md#recette-avant-distribution) avec le dossier d’état du compte. Prévoir un essai séparé de reprise depuis l’EXE bêta avant d’annoncer la migration de ses données.
 

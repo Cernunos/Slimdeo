@@ -20,8 +20,8 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-VERSION = "0.1.6"
-PREVIOUS_VERSION = "0.1.0"
+VERSION = "0.1.7"
+PREVIOUS_VERSION = "0.1.6"
 ROOT = Path(__file__).resolve().parent
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
 DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
@@ -167,9 +167,6 @@ class Desktop:
         return query.returncode == 0 and query.stdout.strip() != "not-installed"
 
     def install(self, installer, version, log):
-        expected = version if self.windows else run(
-            "dpkg-deb", "-f", installer, "Version", capture_output=True, text=True
-        ).stdout.strip()
         if self.windows:
             try:
                 run(installer, "/quiet", "/norestart", "/l*v", log)
@@ -177,8 +174,10 @@ class Desktop:
                 print_msi_failure(log)
                 raise
         else:
+            packaged_version = run("dpkg-deb", "-f", installer, "Version", capture_output=True, text=True).stdout.strip()
+            check(packaged_version == version, f"Expected a DEB {version}, found {packaged_version}")
             run("sudo", "apt-get", "install", "-y", "--no-install-recommends", installer)
-        check(self.installed_versions() == [expected], f"Expected a single installed Slimdeo {expected}")
+        check(self.installed_versions() == [version], f"Expected a single installed Slimdeo {version}")
         launcher = self.installed_launcher()
         check(launcher.is_file(), "The installed launcher is missing")
         check(all(path.is_file() for path in self.desktop_files()), "The installed desktop integration is missing")
@@ -218,12 +217,15 @@ class Desktop:
             run("sudo", "apt-get", "purge", "-y", "slimdeo")
             check(not self.package_registered(), "Cleanup left the temporary Slimdeo package registered")
 
-    def launch(self, launcher, *args, graphical=False, require_success=True):
+    def launch(self, launcher, *args, graphical=False, require_success=True, missing_media=None):
         env = os.environ.copy()
         host_environment = ("JAVA_HOME", "JDK_HOME", "JRE_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
                             "_JAVA_OPTIONS", "LD_LIBRARY_PATH", "FFMPEG_DATADIR")
         for variable in host_environment:
             env.pop(variable, None)
+        if missing_media is not None:
+            # Simulate unavailable media tools for this invocation without replacing any installed file.
+            env["_JAVA_OPTIONS"] = f'-Dslimdeo.media.dir="{missing_media}"'
         check(launcher.is_file(), f"Launcher not found: {launcher}")
         check((self.runtime_path(launcher) / "release").is_file(), "No Java runtime is bundled with the launcher")
         paths = []
@@ -325,8 +327,9 @@ def prepare_media(work, ffmpeg):
     return sample, filmed
 
 
-def smoke(desktop, launcher, state, report, language):
-    desktop.launch(launcher, f"--state-dir={state}", f"--language={language}", f"--smoke-window={report}",
+def smoke(desktop, launcher, state, report, language, *, use_saved_language=False):
+    language_options = [] if use_saved_language else [f"--language={language}"]
+    desktop.launch(launcher, f"--state-dir={state}", *language_options, f"--smoke-window={report}",
                    graphical=True)
     receipt = desktop.app_receipt(launcher, report, "ready")
     check(receipt["languageTag"] == language, f"The packaged window did not use locale {language}")
@@ -420,13 +423,32 @@ def verify_lut_rendering(ffmpeg, ffprobe, source, output):
               for tag in metadata.iter("tag")), "The rendered video did not archive the source's capture tag")
 
 
-def reproduce_legacy_failure(desktop, state, source, output, report):
-    launcher = desktop.installed_launcher()
+def approve_retry(desktop, launcher, state, source, output, report, empty_media):
     process = desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
-                             f"--qualify-output={output}", f"--qualify-report={report}", require_success=False)
+                             f"--qualify-output={output}", f"--qualify-report={report}", require_success=False,
+                             missing_media=empty_media)
     receipt = desktop.app_receipt(launcher, report, "failed")
     check(process.returncode != 0 and not output.exists() and "FFMPEG_MISSING" in receipt["detail"],
-          "The previous build did not reproduce the missing FFmpeg failure without writing a video")
+          "Qualification did not save a retryable batch before producing a video")
+    plan = read_receipt(state / "batch.properties")
+    check(plan["batch.target"] == "95" and plan["batch.audio"] == "AUTO" and plan["batch.rows"] == "1",
+          "The approved qualification batch has unexpected settings")
+    return str(uuid.UUID(plan["batch.id"]))
+
+
+def verify_occupied_resume(desktop, launcher, state, source, output, report, expected_batch):
+    process = desktop.launch(launcher, f"--state-dir={state}", f"--qualify-input={source}",
+                             f"--qualify-output={output}", f"--qualify-report={report}", require_success=False)
+    receipt = desktop.app_receipt(launcher, report, "conflict")
+    check(process.returncode != 0 and receipt["batchResumed"] == "true" and receipt["previousBatch"] == expected_batch,
+          "The upgraded application did not report the occupied destination on the approved batch")
+
+
+def qualification_state(desktop, launcher, state, mode, archived_ids=()):
+    java = shutil.which("java")
+    check(java is not None, "The qualification state helper requires the CI JDK")
+    application = find_single(desktop.media_directory(launcher).parent, "slimdeo-*.jar")
+    run(java, "--class-path", application, ROOT / "QualificationState.java", state, mode, *sorted(archived_ids))
 
 
 def record_environment(desktop, windows_arm=False):
@@ -447,38 +469,62 @@ def verify_preserved(hashes):
         check(path.is_file() and digest(path) == expected, f"Qualification file changed: {path.name}")
 
 
+def file_hashes(paths):
+    return {path: digest(path) for path in paths}
+
+
 def upgrade_cycle(desktop, installer, previous, image, work):
     image_launcher = desktop.image_launcher(image)
     source, real = prepare_media(work, desktop.media_executable(image_launcher, "ffmpeg"))
     state = work / "portable-state"
+    collision_state = work / "occupied-destination-state"
+    empty_media = work / "unavailable media tools"
+    empty_media.mkdir()
     lines = record_environment(desktop)
     image_receipt = smoke(desktop, image_launcher, work / "image-state", work / "image.txt", "en")
     lines.append(f"App image launched in English with embedded Java {image_receipt['javaVersion']}")
 
     desktop.install(previous, PREVIOUS_VERSION, work / "install-prior.log")
-    source_hash = digest(source)
+    prior_launcher = desktop.installed_launcher()
+    previous_output = work / "published-by-beta.mkv"
+    previous_report = work / "published-by-beta.txt"
+    convert(desktop, prior_launcher, state, source, previous_output, previous_report, previous=False)
+    prior_attempts = file_hashes(state.glob("attempt-*.properties"))
+    check(prior_attempts, "The public beta did not save its previous conversion attempts")
+    real_output = work / "filmé-AV1.mkv"
+    prior_pending_report = work / "pending-in-beta.txt"
+    approved_id = approve_retry(desktop, prior_launcher, state, real, real_output, prior_pending_report, empty_media)
+    occupied = work / "occupied-AV1.mkv"
+    collision_id = approve_retry(desktop, prior_launcher, collision_state, source, occupied,
+                                 work / "occupied-in-beta.txt", empty_media)
+    occupied.write_bytes(b"Already occupied before the upgrade\n")
+    old_state = file_hashes((*state.glob("*.properties"), *collision_state.glob("*.properties")))
+    previous_hashes = file_hashes((source, real, previous_output, previous_report, prior_pending_report, occupied))
     audio_output = work / "audio-AV1.mkv"
-    previous_report = work / "previous.txt"
-    reproduce_legacy_failure(desktop, state, source, audio_output, previous_report)
-    previous_hashes = {source: source_hash, previous_report: digest(previous_report)}
-    verify_preserved(previous_hashes)
 
     desktop.install(installer, VERSION, work / "install-upgrade.log")
     launcher = desktop.installed_launcher()
-    verify_preserved(previous_hashes)
+    verify_preserved(previous_hashes | old_state | prior_attempts)
     languages = catalog_languages(desktop, launcher)
     for language in languages:
         smoke(desktop, launcher, state, work / f"installed-{language}.txt", language)
-    lines.append(f"Upgraded {PREVIOUS_VERSION} after reproducing the missing FFmpeg failure without host tools.")
+    lines.append(f"Upgraded {previous.name} ({digest(previous)}) to {installer.name} ({digest(installer)}).")
+    lines.append("The public beta published with its own tools and saved a retryable approved batch at target 95. "
+                 "The exact upgrade preserved the previous output, attempt journal and approved state bytes.")
     lines.append(f"Installed GUI launched with embedded Java in {', '.join(languages)}.")
+    verify_occupied_resume(desktop, launcher, collision_state, source, occupied, work / "occupied-after-upgrade.txt",
+                           collision_id)
+    verify_preserved(previous_hashes)
+    lines.append("The upgraded launcher retained the approved batch ID and reported its occupied destination. "
+                 "The original and occupied destination SHA-256 stayed unchanged.")
 
     ffmpeg = desktop.media_executable(launcher, "ffmpeg")
     ffprobe = desktop.media_executable(launcher, "ffprobe")
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)
-    conversions = ((source, audio_output, work / "audio-report.txt"),
-                   (real, work / "filmé-AV1.mkv", work / "filmé-report.txt"),
+    conversions = ((real, real_output, work / "filmé-report.txt"),
+                   (source, audio_output, work / "audio-report.txt"),
                    (full_range, work / "10-bits-AV1.mkv", work / "10-bits-report.txt"),
                    (camera, work / "4-2-2-AV1.mkv", work / "4-2-2-report.txt"),
                    (lut_source, work / "LUT-AV1.mkv", work / "LUT-report.txt"))
@@ -487,9 +533,11 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     for input_file, output, report in conversions:
         receipt = convert(desktop, launcher, state, input_file, output, report, previous=True,
                           expected_video=qualified_formats.get(input_file), lut=lut if input_file == lut_source else None)
-        check((receipt["batchResumed"] == "true") == (input_file == source),
+        check((receipt["batchResumed"] == "true") == (input_file == real),
               "Expected the previous batch to resume and each other sample to start a new batch")
-        if receipt["batchResumed"] == "false":
+        if input_file == real:
+            check(receipt["previousBatch"] == approved_id, "The resumed batch is not the public beta's approved batch")
+        else:
             archived_ids.add(receipt["previousBatch"])
         if input_file == camera:
             verify_camera_timecode(ffmpeg, ffprobe, camera, output)
@@ -510,24 +558,51 @@ def upgrade_cycle(desktop, installer, previous, image, work):
           and {file.stem.removeprefix("report-") for file in state.glob("report-*.properties")} == archived_ids,
           "The installed app did not preserve each previous batch in its history")
     lines.append(f"The installed app retained {len(archived_ids)} previous batches after starting new ones.")
-    preserved = previous_hashes | {path: digest(path) for conversion in conversions for path in conversion}
+    preserved = previous_hashes | prior_attempts | file_hashes(path for conversion in conversions for path in conversion)
     preserved[lut] = digest(lut)
+
+    # Preferences and archived reports arrived after the public beta. Exercise those data with the new installer.
+    qualification_state(desktop, launcher, state, "seed", archived_ids)
+    candidate_pending = work / "pending-reinstall.mkv"
+    candidate_pending_id = approve_retry(desktop, launcher, state, source, candidate_pending,
+                                        work / "pending-in-candidate.txt", empty_media)
+    candidate_archives = {file.stem.removeprefix("archive-") for file in state.glob("archive-*.properties")}
+    check(candidate_archives > archived_ids and len(candidate_archives) == len(archived_ids) + 1,
+          "Preparing the candidate's retry did not retain the current report")
+    saved_data = file_hashes(state.glob("*.properties"))
+    verify_preserved(preserved)
+    desktop.uninstall(work / "uninstall.log")
+    verify_preserved(preserved | saved_data)
+    desktop.install(installer, VERSION, work / "reinstall.log")
+    verify_preserved(preserved | saved_data)
+    launcher = desktop.installed_launcher()
+    qualification_state(desktop, launcher, state, "verify", candidate_archives)
+    smoke(desktop, launcher, state, work / "reinstalled.txt", "pl", use_saved_language=True)
+    pending_receipt = convert(desktop, launcher, state, source, candidate_pending, work / "resumed-reinstalled.txt",
+                              previous=True)
+    check(pending_receipt["batchResumed"] == "true" and pending_receipt["previousBatch"] == candidate_pending_id,
+          "The reinstalled candidate lost its pending batch")
+    preserved[candidate_pending] = digest(candidate_pending)
+    lines.append("The same-package reinstall preserved archived reports, the Polish language, the enabled wake "
+                 "preference and a retryable job. The reinstalled launcher used Polish and resumed the saved ID.")
 
     purge = work / "purge.txt"
     desktop.launch(launcher, f"--state-dir={state}", f"--purge-local-data={purge}")
     check(read_receipt(purge)["status"] == "purged", "The app did not confirm local data purge")
     check(not list(state.glob("*.properties")), "The local state still contains Slimdeo records")
     check(not list(state.glob("workspaces/*.properties")), "The local state still contains workspace records")
+    # History was checked up to explicit purging. Only videos and external receipts must survive it.
+    preserved = {path: hash_value for path, hash_value in preserved.items() if not path.is_relative_to(state)}
     verify_preserved(preserved)
-    desktop.uninstall(work / "uninstall.log")
+    desktop.uninstall(work / "uninstall-reinstalled.log")
     verify_preserved(preserved)
     lines.append("Local data purged, package and shortcuts uninstalled, original media and exports preserved.")
 
-    desktop.install(installer, VERSION, work / "reinstall.log")
-    smoke(desktop, desktop.installed_launcher(), work / "fresh-state", work / "reinstalled.txt", "en")
-    desktop.uninstall(work / "uninstall-reinstalled.log")
+    desktop.install(installer, VERSION, work / "install-fresh.log")
+    smoke(desktop, desktop.installed_launcher(), state, work / "installed-fresh.txt", "en")
+    desktop.uninstall(work / "uninstall-fresh.log")
     verify_preserved(preserved)
-    lines.append("The same installer was reinstalled, launched with fresh state, and uninstalled.")
+    lines.append("The same candidate was installed with the purged profile, launched in English and uninstalled.")
     return lines
 
 

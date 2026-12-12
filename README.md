@@ -10,17 +10,17 @@ Slimdeo aims to reduce file size while measuring the quality of the resulting vi
 
 | Système | Comment installer Slimdeo |
 | --- | --- |
-| **Windows 11 x64** | La première version Microsoft Store est en cours de certification. Pour essayer Slimdeo dès maintenant, la [bêta GitHub](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1) fournit `Slimdeo-0.1.6.exe`. Cet installateur est non signé et Windows peut afficher un avertissement. |
+| **Windows 11 x64** | La fiche Microsoft Store est encore indisponible lors du contrôle public. Pour essayer Slimdeo, télécharge `Slimdeo-0.1.6.exe` depuis la [bêta GitHub](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1). Cet installateur est non signé. [Installation et vérification](docs/distribution-windows.md#installer-la-bêta-publique) |
 | **Ubuntu 24.04 LTS, PC Intel ou AMD 64 bits** | [Télécharge le paquet bêta .deb](https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/slimdeo_0.1.6_amd64.deb). Ouvre-le avec le **Centre d’applications**, clique sur **Installer**, puis cherche **Slimdeo** dans tes applications. [Aide à l’installation et à la désinstallation](docs/distribution-linux.md) |
 
-Java, FFmpeg et ffprobe sont inclus dans les deux installateurs. Chaque version publiée sur GitHub indique son périmètre de recette, ses empreintes et ses sources. [Versions GitHub](https://github.com/Cernunos/Slimdeo/releases) · [Confidentialité](docs/confidentialite.md) · [Distribution Windows](docs/distribution-windows.md)
+Java, FFmpeg et ffprobe sont inclus dans les deux installateurs. La bêta publique 0.1.6 précède l’option de maintien éveillé. La release contient les empreintes des fichiers et les sources correspondantes. [Versions GitHub](https://github.com/Cernunos/Slimdeo/releases) · [Confidentialité](docs/confidentialite.md) · [État des paquets](docs/qualification-distribution.md)
 
 ## Download and install
 
-- **Windows 11 x64.** The first Microsoft Store version is under certification. To try Slimdeo now, download `Slimdeo-0.1.6.exe` from the [GitHub beta release](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1). This unsigned installer can trigger a Windows warning. Open Slimdeo from the desktop shortcut and remove it through **Installed apps**.
+- **Windows 11 x64.** The public Microsoft Store listing is currently unavailable. To try Slimdeo, download `Slimdeo-0.1.6.exe` from the [GitHub beta release](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1). This beta installer is unsigned. [Installation and file verification](docs/distribution-windows.md#english)
 - **Ubuntu 24.04 LTS, 64-bit Intel or AMD PC.** [Download the beta .deb package](https://github.com/Cernunos/Slimdeo/releases/download/v0.1.6-beta.1/slimdeo_0.1.6_amd64.deb). Open it with **App Center**, click **Install**, then launch **Slimdeo** from the app menu. [Installation and removal help](docs/distribution-linux.md#english)
 
-Both installers include Java, FFmpeg and ffprobe. Slimdeo converts offline. **Help → About** shows the media engine version and diagnostic details. [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) · [Privacy](docs/confidentialite.md) · [Packaging workflow](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml)
+Both installers include Java, FFmpeg and ffprobe. Slimdeo converts offline. The public 0.1.6 beta predates the keep-awake option. [GitHub Releases](https://github.com/Cernunos/Slimdeo/releases) · [Privacy](docs/confidentialite.md) · [Package qualification](docs/qualification-distribution.md)
 
 Before removing Slimdeo, you can clear its saved data from **Help → Clear all local data…**. In the public 0.1.6 beta, use **Attempt journal → Clear local data…**. Videos and any reports you exported are separate files. The app keeps a small lock file in the local state folder for coordination. [Packaging and upgrade checks](docs/qualification.md)
 
