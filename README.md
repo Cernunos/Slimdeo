@@ -29,20 +29,21 @@ Before removing Slimdeo, you can clear its saved data from **Help → Clear all 
 - Inspect a local video with `ffprobe` to see its codec, dimensions, pixel format, duration and file size.
 - Check the detected FFmpeg and ffprobe versions and the availability of the `libsvtav1` encoder and `libvmaf` quality filter.
 - Convert a supported local video to AV1 in a Matroska (`.mkv`) file. Choose a target of **95**, **97** or **99** VMAF points. Slimdeo selects an encoder setting and publishes the output only if it is smaller, meets the selected target on the entire video and passes the media checks.
-- Use the interface in English or French. A translation can be contributed as a single UTF-8 properties file.
+- Use the interface in English, German, French, Italian, Spanish, Polish, Dutch, Romanian, Hungarian, Czech, Simplified Chinese or Hindi. Choose **Help → Language** or use the system preference. [Contribute a translation](docs/traductions.md)
 
 ## Convert one or more videos
 
 1. Add one or more files, add a folder, or drop files and folders onto the list. Folder import finds MP4, MOV, Matroska and WebM files. Turn on subfolder scanning before adding a folder to include its descendants.
 2. Select a **VMAF target** and an **Audio** policy. The default target is **95**. Files are saved beside their sources by default. You can choose a shared output folder and keep the subfolders of each imported folder. Slimdeo appends `-av1` to each base name by default and lets you change the suffix. The output extension is `.mkv`.
 3. Optionally switch from a suffix to a naming template. For example, `{nom}-{codec}-{cible}-{index}` gives `Holidays-av1-97-1.mkv` at 97 VMAF points. The preview resolves the file names, including the fixed `.mkv` extension, before you approve them.
-4. Review the proposed paths and resolve any names that collide. The preview creates no output folders or videos. Starting the batch processes the ready rows one at a time. Each row shows its own progress and result, with the score and file sizes when available. You can stop the batch and keep the results already published.
+4. To change only some videos, select them and open **Settings for selected videos…**. Choose their quality, audio, look, destination or suffix and review the updated paths. The detailed row view shows its approved settings.
+5. Review the proposed paths and resolve any names that collide. The preview creates no output folders or videos. Starting the batch processes the ready rows one at a time. Select a waiting row and use the queue controls to move it earlier or later. The order shown in the queue is saved as each move is applied.
 
 The progress bar shows the current stage. Encoding and the full-video VMAF comparison report a percentage based on video frames processed. During stages with no measured fraction, the bar shows activity. The counter reports completed videos in the batch.
 
 After conversion, **Batch results** shows how many outputs are present, unavailable, rejected, in conflict, failed, incomplete or blocked in the preview. The outcome bar shows their proportions. The reported size reduction includes verified outputs that are still present. Select a row to see the current output status, the reason for the original decision and the measurements available.
 
-The folder scan skips links, Slimdeo's temporary folders, and a separate output folder located inside the imported folder. It works from the approved snapshot. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
+The folder scan skips links, Slimdeo's temporary folders, and designated output folders inside the imported folder. It shows progress, keeps files found in readable branches and explains exclusions under **Show details…**. You can cancel the current scan and refresh the preview later. Updating the import before approval can pick up new files. Press **F1** for keyboard shortcuts and help with the quality report.
 
 ## Estimate a batch before conversion
 
@@ -52,7 +53,7 @@ The final size depends on the full video, audio and container. Publication requi
 
 ## Resume a batch and export attempts
 
-Slimdeo saves the approved batch, including its target, exact output paths and results. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.
+Use **Stop after this video** to let it reach its decision and pause the queue. Use **Stop now** to interrupt processing. Slimdeo saves the approved batch, including each video's settings, exact output path, execution order and result. Reopen Slimdeo and select **Resume batch** to process the remaining entries. A video that was already published is preserved. If the app stopped at the publication boundary, Slimdeo compares the file at the destination with the fingerprint recorded for the verified candidate. It recognizes a match and reports a conflict when the name is occupied by a different file.
 
 On reopening, Slimdeo checks whether published files still match their recorded fingerprints. A missing, changed or inaccessible file keeps its original conversion report. Select **Refresh status** after reconnecting a drive or returning a file to its original location.
 

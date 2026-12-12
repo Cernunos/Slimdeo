@@ -27,9 +27,10 @@ import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchActionException;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchHistory;
-import io.github.cernunos.slimdeo.application.BatchImportException;
 import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConversionFailure;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
@@ -64,8 +65,7 @@ final class Messages {
     Messages(Locale locale, boolean bundledTools) {
         this.locale = locale;
         this.bundledTools = bundledTools;
-        bundle = ResourceBundle.getBundle("i18n.messages", locale,
-                ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES));
+        bundle = DesktopLanguages.catalog(locale);
     }
 
     String text(String key) {
@@ -332,7 +332,16 @@ final class Messages {
         String rendering = snapshot.videoTreatment().lut()
                 .map(lut -> format("batch.rendering.savedLut", lut.path().getFileName()))
                 .orElseGet(() -> text("batch.rendering.savedOriginal"));
-        return format(key, snapshot.targetVmaf(), audioMode(snapshot.audioMode()), rendering);
+        String summary = format(key, snapshot.targetVmaf(), audioMode(snapshot.audioMode()), rendering);
+        long overrides = snapshot.plan().entries().stream().filter(entry -> entry.recipeOverride().isPresent()).count();
+        return overrides == 0 ? summary : summary + " · " + format("batch.selection.count", overrides);
+    }
+
+    String rowRecipe(BatchRecipe recipe) {
+        String rendering = recipe.videoTreatment().lut()
+                .map(lut -> format("batch.rendering.savedLut", lut.path().getFileName()))
+                .orElseGet(() -> text("batch.rendering.savedOriginal"));
+        return format("batch.selection.detail", recipe.targetVmaf(), audioMode(recipe.audioMode()), rendering);
     }
 
     String archiveDate(Instant instant) {
@@ -461,11 +470,9 @@ final class Messages {
         return label;
     }
 
-    String preparationError(Throwable error) {
-        if (error instanceof BatchImportException failedImport) {
-            return format("batch.importError", failedImport.directory().toString());
-        }
-        return text("batch.previewError");
+    String importIssue(ScanIssue issue) {
+        return format("batch.import.issue", text("batch.import.reason." + issue.reason().name()),
+                issue.path().toString());
     }
 
     String conversionResult(Av1ConversionResult result) {

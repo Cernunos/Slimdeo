@@ -32,17 +32,20 @@ final class DesktopHelp {
         this.dialogs = dialogs;
     }
 
-    MenuButton menu(Runnable showAbout, Runnable purgeData) {
+    MenuButton menu(Runnable showAbout, Runnable chooseLanguage, Runnable purgeData) {
         var quality = new MenuItem(explain("help.quality", QUALITY_HELP));
         quality.setOnAction(event -> showQuality());
         var keyboard = new MenuItem(messages.text("help.keyboard"));
         keyboard.setOnAction(event -> dialogs.showReport("help.keyboard", keyboardHelp()));
         var about = new MenuItem(messages.text("help.about"));
         about.setOnAction(event -> showAbout.run());
+        var language = new MenuItem(messages.text("language.menu"));
+        language.setId("desktop-language");
+        language.setOnAction(event -> chooseLanguage.run());
         var purge = new MenuItem(messages.text("batch.data.purge"));
         purge.setId("batch-purge-all");
         purge.setOnAction(event -> purgeData.run());
-        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about,
+        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about, language,
                 new SeparatorMenuItem(), purge);
         menu.setId("desktop-help");
         return menu;

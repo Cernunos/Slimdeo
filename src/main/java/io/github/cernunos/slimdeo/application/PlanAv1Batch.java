@@ -12,8 +12,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.domain.Av1OutputNaming;
@@ -31,23 +34,36 @@ public final class PlanAv1Batch {
     }
 
     public BatchPlan plan(BatchRequest request) throws IOException, InterruptedException {
+        return plan(request, ignored -> {}).plan();
+    }
+
+    public ImportResult plan(BatchRequest request, Consumer<ScanProgress> onProgress) throws InterruptedException {
         Optional<Path> outputRoot = request.outputDirectory().map(PlanAv1Batch::absolute);
+        var excludedOutputRoots = new HashSet<Path>();
+        outputRoot.ifPresent(excludedOutputRoots::add);
+        request.rowOptions().forEach((source, options) -> options.outputDirectory()
+                .filter(directory -> !absolute(source).startsWith(directory))
+                .ifPresent(excludedOutputRoots::add));
         Set<Path> excluded = request.excludedSources().stream().map(PlanAv1Batch::absolute)
                 .collect(Collectors.toUnmodifiableSet());
         var sources = new ArrayList<Source>();
         for (Path file : request.files()) {
             sources.add(new Source(absolute(file), Optional.empty()));
         }
+        var issues = new ArrayList<ScanIssue>();
+        var imported = new ScanProgress(0, 0, 0);
         for (var folder : request.folders()) {
             checkCancelled();
             Path directory = absolute(folder.directory());
-            try {
-                for (Path file : files.scan(directory, folder.recursive(), outputRoot)) {
-                    Path source = absolute(file);
-                    sources.add(new Source(source, Optional.of(directory.relativize(source.getParent()))));
-                }
-            } catch (IOException failure) {
-                throw new BatchImportException(directory, failure);
+            ScanProgress previous = imported;
+            var scan = files.scan(directory, folder.recursive(), excludedOutputRoots,
+                    progress -> onProgress.accept(previous.plus(progress)));
+            imported = previous.plus(scan.progress());
+            issues.addAll(scan.issues());
+            for (Path file : scan.sources()) {
+                checkCancelled();
+                Path source = absolute(file);
+                sources.add(new Source(source, Optional.of(directory.relativize(source.getParent()))));
             }
         }
 
@@ -68,7 +84,11 @@ public final class PlanAv1Batch {
                     continue;
                 }
             }
-            Entry entry = preview(source, request, outputRoot, validSuffix, template, entries.size() + 1);
+            var options = Optional.ofNullable(request.rowOptions().get(source.path()));
+            Entry entry = preview(source, request, outputRoot, validSuffix, template, options, entries.size() + 1);
+            if (options.isPresent()) {
+                entry = entry.withRecipe(options.orElseThrow().recipe());
+            }
             if (entry.sourceIdentity().isPresent()) {
                 FileIdentity identity = entry.sourceIdentity().orElseThrow();
                 boolean newPath = distinctPaths.add(identity.canonicalPath());
@@ -80,30 +100,36 @@ public final class PlanAv1Batch {
             entries.add(entry);
         }
         markDestinationConflicts(entries);
-        return new BatchPlan(entries);
+        checkCancelled();
+        return new ImportResult(new BatchPlan(entries), issues);
     }
 
     private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix,
-                          Optional<Av1OutputNaming.Template> template, int index) {
+                          Optional<Av1OutputNaming.Template> template, Optional<BatchRequest.RowOptions> options,
+                          int index) {
         Optional<FileIdentity> sourceIdentity = readIdentity(source.path());
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
         }
-        if (request.nameTemplate().isPresent() && template.isEmpty()) {
+        var rowSuffix = options.flatMap(BatchRequest.RowOptions::suffix);
+        if (rowSuffix.isEmpty() && request.nameTemplate().isPresent() && template.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_NAME_TEMPLATE);
         }
-        if (template.isEmpty() && !validSuffix) {
+        if (rowSuffix.map(suffix -> !Av1OutputNaming.validSuffix(suffix))
+                .orElse(template.isEmpty() && !validSuffix)) {
             return blocked(source, sourceIdentity, Problem.INVALID_SUFFIX);
         }
         String sourceName = source.path().getFileName().toString();
-        var outputName = template.isPresent()
-                ? template.orElseThrow().outputName(sourceName, request.targetVmaf(), index)
-                : Av1OutputNaming.outputName(sourceName, request.suffix());
+        int target = options.map(option -> option.recipe().targetVmaf()).orElse(request.targetVmaf());
+        var outputName = rowSuffix.isPresent() || template.isEmpty()
+                ? Av1OutputNaming.outputName(sourceName, rowSuffix.orElse(request.suffix()))
+                : template.orElseThrow().outputName(sourceName, target, index);
         if (outputName.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_DESTINATION_NAME);
         }
-        Path root = outputRoot.orElseGet(() -> sourceIdentity.orElseThrow().canonicalPath().getParent());
-        Path destinationFolder = request.preserveStructure() && outputRoot.isPresent()
+        var rowRoot = options.flatMap(BatchRequest.RowOptions::outputDirectory);
+        Path root = rowRoot.or(() -> outputRoot).orElseGet(() -> sourceIdentity.orElseThrow().canonicalPath().getParent());
+        Path destinationFolder = rowRoot.isEmpty() && request.preserveStructure() && outputRoot.isPresent()
                 ? source.relativeParent().map(root::resolve).orElse(root) : root;
         Path destination = destinationFolder.resolve(outputName.orElseThrow());
         return new Entry(source.path(), sourceIdentity, Optional.of(root), Optional.of(destination),
@@ -182,5 +208,12 @@ public final class PlanAv1Batch {
     }
 
     private record Source(Path path, Optional<Path> relativeParent) {
+    }
+
+    /** Keeps import diagnostics with the draft preview, outside the persisted conversion plan. */
+    public record ImportResult(BatchPlan plan, List<ScanIssue> issues) {
+        public ImportResult {
+            issues = List.copyOf(issues);
+        }
     }
 }

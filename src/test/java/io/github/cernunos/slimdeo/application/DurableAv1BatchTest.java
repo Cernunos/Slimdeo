@@ -23,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
+import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
 import io.github.cernunos.slimdeo.application.ConversionWorkspace.Staging;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
@@ -50,6 +51,146 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class DurableAv1BatchTest {
     @TempDir
     Path directory;
+
+    @Test
+    void finishesTheCurrentVideoAndPersistsTheWaitingOrderBeforeReopening() throws Exception {
+        var fixture = new Fixture();
+        var plan = fixture.threeVideos();
+        var controller = fixture.controller(Cut.NONE);
+        var orders = new ArrayList<List<Integer>>();
+        var control = new BatchRunControl(orders::add);
+        controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> {
+            if (update.index() == 0 && update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                control.movePending(0, Move.LATER);
+                control.movePending(2, Move.EARLIER);
+                control.finishAfterCurrent();
+            }
+        }, control);
+
+        assertEquals(List.of(List.of(0, 1, 2), List.of(0, 2, 1)), orders);
+        var reopened = fixture.controller(Cut.NONE);
+        var paused = reopened.restore().orElseThrow();
+        assertEquals(List.of(State.PUBLISHED, State.NOT_RUN, State.NOT_RUN),
+                paused.updates().stream().map(Update::state).toList());
+        assertEquals(List.of(0, 2, 1), paused.executionOrder());
+        assertEquals(plan, paused.plan());
+        assertTrue(paused.resumable());
+        assertEquals("verified", Files.readString(plan.entries().getFirst().destination().orElseThrow()));
+
+        var started = new ArrayList<Integer>();
+        reopened.resume(paused.id(), update -> {
+            if (update.step().orElse(null) == ConvertAv1.Step.VALIDATING) {
+                started.add(update.index());
+            }
+        });
+        var completed = reopened.restore().orElseThrow();
+        assertEquals(List.of(2, 1), started);
+        assertEquals(paused.rowIds(), completed.rowIds());
+        assertFalse(completed.resumable());
+        for (var entry : plan.entries()) {
+            assertEquals("original bytes", Files.readString(entry.source()));
+            assertEquals("verified", Files.readString(entry.destination().orElseThrow()));
+        }
+    }
+
+    @Test
+    void movesWaitingRowsDuringAConversionAndKeepsEachRowsApprovedRecipe() throws Exception {
+        var fixture = new Fixture();
+        var initial = fixture.threeVideos();
+        var entries = new ArrayList<>(initial.entries());
+        var third = entries.get(2);
+        Path lut = Files.writeString(directory.resolve("rendu ligne trois.cube"), "approved LUT bytes");
+        var override = new BatchRecipe(95, AudioMode.FLAC, VideoTreatment.applyLut(lut, fixture.files));
+        entries.set(2, new BatchPlan.Entry(third.source(), third.sourceIdentity(), third.outputRoot(),
+                third.destination(), third.problem(), Optional.of(override)));
+        var plan = new BatchPlan(entries);
+        var controller = fixture.controller(Cut.NONE);
+        var control = new BatchRunControl(order -> { });
+        var published = new ArrayList<Integer>();
+        controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> {
+            if (update.index() == 0 && update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                control.movePending(2, Move.EARLIER);
+            }
+            if (update.state() == State.PUBLISHED) {
+                published.add(update.index());
+            }
+        }, control);
+
+        var saved = fixture.controller(Cut.NONE).restore().orElseThrow();
+        assertEquals(List.of(0, 2, 1), published);
+        assertEquals(List.of(0, 2, 1), saved.executionOrder());
+        assertEquals(plan, saved.plan());
+        assertEquals(List.of(97, 97, 95), saved.updates().stream()
+                .map(update -> update.result().orElseThrow().targetVmaf()).toList());
+        assertEquals(List.of(AudioMode.COPY, AudioMode.FLAC, AudioMode.COPY), fixture.encoder.audioModes);
+        assertEquals(List.of(VideoTreatment.PRESERVE, override.videoTreatment(), VideoTreatment.PRESERVE),
+                fixture.encoder.treatments);
+        var reason = assertThrows(ConversionPreflightException.class,
+                () -> controller.comparePublished(saved.id(), saved.rowIds().get(2), (input, output, report, position) -> {
+                    throw new AssertionError("This row applied a LUT despite the batch default");
+                }, PassagePreview.Position.MIDDLE));
+        assertEquals(ConversionPreflightException.Reason.PREVIEW_LUT_UNAVAILABLE, reason.reason());
+        Files.delete(third.destination().orElseThrow());
+        var retry = controller.prepareRetry(saved.id(), List.of(saved.rowIds().get(2)));
+        assertEquals(override, retry.recipes().get(third.source()));
+    }
+
+    @Test
+    void immediateInterruptionStillStopsTheCurrentRowAfterAGracefulStopWasRequested() throws Exception {
+        var fixture = new Fixture();
+        var plan = fixture.threeVideos();
+        var controller = fixture.controller(Cut.NONE);
+        var control = new BatchRunControl(order -> { });
+        try {
+            controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> {
+                if (update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                    control.finishAfterCurrent();
+                    control.finishAfterCurrent();
+                    Thread.currentThread().interrupt();
+                }
+            }, control);
+        } finally {
+            Thread.interrupted();
+        }
+        var saved = controller.restore().orElseThrow();
+        assertTrue(saved.resumable());
+        assertEquals(List.of(State.INTERRUPTED, State.NOT_RUN, State.NOT_RUN),
+                saved.updates().stream().map(Update::state).toList());
+        for (var entry : plan.entries()) {
+            assertEquals("original bytes", Files.readString(entry.source()));
+            assertFalse(Files.exists(entry.destination().orElseThrow()));
+        }
+    }
+
+    @Test
+    void reordersASavedBatchAndKeepsACompetingDestinationIntactOnResume() throws Exception {
+        var fixture = new Fixture();
+        var plan = fixture.threeVideos();
+        var controller = fixture.controller(Cut.NONE);
+        var control = new BatchRunControl(order -> { });
+        control.finishAfterCurrent();
+        controller.start(plan, 97, AudioMode.COPY, VideoTreatment.PRESERVE, update -> { }, control);
+        var saved = controller.restore().orElseThrow();
+        assertEquals(List.of(0, 2, 1), controller.movePending(saved.id(), saved.rowIds().get(2), Move.EARLIER));
+        var third = plan.entries().get(2);
+        Files.writeString(third.destination().orElseThrow(), "already there");
+
+        var reopened = fixture.controller(Cut.NONE);
+        assertEquals(List.of(0, 2, 1), reopened.restore().orElseThrow().executionOrder());
+        var attempted = new ArrayList<Integer>();
+        reopened.resume(saved.id(), update -> {
+            if (update.step().orElse(null) == ConvertAv1.Step.VALIDATING) {
+                attempted.add(update.index());
+            }
+        });
+        var completed = reopened.restore().orElseThrow();
+        assertEquals(List.of(0, 2, 1), attempted);
+        assertEquals(State.CONFLICT, completed.updates().get(2).state());
+        assertEquals("already there", Files.readString(third.destination().orElseThrow()));
+        assertEquals("original bytes", Files.readString(third.source()));
+        assertThrows(BatchStoreException.class,
+                () -> reopened.movePending(saved.id(), saved.rowIds().get(2), Move.EARLIER));
+    }
 
     @Test
     void resumesAfterACutBeforePublicationAndKeepsTheApprovedTarget() throws Exception {
@@ -597,6 +738,13 @@ class DurableAv1BatchTest {
             output = plan.entries().getFirst().destination().orElseThrow();
         }
 
+        BatchPlan threeVideos() throws IOException, InterruptedException {
+            var second = Files.writeString(directory.resolve("second.mkv"), "original bytes");
+            var third = Files.writeString(directory.resolve("third.mkv"), "original bytes");
+            return new PlanAv1Batch(files).plan(new BatchRequest(List.of(source, second, third), List.of(),
+                    Optional.empty(), false, "-av1"));
+        }
+
         DurableAv1Batch controller(Cut cut) {
             return controller(cut, Fixture::completeTools);
         }
@@ -622,6 +770,7 @@ class DurableAv1BatchTest {
     private static final class Encoder implements Av1Encoder {
         private int encodes;
         private final List<VideoTreatment> treatments = new ArrayList<>();
+        private final List<AudioMode> audioModes = new ArrayList<>();
 
         @Override
         public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
@@ -638,6 +787,7 @@ class DurableAv1BatchTest {
         public void encode(Path source, Path candidate, int crf, AudioMode audioMode, VideoTreatment treatment,
                            LongConsumer encodedFrames) throws IOException {
             treatments.add(treatment);
+            audioModes.add(audioMode);
             encode(source, candidate, crf);
         }
 

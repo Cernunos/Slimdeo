@@ -120,6 +120,8 @@ final class BatchResultControls {
     void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo) {
         var selected = rows.selectedResults();
         var primary = primarySelection();
+        boolean usesLut = primary.flatMap(row -> row.entry().recipeOverride())
+                .map(recipe -> recipe.videoTreatment().lut().isPresent()).orElse(treatsVideo);
         source.setDisable(busy || primary.isEmpty());
         open.setDisable(busy || primary.filter(row -> row.outcome() == Outcome.SAVED).isEmpty());
         folder.setDisable(busy || primary.filter(row -> row.entry().destination().isPresent()).isEmpty());
@@ -129,9 +131,9 @@ final class BatchResultControls {
                 || selected.stream().anyMatch(row -> !retryable(row.outcome())));
         actions.setDisable(source.isDisable() && retry.isDisable());
         filter.setDisable(busy);
-        compare.setVisible(!treatsVideo);
-        compare.setManaged(!treatsVideo);
-        compare.setDisable(busy || treatsVideo || rows.selectedPassage().isEmpty());
+        compare.setVisible(!usesLut);
+        compare.setManaged(!usesLut);
+        compare.setDisable(busy || usesLut || rows.selectedPassage().isEmpty());
     }
 
     private Optional<BatchTable.SelectedRow> primarySelection() {

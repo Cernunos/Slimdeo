@@ -35,6 +35,15 @@ La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local
 6. Après conversion, déplacer une sortie, remplacer une autre par un fichier de même taille et rendre un dossier de destination inaccessible. Actualiser le lot. Vérifier les statuts, le bilan du gain et les mesures historiques de chaque ligne. Remettre une sortie aux octets identiques et vérifier que le comparatif redevient disponible pour une conversion éligible.
 7. Créer plusieurs lots et retrouver leurs rapports après réouverture. Tester les actions par sélection après tri et filtre, la relance liée et l’effacement d’un seul rapport ou du journal. Vérifier la préservation des sources, des sorties et des exports. [Recette de l’historique](qualification-historique.md)
 
+## Recette de l’import récursif et de la file
+
+1. Importer une racine d’au moins trois niveaux avec un sous-dossier illisible, une autre racine disparue, un lien, deux extensions en majuscules et un dossier de sortie imbriqué. Vérifier les compteurs, les motifs accessibles via **Voir les détails…** et la présence des vidéos saines. Annuler un inventaire puis relancer l’aperçu. Vérifier les branches retenues sur un arbre synthétique de 10 000 fichiers.
+2. Sélectionner des vidéos et leur donner une cible et un mode audio différents du lot, une destination ou un suffixe spécifiques. Vérifier l’aperçu, les valeurs du jeton `{cible}`, les collisions et la reprise de ces choix après réouverture. Revenir aux réglages communs sur une autre sélection.
+3. Démarrer un lot AV1, déplacer une ligne en attente, puis cliquer sur **Arrêter après cette vidéo**. Vérifier le résultat complet de celle en cours, la reprise des autres lignes dans l’ordre affiché et la stabilité des chemins, des identités et des empreintes des originaux. Répéter avec **Arrêter maintenant** et vérifier le nettoyage des temporaires et l’absence de publication pour la ligne interrompue.
+4. Changer la langue depuis **Aide → Langue…** et relancer l’application. Ouvrir la fenêtre avec chaque langue livrée et vérifier en particulier les écritures chinoise et devanagari, les libellés longs, les paramètres localisés et la navigation au clavier. [Traductions](traductions.md)
+
+La recette graphique du lot 13 sous Linux avec FFmpeg 8.1.4 a importé trois vidéos malgré un sous-dossier illisible. Le déplacement d’une vidéo en attente, l’arrêt après le fichier en cours, la réouverture et l’arrêt immédiat ont été exercés sur le même lot. À la dernière reprise, les trois sorties étaient plus petites que leurs originaux et leurs scores VMAF sur vidéo entière atteignaient respectivement 96,21, 97,64 et 96,97 pour une cible de 95. Les empreintes SHA-256 des originaux et de la sortie déjà enregistrée avant la reprise sont restées identiques.
+
 ## Recette des formats et des passages
 
 1. Convertir un MP4 H.264/AAC avec amorçage et remplissage AAC en fin de piste, un MOV H.264/PCM avec un décalage audio volontaire et un MKV avec FLAC 7.1. Vérifier le codec de sortie, les valeurs décodées, l’ordre des canaux et la synchronisation. Comparer les octets des originaux et remesurer le VMAF intégral des sorties plus petites.

@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
@@ -174,7 +176,8 @@ class ConvertAv1BatchTest {
         }
 
         @Override
-        public List<Path> scan(Path directory, boolean recursive, Optional<Path> excludedOutputRoot) {
+        public ScanResult scan(Path directory, boolean recursive, Set<Path> excludedOutputRoots,
+                               Consumer<ScanProgress> onProgress) {
             throw new AssertionError("Running a frozen plan must not scan for more files");
         }
 

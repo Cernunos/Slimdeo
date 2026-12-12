@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConversionFailure;
@@ -198,7 +200,8 @@ class Av1ConversionIntegrationTest {
     void previewsAndRunsAFolderBatchWithIndependentResultsAndSafePublication() throws Exception {
         Path imported = Files.createDirectory(directory.resolve("Vacances"));
         Path day1 = Files.createDirectory(imported.resolve("Jour 1"));
-        Path day2 = Files.createDirectory(imported.resolve("Jour 2"));
+        Path day2 = Files.createDirectories(imported.resolve("Jour 2").resolve("Carte 1"));
+        Path unavailable = directory.resolve("Disque absent");
         Path output = Files.createDirectory(imported.resolve("Exports"));
         Path previous = Files.writeString(output.resolve("export précédent.mkv"), "Previous export");
         Path first = Files.move(fixture("fixture.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS),
@@ -215,13 +218,19 @@ class Av1ConversionIntegrationTest {
         Path firstOutput = output.resolve("Jour 1").resolve("1 été-léger.mkv");
         Path conflictingOutput = output.resolve("Jour 1").resolve("2 collision-léger.mkv");
         Path refusedOutput = output.resolve("Jour 1").resolve("3 audio seul-léger.mkv");
-        Path lastOutput = output.resolve("Jour 2").resolve("1 été-léger.mkv");
+        Path lastOutput = output.resolve("Jour 2").resolve("Carte 1").resolve("1 été-léger.mkv");
         var files = new LocalBatchFiles();
-        var request = new BatchRequest(List.of(), List.of(new BatchRequest.Folder(imported, true)),
+        var request = new BatchRequest(List.of(),
+                List.of(new BatchRequest.Folder(imported, true), new BatchRequest.Folder(unavailable, true)),
                 Optional.of(output), true, "-léger");
+        var progress = new ArrayList<ScanProgress>();
 
-        var plan = new PlanAv1Batch(files).plan(request);
+        var preview = new PlanAv1Batch(files).plan(request, progress::add);
+        var plan = preview.plan();
 
+        assertEquals(List.of(new ScanIssue(output, ScanIssue.Reason.OUTPUT_DIRECTORY),
+                new ScanIssue(unavailable, ScanIssue.Reason.UNAVAILABLE)), preview.issues());
+        assertEquals(new ScanProgress(5, 4, 4), progress.getLast());
         assertEquals(4, plan.readyCount());
         assertEquals(List.of(firstOutput, conflictingOutput, refusedOutput, lastOutput),
                 plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList());
@@ -266,7 +275,8 @@ class Av1ConversionIntegrationTest {
         assertFalse(Files.exists(refusedOutput));
         try (var contents = Files.walk(output)) {
             assertEquals(List.of(output, previous, firstOutput.getParent(), firstOutput, conflictingOutput,
-                            lastOutput.getParent(), lastOutput).stream().sorted().toList(),
+                            lastOutput.getParent().getParent(), lastOutput.getParent(), lastOutput).stream()
+                            .sorted().toList(),
                     contents.sorted().toList());
         }
     }

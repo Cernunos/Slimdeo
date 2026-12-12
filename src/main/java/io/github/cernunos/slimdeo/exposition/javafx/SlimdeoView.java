@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -18,6 +19,7 @@ import java.util.function.Function;
 import javafx.animation.PauseTransition;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -27,6 +29,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.TransferMode;
@@ -38,22 +41,27 @@ import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.stage.WindowEvent;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.BatchActionException;
 import io.github.cernunos.slimdeo.application.BatchFiles;
-import io.github.cernunos.slimdeo.application.BatchImportException;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.BatchRequest.InputOccurrence;
+import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
+import io.github.cernunos.slimdeo.application.LanguagePreferences;
 import io.github.cernunos.slimdeo.application.PassagePreview;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 import io.github.cernunos.slimdeo.application.VideoInspector;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
 
@@ -66,6 +74,7 @@ public final class SlimdeoView {
     private final AnalyzeAv1Batch analyzer;
     private final PassagePreview passagePreview;
     private final Messages messages;
+    private final LanguagePreferences languagePreferences;
     private final BatchTable rows;
     private final BatchResults batchResults;
     private final BatchResultControls resultControls;
@@ -74,18 +83,28 @@ public final class SlimdeoView {
     private final LinkedHashSet<Path> folders = new LinkedHashSet<>();
     private final LinkedHashSet<Path> excludedSources = new LinkedHashSet<>();
     private final Set<InputOccurrence> excludedOccurrences = new LinkedHashSet<>();
+    private final Map<Path, BatchRequest.RowOptions> rowOptions = new HashMap<>();
     private final PauseTransition previewDelay = new PauseTransition(javafx.util.Duration.millis(250));
     private final CheckBox recursive = new CheckBox();
     private final Label feedback = new Label();
     private final ProgressBar phaseProgress = new ProgressBar();
     private final Label importProblem = new Label();
+    private final Label importSummary = new Label();
+    private final HBox importNotice = new HBox(8);
+    private final Button cancelImport = new Button();
     private final Button addFiles = new Button();
     private final Button remove = new Button();
     private final Button clear = new Button();
     private final Button refresh = new Button();
+    private final Button editRows = new Button();
     private final Button analyze = new Button();
     private final Button start = new Button();
     private final Button cancel = new Button();
+    private final Button finishCurrent = new Button();
+    private final Button moveEarlier = new Button();
+    private final Button moveLater = new Button();
+    private final Label queueLabel = new Label();
+    private final FlowPane queueControls = new FlowPane(8, 6);
     private final Button resume = new Button();
     private final Button newBatch = new Button();
     private final Button reload = new Button();
@@ -99,19 +118,25 @@ public final class SlimdeoView {
     private HBox retryControls;
     private Stage window;
     private BatchDialogs dialogs;
-    private Task<BatchPlan> previewTask;
+    private Optional<Locale> configuredLanguage;
+    private Task<ImportResult> previewTask;
+    private List<ScanIssue> importIssues = List.of();
     private BatchPlan displayedPlan;
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
     private Thread operation;
+    private BatchRun activeRun;
     private boolean runningBatch;
     private boolean runningAnalysis;
     private boolean queueAvailable;
     private boolean savedBehindDraft;
+    private boolean finishRequested;
+    private boolean closeAfterRun;
 
     public SlimdeoView(VideoInspector inspector, EncodingToolsProbe toolsProbe, PlanAv1Batch planner,
                        DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
-                       boolean bundledTools, BatchFiles batchFiles) {
+                       boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
+                       Optional<Locale> configuredLanguage) {
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -119,6 +144,8 @@ public final class SlimdeoView {
         this.batch = batch;
         this.analyzer = analyzer;
         this.passagePreview = passagePreview;
+        this.languagePreferences = languagePreferences;
+        this.configuredLanguage = configuredLanguage;
         messages = new Messages(locale, bundledTools);
         rows = new BatchTable(messages);
         batchResults = new BatchResults(messages);
@@ -148,7 +175,8 @@ public final class SlimdeoView {
         history.setAccessibleText(messages.text("batch.history.title"));
         history.setTooltip(new Tooltip(messages.text("batch.history.title")));
         history.setOnAction(event -> showHistory(Optional.empty()));
-        var actions = new FlowPane(8, 8, inspect, history, journalMenu(), help.menu(this::showAbout, this::purgeAllData));
+        var actions = new FlowPane(8, 8, inspect, history, journalMenu(),
+                help.menu(this::showAbout, this::chooseLanguage, this::purgeAllData));
         actions.setAlignment(Pos.CENTER_RIGHT);
         HBox.setHgrow(actions, Priority.ALWAYS);
         var heading = new HBox(8, title, actions);
@@ -163,11 +191,15 @@ public final class SlimdeoView {
         importProblem.getStyleClass().add("import-problem");
         importProblem.visibleProperty().bind(importProblem.textProperty().isNotEmpty());
         importProblem.managedProperty().bind(importProblem.visibleProperty());
+        setUpImportNotice();
+        setUpQueueControls();
 
-        VBox.setVgrow(rows.control(), Priority.ALWAYS);
         show(batchResults.control(), false);
-        var content = new VBox(11, editor, importProblem, batchResults.control(), resultControls.control(),
-                rows.control(), detailHeading(), rows.details(), runControls());
+        var workspace = batchWorkspace();
+        VBox.setVgrow(workspace, Priority.ALWAYS);
+        var content = new VBox(8, editor, importProblem, importNotice, batchResults.control(), resultControls.control(),
+                queueControls,
+                workspace, runControls());
         content.getStyleClass().add("slimdeo");
         content.setPadding(new Insets(20));
         var scene = new Scene(content, 1000, 680);
@@ -177,6 +209,7 @@ public final class SlimdeoView {
         window.setMinWidth(760);
         window.setMinHeight(660);
         window.setScene(scene);
+        window.setOnCloseRequest(this::requestClose);
         recursive.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
         window.show();
         loadSavedBatch("");
@@ -189,9 +222,54 @@ public final class SlimdeoView {
         return label;
     }
 
+    private SplitPane batchWorkspace() {
+        var detailArea = new VBox(5, detailHeading(), rows.details());
+        VBox.setVgrow(rows.details(), Priority.ALWAYS);
+        var workspace = new SplitPane(rows.control(), detailArea);
+        workspace.setId("batch-workspace");
+        workspace.getStyleClass().add("batch-workspace");
+        workspace.setOrientation(Orientation.VERTICAL);
+        workspace.setDividerPositions(0.60);
+        return workspace;
+    }
+
+    private void setUpImportNotice() {
+        importSummary.setWrapText(true);
+        importSummary.setMinWidth(0);
+        importSummary.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(importSummary, Priority.ALWAYS);
+        var details = new Button(messages.text("batch.import.details"));
+        details.setId("batch-import-issues");
+        details.setMinWidth(Region.USE_PREF_SIZE);
+        details.setOnAction(event -> dialogs.showImportIssues(importIssues));
+        importNotice.setId("batch-import-notice");
+        importNotice.getStyleClass().add("import-notice");
+        importNotice.setAlignment(Pos.CENTER_LEFT);
+        importNotice.getChildren().setAll(importSummary, details);
+        show(importNotice, false);
+    }
+
+    private void setUpQueueControls() {
+        queueLabel.setText(messages.text("batch.queue.label"));
+        moveEarlier.setId("batch-queue-earlier");
+        moveEarlier.setText(messages.text("batch.queue.earlier"));
+        moveEarlier.setOnAction(event -> moveWaitingRow(Move.EARLIER));
+        moveLater.setId("batch-queue-later");
+        moveLater.setText(messages.text("batch.queue.later"));
+        moveLater.setOnAction(event -> moveWaitingRow(Move.LATER));
+        for (var button : List.of(moveEarlier, moveLater)) {
+            button.setMinWidth(Region.USE_PREF_SIZE);
+            button.setTooltip(new Tooltip(messages.text("batch.queue.moveHelp")));
+        }
+        queueControls.setId("batch-queue-controls");
+        queueControls.setAlignment(Pos.CENTER_LEFT);
+        queueControls.getChildren().setAll(queueLabel, moveEarlier, moveLater);
+        show(queueControls, false);
+    }
+
     private void showPassageComparison() {
         Snapshot snapshot = savedBatch;
-        if (snapshot != null && snapshot.videoTreatment().lut().isEmpty()) {
+        if (snapshot != null) {
             rows.selectedPassage().ifPresent(selected -> new PassageDialog(window, messages).show(selected.report(),
                     () -> batch.comparePublished(snapshot.id(), selected.rowId(), passagePreview,
                             PassagePreview.Position.MIDDLE)));
@@ -297,7 +375,7 @@ public final class SlimdeoView {
         return new FlowPane(8, 8, addFiles, addFolder, recursive);
     }
 
-    private HBox tableControls() {
+    private FlowPane tableControls() {
         remove.setText(messages.text("batch.remove"));
         remove.setOnAction(event -> removeSelectedImports());
         rows.control().setOnKeyPressed(event -> {
@@ -312,11 +390,37 @@ public final class SlimdeoView {
             folders.clear();
             excludedSources.clear();
             excludedOccurrences.clear();
+            rowOptions.clear();
             schedulePreview(true);
         });
         refresh.setText(messages.text("batch.refresh"));
         refresh.setOnAction(event -> schedulePreview(true));
-        return new HBox(8, remove, clear, refresh);
+        editRows.setText(messages.text("batch.selection.edit"));
+        editRows.setId("batch-selection-settings");
+        editRows.disableProperty().bind(remove.disableProperty());
+        editRows.setOnAction(event -> editSelectedRows());
+        return new FlowPane(8, 8, remove, editRows, clear, refresh);
+    }
+
+    private void editSelectedRows() {
+        var selected = rows.selectedSources().stream().distinct().toList();
+        if (displayedPlan == null || selected.isEmpty()) {
+            return;
+        }
+        var defaults = new BatchRequest.RowOptions(
+                new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()));
+        var options = selected.stream().map(source -> rowOptions.getOrDefault(source, defaults)).distinct().toList();
+        var initial = options.size() == 1 ? options.getFirst() : defaults;
+        new RowOptionsDialog(window, messages).show(selected.size(), batch.supportedTargets(), initial,
+                settings.videoTreatment(), settings.suffix(), selected.stream().anyMatch(rowOptions::containsKey))
+                .ifPresent(edit -> {
+                    if (edit.options().isPresent()) {
+                        selected.forEach(source -> rowOptions.put(source, edit.options().orElseThrow()));
+                    } else {
+                        selected.forEach(rowOptions::remove);
+                    }
+                    schedulePreview(true);
+                });
     }
 
     private void removeSelectedImports() {
@@ -354,6 +458,7 @@ public final class SlimdeoView {
             }
         }
         files.removeAll(removedSources);
+        removedSources.forEach(rowOptions::remove);
         if (!folders.isEmpty()) {
             excludedSources.addAll(removedSources);
         }
@@ -367,7 +472,8 @@ public final class SlimdeoView {
         feedback.setMinWidth(0);
         feedback.setMinHeight(Region.USE_PREF_SIZE);
         feedback.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(feedback, Priority.ALWAYS);
+        feedback.visibleProperty().bind(feedback.textProperty().isNotEmpty());
+        feedback.managedProperty().bind(feedback.visibleProperty());
         start.setId("batch-start");
         start.setText(messages.text("batch.start"));
         start.getStyleClass().add("primary-action");
@@ -376,11 +482,14 @@ public final class SlimdeoView {
         analyze.setText(messages.text("analysis.run"));
         analyze.setOnAction(event -> analyzeBatch());
         cancel.setId("batch-cancel");
-        cancel.setOnAction(event -> {
-            cancel.setDisable(true);
-            feedback.setText(messages.text(runningAnalysis ? "analysis.cancelling" : "batch.cancelling"));
-            cancelOperation();
-        });
+        cancel.setOnAction(event -> interruptImmediately());
+        finishCurrent.setId("batch-stop-after-current");
+        finishCurrent.setText(messages.text("batch.stopAfterCurrent"));
+        finishCurrent.setTooltip(new Tooltip(messages.text("batch.stopAfterCurrentHelp")));
+        finishCurrent.setOnAction(event -> stopAfterCurrent());
+        cancelImport.setId("batch-import-cancel");
+        cancelImport.setText(messages.text("batch.import.cancel"));
+        cancelImport.setOnAction(event -> cancelPreview());
         resume.setText(messages.text("batch.resume"));
         resume.setId("batch-resume");
         resume.getStyleClass().add("primary-action");
@@ -389,13 +498,14 @@ public final class SlimdeoView {
         reload.setId("batch-reload");
         reload.setAccessibleHelp(messages.text("batch.refreshSavedHelp"));
         reload.setOnAction(event -> loadSavedBatch(""));
-        List.of(cancel, reload, resume, analyze, start).forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
-        var controls = new HBox(10, feedback, cancel, reload, resume, analyze, start);
-        controls.setAlignment(Pos.CENTER_LEFT);
+        List.of(cancelImport, finishCurrent, cancel, reload, resume, analyze, start)
+                .forEach(button -> button.setMinWidth(Region.USE_PREF_SIZE));
+        var controls = new FlowPane(10, 6, cancelImport, finishCurrent, cancel, reload, resume, analyze, start);
+        controls.setAlignment(Pos.CENTER_RIGHT);
         phaseProgress.setId("batch-phase-progress");
         phaseProgress.setMaxWidth(Double.MAX_VALUE);
         phaseProgress.setAccessibleText(messages.text("batch.progress.accessible"));
-        return new VBox(6, phaseProgress, controls);
+        return new VBox(6, phaseProgress, feedback, controls);
     }
 
     private void installDropTarget() {
@@ -435,7 +545,7 @@ public final class SlimdeoView {
         startOperation(task, sources -> {
             sources.folders().forEach(this::addFolder);
             addFiles(sources.files());
-        }, failure -> importProblem.setText(messages.preparationError(failure)));
+        }, failure -> importProblem.setText(messages.text("batch.previewError")));
     }
 
     private record DroppedSources(List<Path> files, List<Path> folders) {}
@@ -499,6 +609,7 @@ public final class SlimdeoView {
         clearAnalysis();
         displayedPlan = null;
         stopPreview();
+        importIssues = List.of();
         if (clearProblem) {
             importProblem.setText("");
         }
@@ -516,17 +627,26 @@ public final class SlimdeoView {
         var request = new BatchRequest(files, folders.stream()
                 .map(directory -> new BatchRequest.Folder(directory, recursive.isSelected())).toList(),
                 settings.outputDirectory(), settings.preserveStructure(), settings.suffix(), excludedSources,
-                settings.nameTemplate(), settings.target(), excludedOccurrences);
-        var task = new Task<BatchPlan>() {
+                settings.nameTemplate(), settings.target(), excludedOccurrences, rowOptions);
+        var task = new Task<ImportResult>() {
             @Override
-            protected BatchPlan call() throws Exception {
-                return planner.plan(request);
+            protected ImportResult call() throws Exception {
+                return planner.plan(request, progress -> updateMessage(messages.format("batch.import.progress",
+                        progress.directoriesVisited(), progress.filesVisited(), progress.videosFound())));
             }
         };
+        task.messageProperty().addListener((property, previous, message) -> {
+            if (previewTask == task && !message.isBlank()) {
+                feedback.setText(message);
+            }
+        });
         task.setOnSucceeded(event -> {
             if (previewTask == task) {
                 previewTask = null;
-                displayedPlan = task.getValue();
+                var result = task.getValue();
+                displayedPlan = result.plan();
+                importIssues = result.issues();
+                importSummary.setText(messages.format("batch.import.skipped", importIssues.size()));
                 rows.show(displayedPlan);
                 if (retryDraft != null && !rows.hasSelection()) {
                     rows.focusResults();
@@ -538,19 +658,24 @@ public final class SlimdeoView {
         task.setOnFailed(event -> {
             if (previewTask == task) {
                 previewTask = null;
-                Throwable failure = task.getException();
-                importProblem.setText(messages.preparationError(failure));
-                if (failure instanceof BatchImportException failedImport && folders.remove(failedImport.directory())) {
-                    // Preserve other inputs and rebuild their plan after removing the inaccessible folder.
-                    schedulePreview(false);
-                } else {
-                    feedback.setText("");
-                    refreshActions();
-                }
+                rows.show(new BatchPlan(List.of()));
+                importProblem.setText(messages.text("batch.previewError"));
+                feedback.setText("");
+                refreshActions();
             }
         });
         previewTask = task;
+        phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        refreshActions();
         Thread.ofPlatform().daemon().name("slimdeo-preview").start(task);
+    }
+
+    private void cancelPreview() {
+        stopPreview();
+        rows.show(new BatchPlan(List.of()));
+        feedback.setText(messages.text("batch.import.cancelled"));
+        refreshActions();
+        refresh.requestFocus();
     }
 
     private void stopPreview() {
@@ -569,11 +694,11 @@ public final class SlimdeoView {
         var retry = retryDraft;
         displayedPlan = null;
         rows.showSaved(plan, List.of());
-        runBatch(plan, List.of(), updates -> {
+        runBatch(plan, List.of(), (updates, control) -> {
             if (retry == null) {
-                batch.start(plan, target, audioMode, videoTreatment, updates);
+                batch.start(plan, target, audioMode, videoTreatment, updates, control);
             } else {
-                batch.startRetry(retry, plan, target, audioMode, videoTreatment, updates);
+                batch.startRetry(retry, plan, target, audioMode, videoTreatment, updates, control);
             }
         });
     }
@@ -629,29 +754,44 @@ public final class SlimdeoView {
     private void resumeBatch() {
         Snapshot snapshot = savedBatch;
         if (snapshot != null && snapshot.resumable()) {
-            runBatch(snapshot.plan(), snapshot.updates(), updates -> batch.resume(snapshot.id(), updates));
+            runBatch(snapshot.plan(), snapshot.updates(), (updates, control) ->
+                    batch.resume(snapshot.id(), updates, control));
         }
     }
 
     private void runBatch(BatchPlan plan, List<Update> previous, BatchRun.Work work) {
         runningBatch = true;
+        finishRequested = false;
+        closeAfterRun = false;
         resultControls.resetFilter();
         phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         cancel.setDisable(false);
         feedback.setText(messages.text("batch.starting"));
         importProblem.setText("");
 
-        var run = new BatchRun(plan, previous, messages, rows::update, progress -> {
+        var run = new BatchRun(plan, previous, messages, update -> {
+            if (rows.update(update)) {
+                refreshQueueControls();
+            }
+        }, progress -> {
             if (!cancel.isDisabled()) {
-                feedback.setText(progress.text());
+                feedback.setText(finishRequested
+                        ? messages.format("batch.finishingProgress", progress.text()) : progress.text());
                 phaseProgress.setProgress(progress.fraction().orElse(ProgressBar.INDETERMINATE_PROGRESS));
             }
+        }, order -> {
+            rows.showExecutionOrder(order);
+            refreshQueueControls();
         });
+        activeRun = run;
         startOperation(run.start(work), done -> {
-            run.finish();
-            loadSavedBatch("");
+            if (!finishBatchUi(run, null)) {
+                loadSavedBatch("");
+            }
         }, failure -> {
-            run.finish();
+            if (finishBatchUi(run, failure)) {
+                return;
+            }
             if (retryDraft != null && failure instanceof BatchActionException) {
                 schedulePreview(false);
                 importProblem.setText(messages.batchActionError(failure));
@@ -659,6 +799,82 @@ public final class SlimdeoView {
                 loadSavedBatch(messages.queueError(failure));
             }
         });
+    }
+
+    private boolean finishBatchUi(BatchRun run, Throwable failure) {
+        run.finish();
+        activeRun = null;
+        if (closeAfterRun && (failure == null || failure instanceof InterruptedException)) {
+            window.hide();
+            return true;
+        }
+        closeAfterRun = false;
+        return false;
+    }
+
+    private void stopAfterCurrent() {
+        if (activeRun == null || finishRequested) {
+            return;
+        }
+        activeRun.control().finishAfterCurrent();
+        finishRequested = true;
+        finishCurrent.setDisable(true);
+        feedback.setText(messages.text("batch.finishing"));
+        refreshQueueControls();
+        rows.control().requestFocus();
+    }
+
+    private void interruptImmediately() {
+        cancel.setDisable(true);
+        finishCurrent.setDisable(true);
+        feedback.setText(messages.text(runningAnalysis ? "analysis.cancelling" : "batch.cancelling"));
+        refreshQueueControls();
+        cancelOperation();
+    }
+
+    private void requestClose(WindowEvent event) {
+        if (!runningBatch) {
+            return;
+        }
+        event.consume();
+        if (closeAfterRun) {
+            return;
+        }
+        if (cancel.isDisabled()) {
+            closeAfterRun = true;
+            return;
+        }
+        var choice = dialogs.closeDuringBatch();
+        if (choice == BatchDialogs.CloseDuringBatch.KEEP_OPEN) {
+            return;
+        }
+        if (!runningBatch) {
+            window.hide();
+            return;
+        }
+        closeAfterRun = true;
+        if (choice == BatchDialogs.CloseDuringBatch.FINISH_CURRENT) {
+            stopAfterCurrent();
+        } else {
+            interruptImmediately();
+        }
+    }
+
+    private void moveWaitingRow(Move direction) {
+        if (!rows.canMoveWaiting(direction)) {
+            return;
+        }
+        if (runningBatch && activeRun != null) {
+            rows.selectedWaitingIndex().ifPresent(index -> activeRun.control().movePending(index, direction));
+        } else if (savedBatch != null && rows.selectedResults().size() == 1) {
+            UUID batchId = savedBatch.id();
+            UUID rowId = rows.selectedResults().getFirst().id();
+            startOperation(background(() -> batch.movePending(batchId, rowId, direction)), order -> {
+                rows.showExecutionOrder(order);
+                feedback.setText(messages.text("batch.queue.changed"));
+                refreshQueueControls();
+            }, failure -> loadSavedBatch(messages.batchActionError(failure)));
+        }
     }
 
     private void loadSavedBatch(String previousError) {
@@ -694,9 +910,10 @@ public final class SlimdeoView {
 
     private void showSavedBatch(Snapshot snapshot) {
         rows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds());
+        rows.showExecutionOrder(snapshot.resumable() ? snapshot.executionOrder() : List.of());
         savedSummary.setText(messages.savedBatchSettings(snapshot));
         batchResults.show(BatchReport.from(snapshot));
-        feedback.setText("");
+        feedback.setText(snapshot.resumable() ? messages.text("batch.queue.paused") : "");
     }
 
     private void openNewBatch() {
@@ -739,6 +956,8 @@ public final class SlimdeoView {
         folders.clear();
         excludedSources.clear();
         excludedOccurrences.clear();
+        rowOptions.clear();
+        retry.recipes().forEach((source, recipe) -> rowOptions.put(source, new BatchRequest.RowOptions(recipe)));
         settings.setRetrySettings(retry.targetVmaf(), retry.audioMode(), retry.videoTreatment());
         schedulePreview(true);
         rows.control().requestFocus();
@@ -754,6 +973,7 @@ public final class SlimdeoView {
         folders.clear();
         excludedSources.clear();
         excludedOccurrences.clear();
+        rowOptions.clear();
         schedulePreview(true);
         addFiles.requestFocus();
     }
@@ -796,10 +1016,25 @@ public final class SlimdeoView {
             batch.purge();
             return null;
         }), ignored -> {
+            configuredLanguage = Optional.empty();
             resetDraft();
             importProblem.setText("");
             feedback.setText(messages.text("batch.data.purged"));
         }, failure -> importProblem.setText(messages.queueError(failure)));
+    }
+
+    private void chooseLanguage() {
+        LanguageDialog.choose(window, messages, configuredLanguage)
+                .map(LanguageDialog.Choice::language)
+                .filter(language -> !language.equals(configuredLanguage))
+                .ifPresent(language -> startOperation(background(() -> {
+                    languagePreferences.save(language);
+                    return language;
+                }), saved -> {
+                    configuredLanguage = saved;
+                    importProblem.setText("");
+                    feedback.setText(messages.text("language.saved"));
+                }, failure -> importProblem.setText(messages.text("language.saveFailed"))));
     }
 
     private void inspectVideo() {
@@ -874,6 +1109,7 @@ public final class SlimdeoView {
         editor.setDisable(busy);
         draftControls.setDisable(!queueAvailable);
         show(draftControls, drafting);
+        show(importNotice, drafting && !importIssues.isEmpty());
         show(imports, retryDraft == null);
         show(retryControls, retryDraft != null);
         leaveRetry.setText(messages.text(savedBehindDraft ? "batch.retry.back" : "batch.retry.cancel"));
@@ -892,7 +1128,12 @@ public final class SlimdeoView {
         show(analyze, drafting && queueAvailable && !runningAnalysis);
         cancel.setText(messages.text(runningAnalysis ? "analysis.cancel" : "batch.cancel"));
         show(cancel, runningBatch || runningAnalysis);
-        show(phaseProgress, runningBatch || runningAnalysis);
+        show(finishCurrent, runningBatch);
+        finishCurrent.setDisable(!runningBatch || finishRequested || cancel.isDisabled());
+        show(cancelImport, previewTask != null);
+        show(phaseProgress, runningBatch || runningAnalysis || previewTask != null);
+        phaseProgress.setAccessibleText(messages.text(previewTask == null ? "batch.progress.accessible"
+                : "batch.import.accessible"));
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);
@@ -900,6 +1141,17 @@ public final class SlimdeoView {
         resultControls.refresh(busy || !reviewing, reviewing && !savedBatch.resumable(), treated);
         reload.setText(messages.text(queueAvailable ? "batch.refreshSaved" : "batch.reload"));
         show(reload, !busy && !runningBatch && (!queueAvailable || savedBatch != null));
+        refreshQueueControls();
+    }
+
+    private void refreshQueueControls() {
+        boolean available = (runningBatch || queueAvailable && savedBatch != null && savedBatch.resumable())
+                && rows.canReorder();
+        show(queueControls, available);
+        queueLabel.setText(messages.text(runningBatch ? "batch.queue.active" : "batch.queue.label"));
+        boolean enabled = available && (runningBatch ? !finishRequested && !cancel.isDisabled() : operation == null);
+        moveEarlier.setDisable(!enabled || !rows.canMoveWaiting(Move.EARLIER));
+        moveLater.setDisable(!enabled || !rows.canMoveWaiting(Move.LATER));
     }
 
     private boolean canEditDraft() {

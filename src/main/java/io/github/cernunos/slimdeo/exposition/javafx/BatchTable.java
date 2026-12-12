@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -32,6 +33,8 @@ import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchPlan;
+import io.github.cernunos.slimdeo.application.BatchRunControl.Move;
+import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
@@ -46,6 +49,9 @@ final class BatchTable {
     private final TextArea details = new TextArea();
     private final TableColumn<Row, String> status;
     private final TableColumn<Row, String> analysisStatus;
+    private final TableColumn<Row, Integer> executionRank = new TableColumn<>();
+    private List<Integer> executionOrder = List.of();
+    private long waitingCount;
 
     BatchTable(Messages messages) {
         this.messages = messages;
@@ -56,6 +62,7 @@ final class BatchTable {
         sorted.comparatorProperty().bind(table.comparatorProperty());
         table.setItems(sorted);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.setMinHeight(76);
         table.setPrefHeight(260);
         var source = column("batch.source", 320, row -> new ReadOnlyStringWrapper(row.source()));
         var destination = column("batch.destination", 320, row -> new ReadOnlyStringWrapper(row.destination()));
@@ -65,7 +72,17 @@ final class BatchTable {
         analysisStatus = column("analysis.column", 208, row -> row.analysisStatus);
         analysisStatus.setMinWidth(150);
         analysisStatus.setVisible(false);
-        table.getColumns().setAll(List.of(source, destination, status, analysisStatus));
+        var orderLabel = new Label(messages.text("batch.queue.order"));
+        orderLabel.setTooltip(new Tooltip(messages.text("batch.queue.orderHelp")));
+        executionRank.setId("batch-execution-order");
+        executionRank.setGraphic(orderLabel);
+        executionRank.setPrefWidth(84);
+        executionRank.setMinWidth(66);
+        executionRank.setMaxWidth(112);
+        executionRank.setReorderable(false);
+        executionRank.setVisible(false);
+        executionRank.setCellValueFactory(cell -> cell.getValue().executionRank);
+        table.getColumns().setAll(List.of(executionRank, source, destination, status, analysisStatus));
         table.setPlaceholder(new Label(messages.text("batch.empty")));
         table.getSelectionModel().selectedItemProperty().addListener((property, previous, selected) -> {
             details.textProperty().unbind();
@@ -82,7 +99,7 @@ final class BatchTable {
         details.setAccessibleText(messages.text("batch.details"));
         details.setEditable(false);
         details.setWrapText(true);
-        details.setMinHeight(144);
+        details.setMinHeight(64);
         details.setPrefHeight(154);
     }
 
@@ -140,6 +157,54 @@ final class BatchTable {
     record SelectedPassage(UUID rowId, PassageReport report) {
     }
 
+    OptionalInt selectedWaitingIndex() {
+        var selected = selectedRows();
+        return selected.size() == 1 && selected.getFirst().waiting()
+                ? OptionalInt.of(selected.getFirst().index) : OptionalInt.empty();
+    }
+
+    boolean canMoveWaiting(Move move) {
+        var selection = selectedWaitingIndex();
+        if (selection.isEmpty()) {
+            return false;
+        }
+        int position = executionOrder.indexOf(selection.getAsInt());
+        if (position < 0) {
+            return false;
+        }
+        int step = move == Move.EARLIER ? -1 : 1;
+        for (int candidate = position + step; candidate >= 0 && candidate < executionOrder.size(); candidate += step) {
+            if (planRows.get(executionOrder.get(candidate)).waiting()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean canReorder() {
+        return executionOrder.size() >= 2 && waitingCount >= 2;
+    }
+
+    void showExecutionOrder(List<Integer> order) {
+        if (executionOrder.equals(order)) {
+            return;
+        }
+        executionOrder = List.copyOf(order);
+        planRows.forEach(row -> row.executionRank.set(null));
+        for (int position = 0; position < order.size(); position++) {
+            planRows.get(order.get(position)).executionRank.set(position + 1);
+        }
+        executionRank.setVisible(!order.isEmpty());
+        if (order.isEmpty()) {
+            table.getSortOrder().remove(executionRank);
+        } else if (table.getSortOrder().isEmpty()) {
+            executionRank.setSortType(TableColumn.SortType.ASCENDING);
+            table.getSortOrder().add(executionRank);
+        } else if (table.getSortOrder().contains(executionRank)) {
+            table.sort();
+        }
+    }
+
     void filter(Optional<Outcome> outcome) {
         var selected = selectedRows();
         table.getSelectionModel().clearSelection();
@@ -158,6 +223,7 @@ final class BatchTable {
     }
 
     private void show(BatchPlan plan, List<Update> updates, List<UUID> ids, boolean saved) {
+        showExecutionOrder(List.of());
         analysisStatus.setVisible(false);
         status.setText(messages.text(saved ? "batch.status" : "batch.destinationStatus"));
         Set<UUID> selectedIds = Set.copyOf(selectedResults().stream().map(SelectedRow::id).toList());
@@ -169,6 +235,7 @@ final class BatchTable {
             newRows.add(plannedRow(plan.entries().get(index), index, id, saved));
         }
         updates.forEach(update -> update(newRows.get(update.index()), update));
+        waitingCount = newRows.stream().filter(Row::waiting).count();
         planRows.setAll(newRows);
         table.getItems().stream().filter(row -> row.id.filter(selectedIds::contains).isPresent()
                 || selectedSources.contains(row.entry.source())).forEach(table.getSelectionModel()::select);
@@ -177,11 +244,19 @@ final class BatchTable {
         }
     }
 
-    void update(Update update) {
-        update(planRows.get(update.index()), update);
+    boolean update(Update update) {
+        var row = planRows.get(update.index());
+        boolean stateChanged = row.state != update.state();
+        boolean wasWaiting = row.waiting();
+        update(row, update);
+        if (row.waiting() != wasWaiting) {
+            waitingCount += wasWaiting ? -1 : 1;
+        }
+        return stateChanged;
     }
 
     private void update(Row row, Update update) {
+        row.state = update.state();
         row.passage = update.outputStatus().filter(status -> status == PublishedOutputStatus.MATCHES)
                 .flatMap(ignored -> update.result()).filter(Av1ConversionResult::published)
                 .flatMap(Av1ConversionResult::passage);
@@ -256,7 +331,9 @@ final class BatchTable {
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper details = new ReadOnlyStringWrapper();
+        private final ReadOnlyObjectWrapper<Integer> executionRank = new ReadOnlyObjectWrapper<>();
         private final ReadOnlyObjectWrapper<Outcome> outcome;
+        private State state = State.NOT_RUN;
         private Optional<PassageReport> passage = Optional.empty();
 
         private Row(BatchPlan.Entry entry, int index, Optional<UUID> id) {
@@ -274,10 +351,17 @@ final class BatchTable {
             return entry.destination().map(Path::toString).orElse("");
         }
 
+        private boolean waiting() {
+            return entry.ready() && (state == State.NOT_RUN || state == State.INTERRUPTED);
+        }
+
         private void describe(String description) {
             String paths = messages.format("batch.detail.source", source());
             if (entry.destination().isPresent()) {
                 paths += "\n" + messages.format("batch.detail.destination", destination());
+            }
+            if (entry.recipeOverride().isPresent()) {
+                paths += "\n" + messages.rowRecipe(entry.recipeOverride().orElseThrow());
             }
             details.set(description.isEmpty() ? paths : description + "\n\n" + paths);
         }

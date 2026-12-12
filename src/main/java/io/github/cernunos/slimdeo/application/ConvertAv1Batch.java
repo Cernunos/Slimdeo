@@ -13,10 +13,10 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.stream.IntStream;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
-import io.github.cernunos.slimdeo.domain.QualityTarget;
 
 /** Executes the ready entries of an approved batch plan, one video at a time. */
 public final class ConvertAv1Batch {
@@ -91,6 +91,11 @@ public final class ConvertAv1Batch {
         }
     }
 
+    @FunctionalInterface
+    interface Schedule {
+        OptionalInt next() throws IOException;
+    }
+
     public ConvertAv1Batch(ConvertAv1 converter, BatchFiles files) {
         this.converter = converter;
         this.files = files;
@@ -129,14 +134,19 @@ public final class ConvertAv1Batch {
 
     void run(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment, IntPredicate eligible,
              Consumer<Update> updates, Recording recording) throws IOException {
-        QualityTarget.forPoints(vmafTarget);
+        var order = IntStream.range(0, plan.entries().size())
+                .filter(index -> plan.entries().get(index).ready() && eligible.test(index)).iterator();
+        run(plan, new BatchRecipe(vmafTarget, audioMode, treatment),
+                () -> order.hasNext() ? OptionalInt.of(order.nextInt()) : OptionalInt.empty(), updates, recording);
+    }
+
+    void run(BatchPlan plan, BatchRecipe defaultRecipe, Schedule schedule, Consumer<Update> updates,
+             Recording recording) throws IOException {
         EncodingToolStatus tools = null;
         ConversionPreflightException toolFailure = null;
-        for (int index = 0; index < plan.entries().size(); index++) {
+        for (var next = schedule.next(); next.isPresent(); next = schedule.next()) {
+            int index = next.orElseThrow();
             Entry entry = plan.entries().get(index);
-            if (!entry.ready() || !eligible.test(index)) {
-                continue;
-            }
             if (Thread.currentThread().isInterrupted()) {
                 updates.accept(Update.stopped(index, State.NOT_RUN));
                 continue;
@@ -159,7 +169,8 @@ public final class ConvertAv1Batch {
                         throw failure;
                     }
                 }
-                terminal = Update.result(index, convert(entry, vmafTarget, audioMode, treatment, progress, recording, tools));
+                terminal = Update.result(index, convert(entry, entry.recipeOr(defaultRecipe), progress, recording,
+                        tools));
             } catch (BatchStoreException failure) {
                 throw failure;
             } catch (InterruptedException stopped) {
@@ -181,7 +192,7 @@ public final class ConvertAv1Batch {
         updates.accept(update);
     }
 
-    private Av1ConversionResult convert(Entry entry, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
+    private Av1ConversionResult convert(Entry entry, BatchRecipe recipe,
                                         RowProgress progress, Recording recording, EncodingToolStatus tools)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
@@ -193,8 +204,8 @@ public final class ConvertAv1Batch {
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
         var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, vmafTarget, audioMode, treatment, progress::report,
-                recording.observe(progress.index, source, tools), tools);
+        return converter.convertAfterToolCheck(source, destination, recipe.targetVmaf(), recipe.audioMode(),
+                recipe.videoTreatment(), progress::report, recording.observe(progress.index, source, tools), tools);
     }
 
     private static final class RowProgress {

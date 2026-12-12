@@ -125,7 +125,7 @@ final class BatchReportActions {
         if (row.state().phase() != Phase.PUBLISHED || passage.isEmpty()) {
             throw new BatchStoreException(BatchStoreException.Reason.CHANGED);
         }
-        if (batch.videoTreatment().lut().isPresent()) {
+        if (row.entry().recipeOr(batch.defaultRecipe()).videoTreatment().lut().isPresent()) {
             throw new ConversionPreflightException(ConversionPreflightException.Reason.PREVIEW_LUT_UNAVAILABLE);
         }
         Path destination = row.entry().destination().orElseThrow();

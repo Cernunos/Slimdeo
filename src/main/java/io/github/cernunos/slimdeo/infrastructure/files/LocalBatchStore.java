@@ -104,8 +104,7 @@ public final class LocalBatchStore implements BatchStore {
                     }
                     requireMatchingRow(batch, index, rows.get(index));
                 }
-                return new StoredBatch(batch.id(), batch.targetVmaf(), batch.plan(), rows, batch.audioMode(),
-                        batch.videoTreatment(), batch.rowIds(), batch.retryOf());
+                return batch.withRows(rows);
             } catch (IOException | IllegalArgumentException malformed) {
                 throw new BatchStoreException(Reason.CORRUPT, malformed);
             }
@@ -129,6 +128,17 @@ public final class LocalBatchStore implements BatchStore {
         }
 
         @Override
+        public void saveExecutionOrder(UUID batchId, List<Integer> order) throws IOException {
+            var previous = snapshot().filter(active -> active.batch().id().equals(batchId))
+                    .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
+            var next = new Snapshot(previous.generation(), previous.batch().withExecutionOrder(order));
+            persist(() -> {
+                files.replace(ACTIVE, BatchStateCodec.encodeSnapshot(next), MAX_SNAPSHOT_BYTES);
+                cachedSnapshot = Optional.of(next);
+            });
+        }
+
+        @Override
         public void saveRow(UUID batchId, int index, StoredRow row) throws IOException {
             Snapshot snapshot = currentBatch(batchId, index);
             requireMatchingRow(snapshot.batch(), index, row);
@@ -139,9 +149,10 @@ public final class LocalBatchStore implements BatchStore {
         @Override
         public void record(StoredAttempt attempt) throws IOException {
             Snapshot snapshot = currentBatch(attempt.batchId(), attempt.rowIndex());
-            if (attempt.targetVmaf() != snapshot.batch().targetVmaf()
-                    || attempt.audioMode() != snapshot.batch().audioMode()
-                    || attempt.lutApplied() != snapshot.batch().videoTreatment().lut().isPresent()) {
+            var recipe = snapshot.batch().recipeFor(attempt.rowIndex());
+            if (attempt.targetVmaf() != recipe.targetVmaf()
+                    || attempt.audioMode() != recipe.audioMode()
+                    || attempt.lutApplied() != recipe.videoTreatment().lut().isPresent()) {
                 throw new BatchStoreException(Reason.CHANGED);
             }
             persist(() -> journal.record(attempt));
@@ -220,6 +231,7 @@ public final class LocalBatchStore implements BatchStore {
             persist(() -> {
                 clearActive();
                 archive.purge();
+                LocalLanguagePreferences.clear(files);
                 files.clearTemporary();
             });
             purgeAttempts();
@@ -261,7 +273,7 @@ public final class LocalBatchStore implements BatchStore {
             if ((row.phase() == Phase.BLOCKED) == entry.ready()) {
                 throw new IllegalArgumentException("Saved row eligibility differs from the plan");
             }
-            if (row.result().filter(result -> result.targetVmaf() != batch.targetVmaf()
+            if (row.result().filter(result -> result.targetVmaf() != batch.recipeFor(index).targetVmaf()
                     || entry.destination().filter(result.destination()::equals).isEmpty()).isPresent()) {
                 throw new IllegalArgumentException("Saved row result differs from the plan");
             }

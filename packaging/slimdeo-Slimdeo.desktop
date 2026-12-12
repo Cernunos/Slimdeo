@@ -3,7 +3,17 @@
 Type=Application
 Name=Slimdeo
 Comment=Desktop video compression with quality verification
+Comment[cs]=Komprese videa s kontrolou kvality
+Comment[de]=Videokomprimierung mit Qualitätsprüfung
+Comment[es]=Compresión de vídeo con verificación de calidad
 Comment[fr]=Compression vidéo avec vérification de la qualité
+Comment[hi]=गुणवत्ता की जाँच के साथ वीडियो संपीड़न
+Comment[hu]=Videótömörítés minőségellenőrzéssel
+Comment[it]=Compressione video con verifica della qualità
+Comment[nl]=Videocompressie met kwaliteitscontrole
+Comment[pl]=Kompresja wideo z kontrolą jakości
+Comment[ro]=Compresie video cu verificarea calității
+Comment[zh_CN]=压缩视频并验证画质
 Exec=/opt/slimdeo/bin/Slimdeo
 Icon=/opt/slimdeo/lib/Slimdeo.png
 Terminal=false

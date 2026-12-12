@@ -30,6 +30,7 @@ import io.github.cernunos.slimdeo.application.BatchFiles.FileIdentity;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Entry;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
+import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
 import io.github.cernunos.slimdeo.application.ChromaReport;
@@ -86,6 +87,53 @@ class LocalBatchStoreTest {
         }
         assertFalse(Files.exists(batch.plan().entries().getFirst().source()));
         assertFalse(Files.exists(batch.plan().entries().getFirst().destination().orElseThrow()));
+    }
+
+    @Test
+    void savesAConfiguredOrderWithoutReassigningTheRecipeOrAnExistingResult() throws IOException {
+        var old = batch();
+        var store = new LocalBatchStore(state());
+        try (var locked = store.open()) {
+            locked.replace(old);
+        }
+        assertEquals("4", readProperties(state().resolve("batch.properties")).getProperty("schema"));
+        try (var locked = store.open()) {
+            var inherited = locked.load().orElseThrow();
+            assertEquals(List.of(0), inherited.executionOrder());
+            assertEquals(inherited.defaultRecipe(), inherited.recipeFor(0));
+        }
+
+        var first = old.plan().entries().getFirst();
+        var lut = new VideoTreatment.Lut(directory.resolve("S-Log3 vers Rec.709.cube"), "a".repeat(64));
+        var recipe = new BatchRecipe(99, AudioMode.FLAC, new VideoTreatment(Optional.of(lut)));
+        Path sourcePath = directory.resolve("portrait.mov");
+        var source = new FileIdentity(sourcePath, Optional.of("device/portrait"), 5000,
+                RECORDED_AT, RECORDED_AT.minus(Duration.ofHours(1)));
+        var second = new Entry(sourcePath, Optional.of(source), first.outputRoot(),
+                first.outputRoot().map(path -> path.resolve("portrait-av1.mkv")), Optional.empty(), Optional.of(recipe));
+        var plan = new BatchPlan(List.of(first, old.plan().entries().getLast(), second));
+        var next = new StoredBatch(UUID.randomUUID(), 97, plan,
+                List.of(emptyRow(Phase.PENDING), emptyRow(Phase.BLOCKED), emptyRow(Phase.PENDING)));
+        var verified = verifiedRow(next, Phase.PUBLISHED);
+        try (var locked = store.open()) {
+            locked.replace(next);
+            locked.saveRow(next.id(), 0, verified);
+            var generation = activeGeneration();
+            locked.saveExecutionOrder(next.id(), List.of(2, 0));
+            assertEquals(generation, activeGeneration());
+        }
+        assertEquals("5", readProperties(state().resolve("batch.properties")).getProperty("schema"));
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var reopened = locked.load().orElseThrow();
+            assertEquals(plan, reopened.plan());
+            assertEquals(next.rowIds(), reopened.rowIds());
+            assertEquals(next.defaultRecipe(), reopened.recipeFor(0));
+            assertEquals(recipe, reopened.recipeFor(2));
+            assertEquals(verified, reopened.rows().getFirst());
+            assertEquals(List.of(2, 0), reopened.executionOrder());
+            locked.archiveActive(next.id(), RECORDED_AT);
+            assertEquals(reopened, locked.loadArchived(next.id()).orElseThrow());
+        }
     }
 
     @Test

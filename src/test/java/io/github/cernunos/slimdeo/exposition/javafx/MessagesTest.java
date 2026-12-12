@@ -24,7 +24,7 @@ import io.github.cernunos.slimdeo.application.AudioMode;
 import io.github.cernunos.slimdeo.application.Av1Analysis;
 import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
-import io.github.cernunos.slimdeo.application.BatchImportException;
+import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
@@ -274,8 +274,11 @@ class MessagesTest {
             assertFalse(english.text(key).isBlank(), state.name());
             assertNotEquals(english.text(key), french.text(key), state.name());
         }
-        var failedImport = new BatchImportException(Path.of("Vacances {2026}"), new IOException("Access denied"));
-        assertTrue(french.preparationError(failedImport).contains("Vacances {2026}"));
+        for (var reason : ScanIssue.Reason.values()) {
+            var issue = new ScanIssue(Path.of("Vacances {2026}"), reason);
+            assertTrue(french.importIssue(issue).contains("Vacances {2026}"), reason.name());
+            assertNotEquals(english.importIssue(issue), french.importIssue(issue), reason.name());
+        }
     }
 
     @Test
@@ -290,7 +293,7 @@ class MessagesTest {
         assertTrue(french.batchUpdate(conflict).startsWith("Le chemin de sortie était déjà occupé."));
         assertTrue(french.batchUpdate(conflict).contains("Slimdeo a conservé le fichier ou le dossier présent."));
         assertFalse(french.batchUpdate(conflict).contains("supprimé"));
-        assertEquals("Non lancée", french.batchUpdate(pending));
+        assertEquals("En attente", french.batchUpdate(pending));
     }
 
     @Test

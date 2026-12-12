@@ -15,7 +15,7 @@ import sys
 import tempfile
 import uuid
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -65,6 +65,21 @@ def find_single(directory, glob):
     paths = sorted(directory.glob(glob))
     check(len(paths) == 1, f"Expected exactly one {glob} in {directory}, found {paths}")
     return paths[0]
+
+
+def catalog_languages(desktop, launcher):
+    root = ROOT.parent / "src/main/resources/i18n"
+    expected = {path.name for path in root.glob("messages*.properties")}
+    application = find_single(desktop.media_directory(launcher).parent, "slimdeo-*.jar")
+    with ZipFile(application) as archive:
+        packaged = {
+            entry.name for name in archive.namelist()
+            if (entry := PurePosixPath(name)).parent == PurePosixPath("i18n")
+            and entry.name.startswith("messages") and entry.suffix == ".properties"
+        }
+    check("messages.properties" in packaged and packaged == expected, "The installed app has unexpected catalogs")
+    return ["en", *(name.removeprefix("messages_").removesuffix(".properties").replace("_", "-")
+                    for name in sorted(packaged - {"messages.properties"}))]
 
 
 class Desktop:
@@ -314,7 +329,7 @@ def smoke(desktop, launcher, state, report, language):
     desktop.launch(launcher, f"--state-dir={state}", f"--language={language}", f"--smoke-window={report}",
                    graphical=True)
     receipt = desktop.app_receipt(launcher, report, "ready")
-    check(receipt["language"] == language, f"The packaged window did not use locale {language}")
+    check(receipt["languageTag"] == language, f"The packaged window did not use locale {language}")
     return receipt
 
 
@@ -451,10 +466,11 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     desktop.install(installer, VERSION, work / "install-upgrade.log")
     launcher = desktop.installed_launcher()
     verify_preserved(previous_hashes)
-    for language in ("fr", "en"):
+    languages = catalog_languages(desktop, launcher)
+    for language in languages:
         smoke(desktop, launcher, state, work / f"installed-{language}.txt", language)
     lines.append(f"Upgraded {PREVIOUS_VERSION} after reproducing the missing FFmpeg failure without host tools.")
-    lines.append("Installed GUI launched in French and English with the embedded Java runtime.")
+    lines.append(f"Installed GUI launched with embedded Java in {', '.join(languages)}.")
 
     ffmpeg = desktop.media_executable(launcher, "ffmpeg")
     ffprobe = desktop.media_executable(launcher, "ffprobe")
