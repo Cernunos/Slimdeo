@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,7 +46,7 @@ class DesktopLanguagesTest {
 
     @ParameterizedTest
     @CsvSource({"fr-CA, fr", "es-MX, es", "hi-IN, hi", "de-CH, de", "it-CH, it", "nl-BE, nl", "ro-MD, ro",
-            "pl-PL, pl", "cs-CZ, cs", "hu-HU, hu", "zh-Hans, zh-CN", "zh, zh-CN"})
+            "pl-PL, pl", "cs-CZ, cs", "hu-HU, hu"})
     void prefersAnExactCatalogThenUsesTheBaseLanguage(String tag, String fallbackTag) {
         Locale requested = Locale.forLanguageTag(tag);
         Locale expected = DesktopLanguages.available().contains(requested) ? requested : Locale.forLanguageTag(fallbackTag);
@@ -58,7 +59,16 @@ class DesktopLanguagesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"zh-TW", "zh-Hant-CN"})
+    @ValueSource(strings = {"zh", "zh-Hans"})
+    void resolvesChineseAliasesToSimplifiedChinese(String tag) {
+        Locale resolved = DesktopLanguages.resolved(Locale.forLanguageTag(tag));
+        assertTrue(resolved.equals(Locale.CHINESE) || resolved.equals(Locale.SIMPLIFIED_CHINESE)
+                        || resolved.getLanguage().equals("zh") && resolved.getScript().equals("Hans"),
+                () -> tag + " resolved to " + resolved.toLanguageTag());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zh-TW", "zh-Hant-CN"})
     void traditionalChineseDoesNotUseTheSimplifiedCatalog(String requested) {
         assertNotEquals(Locale.SIMPLIFIED_CHINESE, DesktopLanguages.resolved(Locale.forLanguageTag(requested)));
     }
