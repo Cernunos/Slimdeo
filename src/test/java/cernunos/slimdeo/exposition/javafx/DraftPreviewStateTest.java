@@ -124,7 +124,7 @@ class DraftPreviewStateTest {
         assertTrue(state.start(retry));
         var result = planner.plan(retry.request(), retry.inventory(), progress -> fail("Unexpected folder traversal"));
         assertTrue(state.complete(retry, result));
-        assertEquals(Optional.of(source.resolveSibling("source-compact.mkv")),
+        assertEquals(Optional.of(source.toRealPath().resolveSibling("source-compact.mkv")),
                 result.plan().entries().getFirst().destination());
     }
 
