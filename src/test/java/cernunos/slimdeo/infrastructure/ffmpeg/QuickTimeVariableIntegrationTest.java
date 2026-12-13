@@ -16,6 +16,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
@@ -26,12 +27,15 @@ import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVariableTestMedia.FractionalVariant;
 import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVariableTestMedia.Variant;
 
 import static cernunos.slimdeo.infrastructure.ffmpeg.TimedMetadataTestMedia.sha256;
+import static cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVariableTestMedia.FRACTIONAL_FRAME_COUNT;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,6 +61,42 @@ class QuickTimeVariableIntegrationTest {
         Path source = timeline.source("durées filmées.mov", Variant.VARIABLE);
         byte[] sourceDigest = sha256(source);
         assertMp4LosesTerminalDuration(source);
+        var result = publishFromNormalPreview(source);
+        Path output = result.destination();
+        display.assertGeometryAndTimestamps(source, output);
+        timeline.assertPacketTimes(source, output);
+        assertEquals(0, TERMINAL_DURATION.compareTo(timeline.packets(output).getLast().duration()));
+        assertMediaProof(source, output, result, 24, 52920);
+        assertRefusesDriftAtEndOfLastImage(source, output);
+        assertRefusesShiftFromCameraClock(source, output);
+        assertArrayEquals(sourceDigest, sha256(source));
+        assertNoWorkspace();
+    }
+
+    @Test
+    void publishesFractionalCadenceWithBothHalfTiesAndPreservesTheEditedCameraClock() throws Exception {
+        Path source = timeline.fractionalSource("29,97 images.mov", FractionalVariant.TIE_EVEN);
+        byte[] sourceDigest = sha256(source);
+        var intervals = timeline.packets(source);
+        assertEquals(FRACTIONAL_FRAME_COUNT, intervals.size());
+        var longDuration = new BigDecimal("0.035000000");
+        assertEquals(List.of(intervals.get(23), intervals.get(72)),
+                intervals.stream().filter(frame -> frame.duration().equals(longDuration)).toList());
+        assertEquals(0, new BigDecimal("3.070000000").compareTo(intervals.getLast().end()));
+        var result = publishFromNormalPreview(source);
+        Path output = result.destination();
+
+        byte[] outputDigest = sha256(output);
+        display.assertGeometryAndTimestamps(source, output, FRACTIONAL_FRAME_COUNT);
+        timeline.assertPacketTimes(source, output, FRACTIONAL_FRAME_COUNT);
+        assertMediaProof(source, output, result, FRACTIONAL_FRAME_COUNT, 135387);
+        assertRefusesShiftFromCameraClock(source, output);
+        assertArrayEquals(sourceDigest, sha256(source));
+        assertArrayEquals(outputDigest, sha256(output));
+        assertNoWorkspace();
+    }
+
+    private Av1ConversionResult publishFromNormalPreview(Path source) throws Exception {
         var files = new LocalBatchFiles();
         var request = new BatchRequest(List.of(source), List.of(), Optional.empty(), false, "-av1").withContentSearch(true);
         var plan = new PlanAv1Batch(files, new FfprobeDiscovery()).plan(request);
@@ -74,14 +114,7 @@ class QuickTimeVariableIntegrationTest {
         assertTrue(result.published(), result::toString);
         assertTrue(Files.size(output) < Files.size(source));
         assertEquals(Optional.of("flac"), result.outputAudioCodec());
-        display.assertGeometryAndTimestamps(source, output);
-        timeline.assertPacketTimes(source, output);
-        assertEquals(0, TERMINAL_DURATION.compareTo(timeline.packets(output).getLast().duration()));
-        assertMediaProof(source, output, result);
-        assertRefusesDriftAtEndOfLastImage(source, output);
-        assertRefusesShiftFromCameraClock(source, output);
-        assertArrayEquals(sourceDigest, sha256(source));
-        assertNoWorkspace();
+        return result;
     }
 
     private void assertMp4LosesTerminalDuration(Path source) throws Exception {
@@ -98,14 +131,15 @@ class QuickTimeVariableIntegrationTest {
         assertTrue(terminal.duration().subtract(lost.duration()).compareTo(TOLERANCE) > 0, lost::toString);
     }
 
-    private void assertMediaProof(Path source, Path candidate, Av1ConversionResult result) throws Exception {
+    private void assertMediaProof(Path source, Path candidate, Av1ConversionResult result, int frameCount, int samples)
+            throws Exception {
         try (var archive = media.readArchive(candidate)) {
             media.assertArchive(source, archive, "source-quicktime-moov.movbox");
         }
-        assertEquals(media.audioHash(source, "-af", "atrim=end_sample=52920"), media.audioHash(candidate));
+        assertEquals(media.audioHash(source, "-af", "atrim=end_sample=" + samples), media.audioHash(candidate));
         assertTrue(timeline.audioOffset(source).subtract(timeline.audioOffset(candidate)).abs().compareTo(TOLERANCE) <= 0);
-        var raster = display.vmaf(source, candidate, false);
-        var presented = display.vmaf(source, candidate, true);
+        var raster = display.vmaf(source, candidate, false, frameCount);
+        var presented = display.vmaf(source, candidate, true, frameCount);
         var lower = raster.min(presented);
         assertTrue(lower.compareTo(BigDecimal.valueOf(95)) >= 0, () -> raster + " / " + presented);
         assertTrue(result.vmafScore().orElseThrow().subtract(lower).abs().compareTo(new BigDecimal("0.02")) <= 0, result::toString);
@@ -155,9 +189,36 @@ class QuickTimeVariableIntegrationTest {
         assertNoWorkspace();
     }
 
-    @Test
-    void retainsAnOccupiedDestinationAndRefusesATruncatedVariableMovie() throws Exception {
-        Path source = timeline.source("chronologie et empreinte.mov", Variant.VARIABLE);
+    @ParameterizedTest
+    @CsvSource({"CUMULATIVE_DRIFT, UNSUPPORTED_FRAME_TIMING",
+            "DUPLICATE_TIMESTAMPS, QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS",
+            "MISSING_LAST_DURATION, QUICKTIME_VIDEO_TIMELINE_DURATION", "PARTIAL_EDIT, QUICKTIME_VIDEO_TIMELINE_EDIT"})
+    void refusesUnsafeFractionalTimelinesDuringAnalysisAndConversion(FractionalVariant variant, String expected) throws Exception {
+        Path source = timeline.fractionalSource("horloge douteuse.mov", variant);
+        byte[] sourceDigest = sha256(source);
+        var files = new LocalBatchFiles();
+        var request = new BatchRequest(List.of(source), List.of(), Optional.empty(), false, "-av1");
+        var plan = new PlanAv1Batch(files).plan(request);
+        var converter = media.converter();
+        var analysis = new AnalyzeAv1Batch(converter, files).analyze(plan, 95, AudioMode.AUTO, ignored -> { }).getFirst();
+        assertTrue(analysis.analysis().isEmpty());
+        var analysisRefusal = assertInstanceOf(UnsupportedSourceException.class, analysis.error().orElseThrow());
+        assertEquals(expected, analysisRefusal.reason().name(), analysisRefusal::toString);
+        Path destination = plan.entries().getFirst().destination().orElseThrow();
+        var conversionRefusal = assertThrows(UnsupportedSourceException.class,
+                () -> converter.convert(source, destination, 95, AudioMode.AUTO, ignored -> { }));
+        assertEquals(expected, conversionRefusal.reason().name(), conversionRefusal::toString);
+        assertFalse(Files.exists(destination));
+        assertArrayEquals(sourceDigest, sha256(source));
+        assertNoWorkspace();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retainsAnOccupiedDestinationAndRefusesATruncatedMovie(boolean fractionalCadence) throws Exception {
+        String sourceName = "chronologie et empreinte.mov";
+        Path source = fractionalCadence ? timeline.fractionalSource(sourceName, FractionalVariant.TIE_EVEN)
+                : timeline.source(sourceName, Variant.VARIABLE);
         byte[] sourceDigest = sha256(source);
         Path occupied = Files.writeString(directory.resolve("occupée.mkv"), "Destination to preserve");
         byte[] occupiedDigest = sha256(occupied);

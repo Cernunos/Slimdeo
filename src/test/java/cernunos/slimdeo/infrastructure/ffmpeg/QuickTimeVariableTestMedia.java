@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class QuickTimeVariableTestMedia {
     enum Variant { VARIABLE, QUASI_CONSTANT, DUPLICATE_TIMESTAMPS, GAP_IN_PRESENTATION, MISSING_LAST_DURATION }
 
+    enum FractionalVariant { TIE_EVEN, CUMULATIVE_DRIFT, DUPLICATE_TIMESTAMPS, MISSING_LAST_DURATION, PARTIAL_EDIT }
+
+    static final int FRACTIONAL_FRAME_COUNT = 92;
     private static final int[] DURATIONS = {
             20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42,
             20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 24, 36
@@ -35,14 +38,6 @@ final class QuickTimeVariableTestMedia {
 
     Path source(String name, Variant variant) throws IOException {
         Path output = new QuickTimeDisplayTestMedia(directory).source(name);
-        byte[] source = Files.readAllBytes(output);
-        var root = new Box(0, source.length, 0);
-        Box movie = child(source, root, "moov");
-        Box video = child(source, movie, "trak");
-        Box media = child(source, video, "mdia");
-        Box information = child(source, media, "minf");
-        Box table = child(source, information, "stbl");
-        Box timing = child(source, table, "stts");
         int[] durations = DURATIONS.clone();
         if (variant == Variant.QUASI_CONSTANT) {
             Arrays.fill(durations, 30);
@@ -52,8 +47,49 @@ final class QuickTimeVariableTestMedia {
             durations[0] += durations[durations.length - 1];
             durations[durations.length - 1] = 0;
         }
+        rewriteTiming(output, durations, presentationOffsets(variant), (source, changed, movie, video, media) -> {
+            if (variant == Variant.QUASI_CONSTANT) {
+                extendQuasiConstantHeaders(source, changed, movie, video, media);
+            }
+        });
+        return output;
+    }
+
+    Path fractionalSource(String name, FractionalVariant variant) throws IOException {
+        Path output = new QuickTimeDisplayTestMedia(directory).source(name, "quicktime-fractional.mov.gz.b64");
+        int[] durations = new int[FRACTIONAL_FRAME_COUNT];
+        Arrays.fill(durations, 20);
+        durations[23] = 21;
+        // Both half-ties round to even ticks, so the two long intervals are 49 images apart.
+        durations[72] = 21;
+        if (variant == FractionalVariant.CUMULATIVE_DRIFT) {
+            durations[72] = 20;
+            durations[24] = 21;
+        } else if (variant == FractionalVariant.MISSING_LAST_DURATION) {
+            durations[durations.length - 1] = 0;
+        }
+        byte[] presentation = variant == FractionalVariant.DUPLICATE_TIMESTAMPS
+                ? secondPresentationOffset(FRACTIONAL_FRAME_COUNT, -20) : new byte[0];
+        rewriteTiming(output, durations, presentation, (source, changed, movie, video, media) -> {
+            if (variant == FractionalVariant.PARTIAL_EDIT) {
+                int edit = editOffset(source, video);
+                changed.putInt(edit + 8, changed.getInt(edit + 8) - 1);
+            }
+        });
+        return output;
+    }
+
+    private static void rewriteTiming(Path output, int[] durations, byte[] presentation, HeaderMutation mutation)
+            throws IOException {
+        byte[] source = Files.readAllBytes(output);
+        var root = new Box(0, source.length, 0);
+        Box movie = child(source, root, "moov");
+        Box video = child(source, movie, "trak");
+        Box media = child(source, video, "mdia");
+        Box information = child(source, media, "minf");
+        Box table = child(source, information, "stbl");
+        Box timing = child(source, table, "stts");
         byte[] decode = timingBox("stts", durations);
-        byte[] presentation = presentationOffsets(variant);
         int delta = decode.length + presentation.length - timing.size();
         var changed = ByteBuffer.allocate(source.length + delta);
         changed.put(source, 0, timing.start()).put(decode).put(presentation)
@@ -61,11 +97,8 @@ final class QuickTimeVariableTestMedia {
         for (Box ancestor : List.of(movie, video, media, information, table)) {
             changed.putInt(ancestor.start(), ancestor.size() + delta);
         }
-        if (variant == Variant.QUASI_CONSTANT) {
-            extendQuasiConstantHeaders(source, changed, movie, video, media);
-        }
+        mutation.update(source, changed, movie, video, media);
         Files.write(output, changed.array());
-        return output;
     }
 
     private static void extendQuasiConstantHeaders(byte[] bytes, ByteBuffer replacement, Box movie, Box video, Box media) {
@@ -73,11 +106,15 @@ final class QuickTimeVariableTestMedia {
         int mediaHeader = child(bytes, media, "mdhd").start() + 8;
         int movieHeader = child(bytes, movie, "mvhd").start() + 8;
         int trackHeader = child(bytes, video, "tkhd").start() + 8;
-        int edit = child(bytes, child(bytes, video, "edts"), "elst").start() + 8;
+        int edit = editOffset(bytes, video);
         replacement.putInt(mediaHeader + 16, 722);
         replacement.putInt(movieHeader + 16, 1203);
         replacement.putInt(trackHeader + 20, 1203);
         replacement.putInt(edit + 8, 1203);
+    }
+
+    private static int editOffset(byte[] bytes, Box track) {
+        return child(bytes, child(bytes, track, "edts"), "elst").start() + 8;
     }
 
     private static byte[] presentationOffsets(Variant variant) {
@@ -86,13 +123,17 @@ final class QuickTimeVariableTestMedia {
             case GAP_IN_PRESENTATION -> 50;
             default -> 0;
         };
-        if (offset == 0) {
-            return new byte[0];
-        }
-        int[] offsets = new int[DURATIONS.length];
-        // Move the second presentation onto the third timestamp, or just beyond it.
+        return offset == 0 ? new byte[0] : secondPresentationOffset(DURATIONS.length, offset);
+    }
+
+    private static byte[] secondPresentationOffset(int count, int offset) {
+        int[] offsets = new int[count];
         offsets[1] = offset;
-        return timingBox("ctts", offsets);
+        byte[] box = timingBox("ctts", offsets);
+        if (offset < 0) {
+            box[8] = 1; // Version 1 offsets are signed.
+        }
+        return box;
     }
 
     private static byte[] timingBox(String kind, int[] ticks) {
@@ -145,9 +186,13 @@ final class QuickTimeVariableTestMedia {
     }
 
     void assertPacketTimes(Path source, Path candidate) throws Exception {
+        assertPacketTimes(source, candidate, DURATIONS.length);
+    }
+
+    void assertPacketTimes(Path source, Path candidate, int frameCount) throws Exception {
         var expected = packets(source);
         var actual = packets(candidate);
-        assertEquals(DURATIONS.length, actual.size());
+        assertEquals(frameCount, actual.size());
         assertEquals(expected.size(), actual.size());
         for (int index = 0; index < expected.size(); index++) {
             Timing input = expected.get(index);
@@ -177,5 +222,10 @@ final class QuickTimeVariableTestMedia {
         int end() {
             return start + size;
         }
+    }
+
+    @FunctionalInterface
+    private interface HeaderMutation {
+        void update(byte[] source, ByteBuffer replacement, Box movie, Box video, Box media);
     }
 }

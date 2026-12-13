@@ -13,11 +13,12 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch;
 import cernunos.slimdeo.application.batch.DurableAv1Batch;
@@ -44,9 +45,13 @@ class QuickTimeDisplayRecoveryTest {
     @TempDir
     Path directory;
 
-    @Test
-    void cancelsTheNativeRemuxThenResumesTheSameVerifiedRow() throws Exception {
-        Path source = new QuickTimeVariableTestMedia(directory).source(INPUT, QuickTimeVariableTestMedia.Variant.VARIABLE);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancelsTheNativeRemuxThenResumesTheSameVerifiedRow(boolean fractionalCadence) throws Exception {
+        var fixture = new QuickTimeVariableTestMedia(directory);
+        Path source = fractionalCadence
+                ? fixture.fractionalSource(INPUT, QuickTimeVariableTestMedia.FractionalVariant.TIE_EVEN)
+                : fixture.source(INPUT, QuickTimeVariableTestMedia.Variant.VARIABLE);
         Path occupied = Files.writeString(directory.resolve("destination occupée.mkv"), "Destination to preserve");
         byte[] sourceDigest = sha256(source);
         byte[] occupiedDigest = sha256(occupied);

@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
@@ -171,9 +173,12 @@ class QuickTimeDisplayIntegrationTest {
         assertNoWorkspace();
     }
 
-    @Test
-    void detectsANewSourceFingerprintJustBeforeVerifiedPublication() throws Exception {
-        Path source = display.source("source remplacée.mov");
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void detectsANewSourceFingerprintJustBeforeVerifiedPublication(boolean fractionalCadence) throws Exception {
+        Path source = fractionalCadence ? new QuickTimeVariableTestMedia(directory)
+                .fractionalSource("source remplacée.mov", QuickTimeVariableTestMedia.FractionalVariant.TIE_EVEN)
+                : display.source("source remplacée.mov");
         Path output = directory.resolve("future publication.mkv");
         byte[] replacement = Files.readAllBytes(source);
         replacement[15] ^= 1; // Change only the container's minor version without changing the source length.

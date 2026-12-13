@@ -37,8 +37,12 @@ final class QuickTimeDisplayTestMedia {
     }
 
     Path source(String name) throws IOException {
+        return source(name, "quicktime-cropped-rotated.mov.gz.b64");
+    }
+
+    Path source(String name, String resource) throws IOException {
         Path output = directory.resolve(name);
-        try (var fixture = getClass().getResourceAsStream("/media/quicktime-cropped-rotated.mov.gz.b64")) {
+        try (var fixture = getClass().getResourceAsStream("/media/" + resource)) {
             assertNotNull(fixture);
             try (var input = new GZIPInputStream(Base64.getMimeDecoder().wrap(fixture))) {
                 Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING);
@@ -48,6 +52,10 @@ final class QuickTimeDisplayTestMedia {
     }
 
     void assertGeometryAndTimestamps(Path source, Path candidate) throws Exception {
+        assertGeometryAndTimestamps(source, candidate, 24);
+    }
+
+    void assertGeometryAndTimestamps(Path source, Path candidate, int frameCount) throws Exception {
         var original = picture(source);
         var converted = picture(candidate);
         var attributes = List.of("width", "height", "color_range", "color_space", "color_transfer", "color_primaries");
@@ -57,7 +65,7 @@ final class QuickTimeDisplayTestMedia {
         assertEquals(Set.copyOf(original.sideData()), Set.copyOf(converted.sideData()));
         assertEquals("980x1308", displayedDimensions(source));
         assertEquals("980x1308", displayedDimensions(candidate));
-        assertTimestamps(source, original, candidate, converted);
+        assertTimestamps(source, original, candidate, converted, frameCount);
     }
 
     private ProbeRows.Row picture(Path input) throws Exception {
@@ -78,11 +86,11 @@ final class QuickTimeDisplayTestMedia {
                 .lines().filter(line -> line.startsWith(prefix)).findFirst().orElseThrow().substring(prefix.length());
     }
 
-    private void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack)
+    private void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack, int frameCount)
             throws Exception {
         var before = frames(source, FfmpegTimestamps.timeBase(inputTrack));
         var after = frames(candidate, FfmpegTimestamps.timeBase(outputTrack));
-        assertEquals(24, before.size());
+        assertEquals(frameCount, before.size());
         assertEquals(before.size(), after.size());
         BigDecimal tolerance = new BigDecimal("0.001");
         for (int index = 0; index < before.size(); index++) {
@@ -111,6 +119,10 @@ final class QuickTimeDisplayTestMedia {
     }
 
     BigDecimal vmaf(Path source, Path candidate, boolean display) throws Exception {
+        return vmaf(source, candidate, display, 24);
+    }
+
+    BigDecimal vmaf(Path source, Path candidate, boolean display, int frameCount) throws Exception {
         String filters = SIGNAL + (display ? "," + CROP_AND_ROTATE : "");
         Path log = Files.createTempFile(directory, "independent-measurement-", ".xml");
         String graph = "[0:v]" + filters + ",settb=1/25,setpts=N[dist];"
@@ -121,7 +133,7 @@ final class QuickTimeDisplayTestMedia {
                 candidate.toString(), "-apply_cropping", "codec", "-noautorotate", "-i", source.toString(),
                 "-lavfi", graph, "-an", "-fps_mode", "passthrough", "-f", "null", "-");
         var report = VmafScorer.read(log, Coverage.FULL_FILE, Optional.empty());
-        assertEquals(24, report.frameCount());
+        assertEquals(frameCount, report.frameCount());
         Files.delete(log);
         return report.measurement().score();
     }

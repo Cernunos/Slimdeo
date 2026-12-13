@@ -22,7 +22,7 @@ IDENTITY_MATRIX = (65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30)
 
 @dataclass(frozen=True)
 class Clip:
-    cadence: int
+    cadence: int | str
     seconds: str
     pattern: str
     effect: str = ""

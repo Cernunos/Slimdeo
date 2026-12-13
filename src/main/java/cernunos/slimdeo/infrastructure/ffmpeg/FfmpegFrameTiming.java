@@ -27,14 +27,14 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
 final class FfmpegFrameTiming {
     private FfmpegFrameTiming() { }
 
-    record Observed(BigDecimal origin, Duration duration, long frames, Optional<QuickTimeVideoTimeline> variable) { }
+    record Observed(BigDecimal origin, Duration duration, long frames, Optional<QuickTimeVideoTimeline> quickTimeTimeline) { }
 
     static Observed inspect(Path source, Path frameReport, Tracks tracks, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
         try {
-            var variable = display.isPresent() ? QuickTimeVideoTimeline.inspect(source, display.orElseThrow())
+            var quickTimeTimeline = display.isPresent() ? QuickTimeVideoTimeline.inspect(source, display.orElseThrow())
                     : Optional.<QuickTimeVideoTimeline>empty();
-            return variable.isPresent() ? inspectVariable(frameReport, tracks, display, variable.orElseThrow())
+            return quickTimeTimeline.isPresent() ? inspectQuickTime(frameReport, tracks, display, quickTimeTimeline.orElseThrow())
                     : inspectConstant(frameReport, tracks, display);
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
@@ -74,7 +74,7 @@ final class FfmpegFrameTiming {
         }
     }
 
-    private static Observed inspectVariable(Path report, Tracks tracks, Optional<QuickTimeDisplay> display,
+    private static Observed inspectQuickTime(Path report, Tracks tracks, Optional<QuickTimeDisplay> display,
                                              QuickTimeVideoTimeline timeline)
             throws IOException, InterruptedException {
         Row video = tracks.video();
@@ -86,7 +86,7 @@ final class FfmpegFrameTiming {
         try (var frames = new ProbeRows(report, "frame")) {
             Row observed = firstFrame(frames, tracks);
             for (var planned : expected) {
-                requireVariableFrame(observed, planned, timeline.origin());
+                requireQuickTimeFrame(observed, planned, timeline.origin());
                 requirePicture(observed, video, implicitLimitedRange, display);
                 observed = frames.next();
             }
@@ -100,7 +100,7 @@ final class FfmpegFrameTiming {
         return new Observed(time(timeline.origin(), clock), duration(end), expected.size(), Optional.of(timeline));
     }
 
-    private static void requireVariableFrame(Row frame, QuickTimeVideoTimeline.Frame expected, long origin)
+    private static void requireQuickTimeFrame(Row frame, QuickTimeVideoTimeline.Frame expected, long origin)
             throws IOException {
         // The decoded duration corroborates the sample table's declaration for this frame.
         // Presentation durations come from the sorted timestamps and the terminal interval.

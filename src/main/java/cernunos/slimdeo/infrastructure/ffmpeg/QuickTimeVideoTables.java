@@ -21,7 +21,8 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 
 /** Observes the bounded video timing tables of a non-fragmented QuickTime movie. */
 record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock, Optional<Edit> edit,
-                            long[] durations, long[] offsets, Optional<Composition> composition) {
+                            long[] durations, long[] offsets, Optional<Composition> composition,
+                            Optional<QuickTimeFractionalCadence.Phase> fractionalPhase) {
     private static final int MAX_BOXES = 4096;
     private static final int MAX_SAMPLES = 100_000;
     private static final long MAX_MOVIE_BYTES = 16L * 1024 * 1024;
@@ -32,9 +33,11 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
 
     record Composition(long shift, long minimumOffset, long maximumOffset, long start, long end) { }
 
+    private enum Timing { CONSTANT, VARIABLE, FRACTIONAL }
+
     private record MediaClock(long timescale, long duration) { }
 
-    static Optional<QuickTimeVideoTables> readVariable(Path source) throws IOException, InterruptedException {
+    static Optional<QuickTimeVideoTables> read(Path source) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var top = boxes(file, 0, file.length());
             var movieBox = required(top, "moov");
@@ -59,22 +62,31 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         var information = children(file, required(media, "minf"));
         var samples = children(file, required(information, "stbl"));
         var decoding = required(samples, "stts");
-        // The qualified variable profile has varying decode intervals. Keep the existing path for CFR and one-tick jitter.
-        if (!varies(file, decoding)) {
+        var timing = timing(file, decoding);
+        if (timing == Timing.CONSTANT) {
+            return Optional.empty();
+        }
+        var clock = clock(file, required(media, "mdhd"));
+        if (timing == Timing.FRACTIONAL && clock.timescale() != QuickTimeFractionalCadence.CLOCK) {
             return Optional.empty();
         }
         int count = sampleCount(file, required(samples, "stsz"));
         var durations = decodeIntervals(file, decoding, count);
-        var clock = clock(file, required(media, "mdhd"));
+        var fractionalPhase = timing == Timing.FRACTIONAL ? QuickTimeFractionalCadence.decodePhase(durations)
+                : Optional.<QuickTimeFractionalCadence.Phase>empty();
+        if (timing == Timing.FRACTIONAL && fractionalPhase.isEmpty()) {
+            // These STTS can still belong to an existing constant-cadence profile.
+            return Optional.empty();
+        }
         long movieClock = clock(file, required(movie, "mvhd")).timescale();
         var composition = composition(file, optional(samples, "cslg"));
         var offsets = offsets(file, optional(samples, "ctts"), count, composition.isPresent());
         var edit = edit(file, optional(track, "edts"));
         return Optional.of(new QuickTimeVideoTables(clock.timescale(), clock.duration(), movieClock, edit, durations,
-                offsets, composition));
+                offsets, composition, fractionalPhase));
     }
 
-    private static boolean varies(RandomAccessFile file, Box box) throws IOException, InterruptedException {
+    private static Timing timing(RandomAccessFile file, Box box) throws IOException, InterruptedException {
         requireVersionZero(file, box);
         long entries = readUint(file, box, 4);
         if (entries == 0 || box.payloadLength() != 8 + entries * 8) {
@@ -82,17 +94,22 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         }
         long minimum = Long.MAX_VALUE;
         long maximum = 0;
+        long longIntervals = 0;
         for (long i = 0; i < entries; i++) {
             checkCancelled();
-            file.readInt(); // Skip the run length. Variable tracks validate the coverage before expanding this table.
+            long samples = Integer.toUnsignedLong(file.readInt());
             long interval = Integer.toUnsignedLong(file.readInt());
             minimum = Math.min(minimum, interval);
             maximum = Math.max(maximum, interval);
             if (maximum - minimum > 1) {
-                return true;
+                return Timing.VARIABLE;
+            }
+            if (interval == QuickTimeFractionalCadence.LONG_INTERVAL) {
+                longIntervals += samples;
             }
         }
-        return false;
+        return minimum == QuickTimeFractionalCadence.SHORT_INTERVAL && longIntervals >= 2
+                ? Timing.FRACTIONAL : Timing.CONSTANT;
     }
 
     private static List<Box> videoTrack(RandomAccessFile file, List<Box> movie)

@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -84,7 +86,32 @@ public interface Av1Encoder {
         }
     }
 
-    record Recipe(OptionalInt preset, Optional<String> id) {
+    record Recipe(OptionalInt preset, Optional<String> id, List<Integer> crfSettings) {
+        private static final List<Integer> STANDARD_SEARCH = List.of(38, 32, 26, 20, 14);
+
+        public Recipe {
+            crfSettings = List.copyOf(crfSettings);
+            int previous = 64;
+            for (int crf : crfSettings) {
+                if (crf < 1 || crf >= previous) {
+                    throw new IllegalArgumentException("Expected decreasing AV1 CRF settings between 1 and 63");
+                }
+                previous = crf;
+            }
+            if (crfSettings.isEmpty()) {
+                throw new IllegalArgumentException("The CRF search must contain at least one setting");
+            }
+        }
+
+        public Recipe(OptionalInt preset, Optional<String> id) {
+            this(preset, id, STANDARD_SEARCH);
+        }
+
+        public Recipe withAdditionalCrf(int crf) {
+            var extended = new ArrayList<>(crfSettings);
+            extended.add(crf);
+            return new Recipe(preset, id, extended);
+        }
     }
 
     /** The optional size extrapolates video-only excerpts. It is not a measurement of the final file. */
