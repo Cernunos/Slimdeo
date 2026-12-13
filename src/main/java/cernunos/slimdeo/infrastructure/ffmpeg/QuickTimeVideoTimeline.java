@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+
+import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_DURATION;
+import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_EDIT;
+import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS;
+
+/** Video presentation times established from the original QuickTime sample tables. */
+record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
+    QuickTimeVideoTimeline {
+        frames = List.copyOf(frames);
+    }
+
+    record Frame(long pts, long duration, long declaredDuration) { }
+
+    static Optional<QuickTimeVideoTimeline> inspect(Path source, QuickTimeDisplay display)
+            throws IOException, InterruptedException {
+        if (display == null) {
+            return Optional.empty();
+        }
+        var tables = QuickTimeVideoTables.readVariable(source);
+        return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow());
+    }
+
+    private static Optional<QuickTimeVideoTimeline> fromTables(QuickTimeVideoTables tables)
+            throws IOException, InterruptedException {
+        var frames = decodeOrder(tables);
+        frames.sort(Comparator.comparingLong(Frame::pts));
+        long start = frames.getFirst().pts();
+        var finalFrame = frames.getLast();
+        long end = finalFrame.pts() + finalFrame.duration();
+        verifyComposition(tables, start, end);
+        verifyEdit(tables, start, end);
+
+        long largestDecodeInterval = 0;
+        for (long decodeDuration : tables.durations()) {
+            largestDecodeInterval = Math.max(largestDecodeInterval, decodeDuration);
+        }
+        var presentation = presentationOrder(frames, largestDecodeInterval);
+        return presentation.map(intervals -> new QuickTimeVideoTimeline(tables.mediaClock(), 0, intervals));
+    }
+
+    private static List<Frame> decodeOrder(QuickTimeVideoTables tables) throws IOException, InterruptedException {
+        var frames = new ArrayList<Frame>(tables.durations().length);
+        long dts = 0;
+        for (int i = 0; i < tables.durations().length; i++) {
+            QuickTimeVideoTables.checkCancelled();
+            long delta = tables.durations()[i];
+            frames.add(new Frame(dts + tables.offsets()[i], delta, delta));
+            dts += delta;
+        }
+        if (dts != tables.mediaDuration()) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_DURATION,
+                    "The video decode intervals do not account for the declared media duration.");
+        }
+        return frames;
+    }
+
+    private static void verifyComposition(QuickTimeVideoTables tables, long start, long end) throws IOException {
+        if (tables.composition().isEmpty()) {
+            return;
+        }
+        long min = tables.offsets()[0];
+        long max = min;
+        for (long offset : tables.offsets()) {
+            min = Math.min(min, offset);
+            max = Math.max(max, offset);
+        }
+        var declared = tables.composition().orElseThrow();
+        if (!declared.equals(new QuickTimeVideoTables.Composition(Math.max(0, -min), min, max, start, end))) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS,
+                    "The declared QuickTime composition bounds disagree with the video sample times.");
+        }
+    }
+
+    private static Optional<List<Frame>> presentationOrder(List<Frame> frames, long maxDecodeInterval)
+            throws IOException, InterruptedException {
+        var intervals = new ArrayList<Frame>(frames.size());
+        long start = frames.getFirst().pts();
+        long minimum = Long.MAX_VALUE;
+        long maximum = 0;
+        for (int i = 0; i < frames.size(); i++) {
+            QuickTimeVideoTables.checkCancelled();
+            var frame = frames.get(i);
+            // Only the last displayed frame keeps its decode duration. Earlier frames end at the next PTS.
+            long duration = i + 1 == frames.size() ? frame.duration() : frames.get(i + 1).pts() - frame.pts();
+            verifyInterval(duration, maxDecodeInterval);
+            intervals.add(new Frame(frame.pts() - start, duration, frame.declaredDuration()));
+            minimum = Math.min(minimum, duration);
+            maximum = Math.max(maximum, duration);
+        }
+        return maximum - minimum > 1 ? Optional.of(intervals) : Optional.empty();
+    }
+
+    private static void verifyInterval(long interval, long maxDecodeInterval) throws IOException {
+        if (interval <= 0) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS,
+                    "The video has duplicate presentation timestamps.");
+        }
+        if (interval > maxDecodeInterval) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS,
+                    "A gap between video timestamps exceeds every declared decode interval.");
+        }
+    }
+
+    private static void verifyEdit(QuickTimeVideoTables tables, long start, long end)
+            throws UnsupportedSourceException {
+        if (tables.edit().isEmpty()) {
+            if (start != 0 || end != tables.mediaDuration()) {
+                throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_EDIT,
+                        "The unedited video does not cover its declared media duration from time zero.");
+            }
+            return;
+        }
+        var edit = tables.edit().orElseThrow();
+        if (start < 0 || start != edit.mediaStart()) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_EDIT,
+                    "The video edit does not start on the first presented image.");
+        }
+        var mediaLength = BigInteger.valueOf(end - start).multiply(BigInteger.valueOf(tables.movieClock()));
+        var movieLength = BigInteger.valueOf(edit.movieDuration()).multiply(BigInteger.valueOf(tables.mediaClock()));
+        if (!mediaLength.equals(movieLength)) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_EDIT,
+                    "The video edit does not cover the complete presentation through its final sample duration.");
+        }
+    }
+}

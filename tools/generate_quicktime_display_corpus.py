@@ -165,7 +165,7 @@ def append_display_metadata(source, destination, sequence, variant="nominal"):
     destination.write_bytes(prefix + atom(b"mdat", first_data, second_data) + atom(b"moov", rebuild(updated), first, second))
 
 
-def build_video(ffmpeg, path, clip, frequency, variant="nominal"):
+def build_video(ffmpeg, path, clip, frequency, variant="nominal", *, h264_options=(), fps_mode=None):
     full_range = clip.signal == "p3-full"
     filters = [clip.effect] if clip.effect else []
     if variant != "compact":
@@ -181,8 +181,9 @@ def build_video(ffmpeg, path, clip, frequency, variant="nominal"):
         else f"{clip.pattern}:size={WIDTH}x{HEIGHT}:rate={clip.cadence}",
         "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=44100", "-t", clip.seconds,
         "-map", "0:v:0", "-map", "1:a:0", "-vf", ",".join(filters),
-        "-fps_mode", "vfr" if variant == "vfr" else "cfr",
+        "-fps_mode", fps_mode or ("vfr" if variant == "vfr" else "cfr"),
         "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-profile:v", "high", "-crf", str(clip.crf),
+        *h264_options,
         "-tag:v", "avc1", "-color_range", colour[0], "-color_primaries", colour[1], "-color_trc", "bt709", "-colorspace", colour[2],
         "-c:a", "aac", "-profile:a", "aac_low", "-ac", "1", "-b:a", "16k" if variant == "compact" else "96k", str(path),
     ], check=True)

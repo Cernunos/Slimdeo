@@ -46,7 +46,7 @@ class QuickTimeDisplayRecoveryTest {
 
     @Test
     void cancelsTheNativeRemuxThenResumesTheSameVerifiedRow() throws Exception {
-        Path source = new QuickTimeDisplayTestMedia(directory).source(INPUT);
+        Path source = new QuickTimeVariableTestMedia(directory).source(INPUT, QuickTimeVariableTestMedia.Variant.VARIABLE);
         Path occupied = Files.writeString(directory.resolve("destination occupée.mkv"), "Destination to preserve");
         byte[] sourceDigest = sha256(source);
         byte[] occupiedDigest = sha256(occupied);

@@ -37,6 +37,9 @@ final class VmafScorer {
         }
     }
 
+    private record MeasurementPlan(VmafMeasurement.Coverage coverage, Optional<Duration> constantFramePeriod,
+                                   boolean measureChroma) { }
+
     static VmafMeasurement observed(BigDecimal score, VmafMeasurement.Coverage coverage, long frameCount) {
         return new VmafMeasurement("vmaf", MODEL_VERSION, score, coverage, OptionalLong.of(frameCount));
     }
@@ -44,7 +47,8 @@ final class VmafScorer {
     static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
                           Duration timeout) throws IOException, InterruptedException {
         var format = FfmpegPictureFormat.read(source, workDirectory);
-        return measure(source, candidate, workDirectory, coverage, timeout, Optional.empty(),
+        var plan = new MeasurementPlan(coverage, Optional.empty(), false);
+        return measure(source, candidate, workDirectory, timeout, plan,
                 new ViewFilters(format.normalizationFilter()), format.isUhd422(), null);
     }
 
@@ -58,8 +62,8 @@ final class VmafScorer {
                                   FfmpegPictureFormat format, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
         // The FFV1 reference already uses the canonical sample format with its original bit depth and range.
-        return measureViews(source, candidate, workDirectory, VmafMeasurement.Coverage.EXCERPTS, timeout,
-                Optional.empty(), "", format.isUhd422(), null, display);
+        var plan = new MeasurementPlan(VmafMeasurement.Coverage.EXCERPTS, Optional.empty(), false);
+        return measureViews(source, candidate, workDirectory, timeout, plan, "", format.isUhd422(), null, display);
     }
 
     static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout, Duration framePeriod,
@@ -80,31 +84,42 @@ final class VmafScorer {
                                    FfmpegPictureFormat format, long frameCount, LongConsumer measuredFrames,
                                    Optional<FfmpegLut> lut, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
+        return measureFullVideo(source, candidate, workDirectory, timeout, Optional.of(framePeriod), format, frameCount,
+                measuredFrames, lut, display);
+    }
+
+    static Report measureFullVideo(Path source, Path candidate, Path workDirectory, Duration timeout,
+                                   Optional<Duration> constantFramePeriod, FfmpegPictureFormat format, long frameCount,
+                                   LongConsumer measuredFrames, Optional<FfmpegLut> lut, Optional<QuickTimeDisplay> display)
+            throws IOException, InterruptedException {
         String filter = lut.isPresent() ? lut.orElseThrow().filter(format) : format.normalizationFilter();
+        // A fixed-duration weakest-passage window needs a constant source cadence.
+        // Frame-by-frame full-video scoring and chroma verification do not.
+        var plan = new MeasurementPlan(VmafMeasurement.Coverage.FULL_FILE, constantFramePeriod, true);
         return measureViews(source, candidate, lut.map(FfmpegLut::directory).orElse(workDirectory),
-                VmafMeasurement.Coverage.FULL_FILE, timeout, Optional.of(framePeriod), filter, format.isUhd422(), frames -> {
+                timeout, plan, filter, format.isUhd422(), frames -> {
                     if (frames <= frameCount) {
                         measuredFrames.accept(frames);
                     }
                 }, display);
     }
 
-    private static Report measureViews(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                                       Duration timeout, Optional<Duration> framePeriod, String normalizeReference,
+    private static Report measureViews(Path source, Path candidate, Path workDirectory, Duration timeout,
+                                       MeasurementPlan plan, String normalizeReference,
                                        boolean limitParallelism, LongConsumer measuredFrames, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
         if (display.isEmpty()) {
-            return measure(source, candidate, workDirectory, coverage, timeout, framePeriod,
+            return measure(source, candidate, workDirectory, timeout, plan,
                     new ViewFilters(normalizeReference), limitParallelism, measuredFrames);
         }
         LongConsumer firstHalf = measuredFrames == null ? null : frames -> measuredFrames.accept(frames / 2);
-        var raster = measure(source, candidate, workDirectory, coverage, timeout, framePeriod,
+        var raster = measure(source, candidate, workDirectory, timeout, plan,
                 new ViewFilters(normalizeReference, "", true), limitParallelism, firstHalf);
         String displayFilter = display.orElseThrow().filter();
         String displayedReference = prefix(normalizeReference) + displayFilter;
         LongConsumer secondHalf = measuredFrames == null ? null
                 : frames -> measuredFrames.accept(raster.frameCount() / 2 + (frames + 1) / 2);
-        var visible = measure(source, candidate, workDirectory, coverage, timeout, framePeriod,
+        var visible = measure(source, candidate, workDirectory, timeout, plan,
                 new ViewFilters(displayedReference, displayFilter, true), limitParallelism, secondHalf);
         return limitingReport(raster, visible);
     }
@@ -126,8 +141,8 @@ final class VmafScorer {
         return filters.isEmpty() ? "" : filters + ",";
     }
 
-    private static Report measure(Path source, Path candidate, Path workDirectory, VmafMeasurement.Coverage coverage,
-                                  Duration timeout, Optional<Duration> framePeriod, ViewFilters filters,
+    private static Report measure(Path source, Path candidate, Path workDirectory, Duration timeout,
+                                  MeasurementPlan plan, ViewFilters filters,
                                   boolean limitParallelism, LongConsumer measuredFrames)
             throws IOException, InterruptedException {
         Path log = Files.createTempFile(workDirectory, "vmaf-", ".xml");
@@ -135,8 +150,7 @@ final class VmafScorer {
         // compared with the reference frame at the same index, regardless of muxer rounding.
         int vmafThreads = limitParallelism ? 2 : 4;
         // Measure the native chroma planes on those same aligned frames and the same LUT reference.
-        String chromaFeature = framePeriod.isPresent() && coverage == VmafMeasurement.Coverage.FULL_FILE
-                ? ":feature=name=psnr" : "";
+        String chromaFeature = plan.measureChroma() ? ":feature=name=psnr" : "";
         String filter = "[0:v]" + prefix(filters.candidate()) + "settb=1/25,setpts=N[dist];"
                 + "[1:v]" + prefix(filters.reference()) + "settb=1/25,setpts=N[ref];"
                 + "[dist][ref]libvmaf=model=version=" + MODEL_VERSION + chromaFeature
@@ -153,7 +167,7 @@ final class VmafScorer {
         } else {
             MediaCommands.runReportingFrames(workDirectory, command, timeout, measuredFrames);
         }
-        Report report = read(log, coverage, framePeriod);
+        Report report = read(log, plan.coverage(), plan.constantFramePeriod());
         Files.delete(log);
         return report;
     }

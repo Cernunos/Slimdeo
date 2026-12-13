@@ -4,8 +4,6 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.MathContext;
-import java.math.RoundingMode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -25,17 +23,18 @@ import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.conversion.WorkspaceForecast;
-import cernunos.slimdeo.domain.media.LegacyVideoProfile;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.frameDuration;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.framePeriod;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.progressiveFrame;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.PICTURE_FIELDS;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.positiveDuration;
-import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.ratio;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.time;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.timeBase;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
@@ -99,55 +98,13 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                                                   VideoTreatment treatment, Path frameReport)
             throws IOException, InterruptedException {
         Tracks tracks = FfmpegTrackLayout.read(source, workDirectory, false);
-        Row video = tracks.video();
         var display = QuickTimeDisplay.inspectSource(source, tracks, treatment);
         requireSourceStreams(tracks, workDirectory, requestedAudio, treatment);
         var subtitles = FfmpegTextSubtitles.inspect(source, workDirectory, tracks, treatment);
-        boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(tracks);
-        BigDecimal period = framePeriod(video);
-        BigDecimal timeBase = timeBase(video);
-        BigDecimal tolerance = tolerance(timeBase);
-        var legacyTiming = LegacyVideoTiming.read(tracks, timeBase, period);
-        var fallbackFrameDuration = legacyTiming.flatMap(LegacyVideoTiming::fallbackFrameDuration);
         decodeFrameReport(source, workDirectory, frameReport);
-        try (var frames = new ProbeRows(frameReport, "frame")) {
-            Row first = frames.next();
-            if (first == null) {
-                throw new UnsupportedSourceException(Reason.NO_DECODABLE_FRAMES, "The input has no decodable video frames.");
-            }
-            FfmpegTextSubtitles.checkVideoClock(tracks, first);
-            BigDecimal sourceOrigin = time(first.number("pts"), timeBase);
-            long index = 0;
-            BigDecimal end = BigDecimal.ZERO;
-            for (Row frame = first; frame != null; frame = frames.next()) {
-                BigDecimal start = time(frame.number("pts"), timeBase).subtract(sourceOrigin);
-                BigDecimal actualDuration = frameDuration(frame, timeBase, fallbackFrameDuration);
-                if (!"0".equals(frame.field("interlaced_frame"))) {
-                    throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input has interlaced frames.");
-                }
-                FfmpegPictureChecks.requireSourceFrame(frame, video, implicitLimitedRange, display);
-                if (!"0".equals(frame.field("repeat_pict"))
-                        || !close(start, period.multiply(BigDecimal.valueOf(index)), tolerance)
-                        || !close(actualDuration, period, tolerance)) {
-                    throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
-                            "The input frame timestamps or durations do not follow a constant cadence.");
-                }
-                end = start.add(actualDuration);
-                index++;
-            }
-            if (legacyTiming.isPresent() && !legacyTiming.orElseThrow().covers(sourceOrigin, sourceOrigin.add(end), tolerance)) {
-                throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
-                        "The decoded archive video does not cover its declared timeline.");
-            }
-            long nanos = end.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
-            var duration = Duration.ofNanos(nanos);
-            FfmpegTextSubtitles.requireWithin(subtitles, sourceOrigin, duration);
-            return new SourceInspection(tracks, frameReport, duration, index, subtitles, display);
-        } catch (IOException failure) {
-            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
-        } catch (ArithmeticException tooLong) {
-            throw new IOException("The input duration cannot be represented", tooLong);
-        }
+        var timing = FfmpegFrameTiming.inspect(source, frameReport, tracks, display);
+        FfmpegTextSubtitles.requireWithin(subtitles, timing.origin(), timing.duration());
+        return new SourceInspection(tracks, frameReport, timing.duration(), timing.frames(), subtitles, display, timing.variable());
     }
 
     private static void requireSourceStreams(Tracks tracks, Path workDirectory, AudioMode requestedAudio,
@@ -220,7 +177,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
                 : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
-        var frames = compareFrames(originalFrames, candidate, workDirectory, original, convertedVideo, lutApplied, display);
+        var variable = sourceTimeline(source, originalFrames, original, display, inspection);
+        var frames = comparePresentation(originalFrames, candidate, workDirectory, original, convertedVideo, lutApplied,
+                display, variable);
         if (frames instanceof FrameMismatch mismatch) {
             return rejected(sourceBytes, candidateBytes, mismatch.check());
         }
@@ -240,11 +199,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     Map.of(MediaCheck.TRACKS, CheckResult.FAILED, MediaCheck.CAMERA_ARCHIVE, CheckResult.FAILED));
         }
 
-        BigDecimal period = framePeriod(originalVideo);
-        Duration framePeriod = Duration.ofNanos(period.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact());
-        var lut = FfmpegLut.prepare(treatment, workDirectory);
-        var report = VmafScorer.measureFullVideo(source, candidate, workDirectory, MEDIA_TIMEOUT, framePeriod,
-                FfmpegPictureFormat.from(originalVideo), alignment.frames(), progress, lut, display);
+        var report = measureVideo(source, candidate, workDirectory, originalVideo, alignment, treatment, progress,
+                display, variable);
         var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
         for (MediaCheck check : MediaCheck.values()) {
             if (check != MediaCheck.AUDIO_COPY) {
@@ -254,6 +210,27 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return new PublicationEvidence(sourceBytes, candidateBytes, Optional.of(report.measurement()), checks,
                 converted.audio().map(track -> track.field("codec_name")), OptionalLong.of(alignment.frames()),
                 report.chroma());
+    }
+
+    private static Optional<QuickTimeVideoTimeline> sourceTimeline(Path source, Path report, Tracks tracks,
+                                                                   Optional<QuickTimeDisplay> display,
+                                                                   Optional<SourceInspection> inspection)
+            throws IOException, InterruptedException {
+        if (inspection.isPresent()) {
+            return inspection.orElseThrow().variable();
+        }
+        return display.isPresent() ? FfmpegFrameTiming.inspect(source, report, tracks, display).variable() : Optional.empty();
+    }
+
+    private static VmafScorer.Report measureVideo(Path source, Path candidate, Path directory, Row original,
+                                                   Alignment alignment, VideoTreatment treatment, LongConsumer progress,
+                                                   Optional<QuickTimeDisplay> display, Optional<QuickTimeVideoTimeline> variable)
+            throws IOException, InterruptedException {
+        var period = variable.isEmpty() ? Optional.of(FfmpegFrameTiming.duration(framePeriod(original)))
+                : Optional.<Duration>empty();
+        var lut = FfmpegLut.prepare(treatment, directory);
+        return VmafScorer.measureFullVideo(source, candidate, directory, MEDIA_TIMEOUT, period,
+                FfmpegPictureFormat.from(original), alignment.frames(), progress, lut, display);
     }
 
     private static PublicationEvidence rejected(long sourceBytes, long candidateBytes, MediaCheck reason) {
@@ -294,6 +271,17 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
     }
 
+    private static FrameComparison comparePresentation(Path originalReport, Path candidate, Path directory, Tracks source,
+                                                        Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display,
+                                                        Optional<QuickTimeVideoTimeline> variable)
+            throws IOException, InterruptedException {
+        if (variable.isPresent()) {
+            return compareVariableFrames(originalReport, candidate, directory, source, converted, lutApplied, display,
+                    variable.orElseThrow());
+        }
+        return compareFrames(originalReport, candidate, directory, source, converted, lutApplied, display);
+    }
+
     private static FrameComparison compareFrames(Path originalReport, Path candidate, Path directory, Tracks source,
                                                  Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
@@ -304,8 +292,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         BigDecimal tolerance = tolerance(sourceTimeBase, candidateTimeBase);
         boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(source);
         BigDecimal period = framePeriod(original);
-        var legacyTiming = LegacyVideoTiming.read(source, sourceTimeBase, period);
-        var fallbackFrameDuration = legacyTiming.flatMap(LegacyVideoTiming::fallbackFrameDuration);
+        var legacyTiming = FfmpegFrameTiming.Legacy.read(source, sourceTimeBase, period);
+        var fallbackFrameDuration = legacyTiming.flatMap(FfmpegFrameTiming.Legacy::fallbackFrameDuration);
         try (var originals = new ProbeRows(originalReport, "frame");
              var conversions = new ProbeRows(convertedReport, "frame")) {
             long frames = 0;
@@ -351,6 +339,52 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
     }
 
+    private static FrameComparison compareVariableFrames(Path originalReport, Path candidate, Path directory, Tracks source,
+                                                          Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display,
+                                                          QuickTimeVideoTimeline timeline)
+            throws IOException, InterruptedException {
+        Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
+        BigDecimal sourceClock = timeBase(source.video());
+        BigDecimal candidateClock = timeBase(converted);
+        BigDecimal tolerance = tolerance(sourceClock, candidateClock);
+        boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(source);
+        try (var originals = new ProbeRows(originalReport, "frame"); var conversions = new ProbeRows(convertedReport, "frame")) {
+            Row after = conversions.next();
+            if (after == null) {
+                return new FrameMismatch(MediaCheck.TIMELINE);
+            }
+            BigDecimal sourceOrigin = time(timeline.origin(), sourceClock);
+            BigDecimal candidateOrigin = time(after.number("pts"), candidateClock);
+            // The camera attachment keeps its original edited times, so its video origin must stay aligned.
+            if (!close(sourceOrigin, candidateOrigin, tolerance)) {
+                return new FrameMismatch(MediaCheck.TIMELINE);
+            }
+            Optional<FfmpegFrameTiming.PreviousFrame> previous = Optional.empty();
+            for (var planned : timeline.frames()) {
+                Row before = originals.next();
+                if (before == null || after == null) {
+                    return new FrameMismatch(MediaCheck.TIMELINE);
+                }
+                var invalidPicture = FfmpegPictureChecks.failedFrameCheck(before, after, implicitLimitedRange, lutApplied, display);
+                if (invalidPicture.isPresent()) {
+                    return new FrameMismatch(invalidPicture.orElseThrow());
+                }
+                var expected = FfmpegFrameTiming.expectedSpan(planned, sourceClock);
+                var actual = FfmpegFrameTiming.candidateSpan(after, candidateOrigin, candidateClock);
+                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance)) {
+                    return new FrameMismatch(MediaCheck.TIMELINE);
+                }
+                previous = Optional.of(new FfmpegFrameTiming.PreviousFrame(actual.orElseThrow(), expected));
+                after = conversions.next();
+            }
+            return after == null && originals.next() == null
+                    ? new Alignment(timeline.frames().size(), sourceOrigin, candidateOrigin)
+                    : new FrameMismatch(MediaCheck.TIMELINE);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
+        }
+    }
+
     private static boolean compareAudio(Path source, Path candidate, Path directory, Alignment video,
                                         Row original, Row converted, AudioMode requested, boolean verifyAacCopy)
             throws IOException, InterruptedException {
@@ -382,51 +416,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return fieldOrder.isEmpty() || "progressive".equals(fieldOrder);
     }
 
-    private static boolean progressiveFrame(Row row) {
-        return "0".equals(row.field("interlaced_frame")) && "0".equals(row.field("repeat_pict"));
-    }
-
-    private static BigDecimal frameDuration(Row frame, BigDecimal timeBase, Optional<BigDecimal> fallback)
-            throws IOException {
-        if (fallback.isPresent() && frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty()) {
-            return fallback.orElseThrow();
-        }
-        return time(positiveDuration(frame), timeBase);
-    }
-
-    private static BigDecimal framePeriod(Row stream) throws IOException {
-        return BigDecimal.ONE.divide(ratio(stream.field("r_frame_rate"), "source frame rate"), MathContext.DECIMAL128);
-    }
-
-    private record LegacyVideoTiming(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {
-        private static Optional<LegacyVideoTiming> read(Tracks source, BigDecimal timeBase, BigDecimal period)
-                throws UnsupportedSourceException {
-            if (source.legacyProfile().isEmpty()) {
-                return Optional.empty();
-            }
-            try {
-                boolean asf = source.legacyProfile().orElseThrow() == LegacyVideoProfile.ASF_WMV2;
-                BigDecimal start = time(source.video().number("start_pts"), timeBase);
-                // FFmpeg exposes ASF's presentation duration against the container clock, even for an offset track.
-                BigDecimal origin = asf ? new BigDecimal(source.containerStart()) : start;
-                BigDecimal end = origin.add(time(source.video().number("duration_ts"), timeBase));
-                if (end.compareTo(start) > 0) {
-                    return Optional.of(new LegacyVideoTiming(start, end, asf ? Optional.of(period) : Optional.empty()));
-                }
-            } catch (IOException | NumberFormatException missingTimeline) {
-                // Archive sources need a declared interval to verify that decoding did not silently stop early.
-            }
-            throw new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING,
-                    "Archive video verification requires a valid declared timeline.");
-        }
-
-        private boolean covers(BigDecimal observedStart, BigDecimal observedEnd, BigDecimal tolerance) {
-            return close(start, observedStart, tolerance) && close(end, observedEnd, tolerance);
-        }
-    }
-
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount,
-                                    Optional<Tx3gTextMetadata.Track> subtitles, Optional<QuickTimeDisplay> display) { }
+                                    Optional<Tx3gTextMetadata.Track> subtitles, Optional<QuickTimeDisplay> display,
+                                    Optional<QuickTimeVideoTimeline> variable) { }
 
     private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment,
                                  Duration duration, Optional<SourceInspection> inspection)

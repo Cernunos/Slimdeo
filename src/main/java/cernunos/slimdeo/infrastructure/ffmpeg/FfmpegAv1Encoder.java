@@ -65,6 +65,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
+        boolean variableClock = variableTimeline(source, display).isPresent();
         Optional<FfmpegLut> lut = FfmpegLut.prepare(treatment, workDirectory);
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
@@ -75,11 +76,12 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent());
+                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), variableClock);
                 references.add(reference);
             }
             var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
-            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat, display);
+            return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat,
+                    display, variableClock);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -111,7 +113,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         String id = "svt-av1-420-lp" + format.encodingParallelism()
                 + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "")
-                + (QuickTimeDisplay.hasDisplayData(sourcePicture.video()) ? "-quicktime-display" : "") + "-v1";
+                + (QuickTimeDisplay.hasDisplayData(sourcePicture.video()) ? "-quicktime-display-v2" : "-v1");
         return new Recipe(preset(), Optional.of(id));
     }
 
@@ -129,7 +131,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format,
-                                         Optional<FfmpegLut> lut, boolean keepRaster)
+                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean variableClock)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
@@ -140,6 +142,9 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         command.addAll(List.of("-i", source.toAbsolutePath().toString(), "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough"));
+        if (variableClock) {
+            command.addAll(List.of("-enc_time_base:v", "demux"));
+        }
         addPictureOptions(command, format, lut);
         command.addAll(List.of("-f", "matroska", reference.toAbsolutePath().toString()));
         MediaCommands.run(lut.map(FfmpegLut::directory).orElseGet(reference::getParent), command, SAMPLE_TIMEOUT);
@@ -147,7 +152,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
                                       long sampleMillis, FfmpegPictureFormat format,
-                                      Optional<QuickTimeDisplay> display) implements PreparedSamples {
+                                      Optional<QuickTimeDisplay> display, boolean variableClock) implements PreparedSamples {
         @Override
         public Sample measure(int crf) throws IOException, InterruptedException {
             Path workDirectory = directory.path().getParent();
@@ -158,7 +163,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
                     encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false,
-                            false, null);
+                            variableClock, null);
                     var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT, format, display);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
@@ -167,6 +172,10 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                     Files.delete(candidate);
                 }
                 BigDecimal score = weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
+                var measurement = Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount));
+                if (variableClock) {
+                    return new Sample(score, measurement, OptionalLong.empty());
+                }
                 BigDecimal sizeEstimate = encodedBytes.multiply(BigDecimal.valueOf(sourceMillis))
                         .divide(BigDecimal.valueOf(sampleMillis * references.size()), 0, RoundingMode.HALF_UP);
                 OptionalLong estimatedBytes = sizeEstimate.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
@@ -174,8 +183,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 Optional<VideoMkvSample> videoMkvSample = encodedBytes.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
                         ? Optional.empty()
                         : Optional.of(new VideoMkvSample(encodedBytes.longValueExact(), frameCount, references.size()));
-                return new Sample(score, Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount)),
-                        estimatedBytes, videoMkvSample);
+                return new Sample(score, measurement, estimatedBytes, videoMkvSample);
             }
         }
 
@@ -224,13 +232,27 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var format = sourcePicture.picture();
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
         if (display.isPresent()) {
-            FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), display.orElseThrow(), audioMode, ENCODE_TIMEOUT,
+            var terminal = variableTimeline(source, display).map(FfmpegAv1Encoder::terminal);
+            FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), display.orElseThrow(), audioMode, ENCODE_TIMEOUT, terminal,
                     intermediate -> encodeRaster(source, intermediate, crf, format, encodedFrames));
             return;
         }
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         Duration timeout = format.isUhd422() ? UHD_422_ENCODE_TIMEOUT : ENCODE_TIMEOUT;
         encode(source, candidate, crf, audioMode, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
+    }
+
+    private static Optional<QuickTimeVideoTimeline> variableTimeline(Path source, Optional<QuickTimeDisplay> display)
+            throws IOException, InterruptedException {
+        return display.isEmpty() ? Optional.empty() : QuickTimeVideoTimeline.inspect(source, display.orElseThrow());
+    }
+
+    private static FfmpegQuickTimeDisplayMux.Terminal terminal(QuickTimeVideoTimeline timeline) {
+        var last = timeline.frames().getLast();
+        BigDecimal ticksPerSecond = BigDecimal.valueOf(timeline.timescale());
+        BigDecimal offset = BigDecimal.valueOf(last.pts()).divide(ticksPerSecond, MathContext.DECIMAL128);
+        BigDecimal duration = BigDecimal.valueOf(last.duration()).divide(ticksPerSecond, MathContext.DECIMAL128);
+        return new FfmpegQuickTimeDisplayMux.Terminal(offset, duration, timeline.frames().size());
     }
 
     private static void encodeRaster(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
