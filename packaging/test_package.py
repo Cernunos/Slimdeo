@@ -3,12 +3,14 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from zipfile import ZipFile
 
-from package import copy_media_bundle, validate_application_jar
+from package import copy_media_bundle, source_revision, validate_application_jar
 
 
 class ApplicationJarTest(unittest.TestCase):
@@ -36,6 +38,37 @@ class ApplicationJarTest(unittest.TestCase):
         path = self.write_jar([self.LAUNCHER, "old/package/SlimdeoLauncher.class"])
         with self.assertRaisesRegex(ValueError, "contains a class outside cernunos.slimdeo"):
             validate_application_jar(path)
+
+
+class SourceRevisionTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_building_from_an_export_requires_the_full_revision(self):
+        with self.assertRaisesRegex(ValueError, "Give --source-revision"):
+            source_revision(None, self.root)
+        with self.assertRaisesRegex(ValueError, "complete hexadecimal Git source revision"):
+            source_revision("1234567", self.root)
+        self.assertEqual("a" * 40, source_revision("a" * 40, self.root))
+
+    @unittest.skipUnless(shutil.which("git"), "Checking a Git checkout requires Git")
+    def test_checkout_matches_the_claimed_revision_and_rejects_modified_sources(self):
+        self.git("init")
+        self.git("-c", "user.name=Slimdeo Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Test snapshot")
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(head, source_revision(None, self.root))
+        self.assertEqual(head, source_revision(head, self.root))
+        with self.assertRaisesRegex(ValueError, "does not match the Git checkout HEAD"):
+            source_revision("0" * len(head), self.root)
+        (self.root / "Untracked.java").touch()
+        with self.assertRaisesRegex(ValueError, "clean Git checkout"):
+            source_revision(head, self.root)
 
 
 class MediaBundlePermissionsTest(unittest.TestCase):

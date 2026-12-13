@@ -275,12 +275,24 @@ class MessagesTest {
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ROOT);
 
-        String report = french.about("0.1.0", "25.0.2+10", "Windows 11", "amd64");
+        String report = french.about("0.1.0", Optional.empty(), "25.0.2+10", "Windows 11", "amd64");
 
         assertTrue(report.contains("Slimdeo  0.1.0"));
         assertTrue(report.contains("25.0.2+10  ·  Windows 11 amd64"));
         assertTrue(report.contains("FFmpeg et ffprobe sur le PATH"));
-        assertTrue(english.about("0.1.0", "25.0.2+10", "Linux", "amd64").contains("libvmaf"));
+        assertTrue(english.about("0.1.0", Optional.empty(), "25.0.2+10", "Linux", "amd64").contains("libvmaf"));
+    }
+
+    @Test
+    void showsTheCompleteRevisionForThePackagedBuildInEveryCatalog() {
+        String revision = "f8381337656fe66aac426bef8b27ad2ce04ca811";
+        for (Locale locale : DesktopLanguages.available()) {
+            var messages = new Messages(locale, true);
+            String report = messages.about("0.1.7", Optional.of(revision), "25", "Linux", "amd64");
+            assertTrue(report.contains("0.1.7"), locale::toLanguageTag);
+            assertTrue(report.lines().anyMatch(line -> line.endsWith(revision)), locale::toLanguageTag);
+            assertFalse(messages.about("0.1.7", Optional.empty(), "25", "Linux", "amd64").contains(revision));
+        }
     }
 
     @Test
@@ -295,8 +307,8 @@ class MessagesTest {
         assertTrue(french.toolsStatus(missing).contains("Réinstalle Slimdeo"));
         assertTrue(english.toolsStatus(missing).contains("Reinstall Slimdeo"));
         assertFalse(french.toolsStatus(missing).contains("PATH"));
-        assertTrue(french.about("0.1.0", "25", "Windows 11", "amd64").contains("inclut les outils vidéo"));
-        assertFalse(french.about("0.1.0", "25", "Windows 11", "amd64").contains("PATH"));
+        assertTrue(french.about("0.1.0", Optional.empty(), "25", "Windows 11", "amd64").contains("inclut les outils vidéo"));
+        assertFalse(french.about("0.1.0", Optional.empty(), "25", "Windows 11", "amd64").contains("PATH"));
         assertEquals(french.inspectionError(noInspection), french.conversionError(invalid));
         assertFalse(french.conversionError(invalid).contains("ffmpeg"));
         assertTrue(french.toolsError(invalid.getCause()).contains("Unrecognised ffmpeg version report"));
