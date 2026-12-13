@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -88,6 +89,39 @@ class QuickTimeTimedMetadataTest {
         byte[] slowed = fixture();
         ByteBuffer.wrap(slowed).putInt(edits + 20, 0x00008000);
         assertProfileRefusal(slowed, "unsupported start, duration or rate");
+    }
+
+    @Test
+    void relatesBothMp4DescriptionLayoutsToTheirOriginalTrackIds() throws Exception {
+        assertMettLayout("pixel-dual-mett-iso.mp4.b64", MettSampleDescription.Layout.ISO);
+        assertMettLayout("pixel-dual-mett-android.mp4.b64", MettSampleDescription.Layout.ANDROID_DUAL_MIME);
+    }
+
+    @Test
+    void rejectsAnMp4TimedMetadataTrackWithoutAValidTimescale() throws Exception {
+        Path movie = new TimedMetadataTestMedia(directory).source("pixel-dual-mett-iso.mp4.b64", "invalid-clock.mp4");
+        byte[] source = Files.readAllBytes(movie);
+        var tags = tags(source);
+        int mediaHeader = tags.lastIndexOf("mdhd", tags.indexOf("mett"));
+        ByteBuffer.wrap(source).putInt(mediaHeader + 16, 0);
+        Files.write(movie, source);
+
+        var failure = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeTimedMetadata.read(movie, TimedMetadataProfile.PIXEL_METT));
+        assertEquals("mett", failure.detectedTrack().orElseThrow().tag());
+        assertTrue(failure.getMessage().contains("media timescale"), failure::getMessage);
+    }
+
+    private void assertMettLayout(String resource, MettSampleDescription.Layout layout) throws Exception {
+        Path movie = new TimedMetadataTestMedia(directory).source(resource, "metadata.mp4");
+        assertThrows(UnsupportedSourceException.class, () -> QuickTimeTimedMetadata.read(movie));
+        var metadata = QuickTimeTimedMetadata.read(movie, TimedMetadataProfile.PIXEL_METT);
+        var descriptions = metadata.mettDescriptions();
+
+        assertEquals(TimedMetadataProfile.PIXEL_METT, metadata.profile());
+        assertEquals(metadata.sampleCounts().keySet(), descriptions.keySet());
+        assertEquals(Set.of(new MettSampleDescription("application/meta", layout),
+                new MettSampleDescription("application/microvideo-image-meta", layout)), Set.copyOf(descriptions.values()));
     }
 
     private void assertProfileRefusal(byte[] bytes, String detail) throws IOException {

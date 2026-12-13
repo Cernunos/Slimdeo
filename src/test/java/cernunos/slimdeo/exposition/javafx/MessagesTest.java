@@ -80,6 +80,29 @@ class MessagesTest {
                 .startsWith(report + "\n"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void explainsTheSupportedProfileWhenMp4TimedTextMetadataIsRefused(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("data", "", "mett"));
+        String report = messages.conversionError(refusal);
+
+        assertTrue(report.startsWith(messages.text("unsupported.mp4Mett") + "\n"));
+        for (String identifier : List.of("MP4", "HEVC", "hvc1", "BT.709", "4:2:0", "AAC", "LC", "48 kHz", "mett")) {
+            assertTrue(report.contains(identifier), () -> "Missing " + identifier + " for " + language);
+        }
+        assertTrue(messages.analysisDetails(new Estimate(0, 95, Optional.empty(), Optional.of(refusal)))
+                .startsWith(report + "\n"));
+    }
+
+    @Test
+    void keepsTheGenericRefusalWhenTheMettTagIsNotOnADataTrack() {
+        var messages = new Messages(Locale.ENGLISH);
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("subtitle", "", "mett"));
+
+        assertTrue(messages.conversionError(refusal).startsWith(messages.text("unsupported.ADDITIONAL_TRACK") + "\n"));
+    }
+
     @Test
     void reportsOnlyTechnicalTrackIdentifiers() {
         var messages = new Messages(Locale.FRENCH);

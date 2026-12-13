@@ -2,6 +2,7 @@
 
 package cernunos.slimdeo.exposition.javafx;
 
+import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 
 final class UnsupportedSourceMessages {
@@ -11,15 +12,22 @@ final class UnsupportedSourceMessages {
     static String describe(Messages messages, UnsupportedSourceException refusal) {
         String reason = messages.text("unsupported." + refusal.reason().name());
         return refusal.detectedPixelFormat().map(pixels -> messages.format("unsupported.pixelFormatDetected", pixels))
-                .or(() -> refusal.detectedTrack().map(track -> trackReason(messages, reason, track.tag())
+                .or(() -> refusal.detectedTrack().map(track -> trackReason(messages, reason, track)
                         + "\n" + messages.format("unsupported.trackDetected",
                         declared(messages, track.type()), declared(messages, track.codec()),
                         declared(messages, track.tag()))))
                 .orElse(reason);
     }
 
-    private static String trackReason(Messages messages, String reason, String tag) {
-        return "mebx".equals(tag) ? messages.text("unsupported.quickTimeMebx") : reason;
+    private static String trackReason(Messages messages, String reason, DetectedTrack track) {
+        if (!"data".equals(track.type())) {
+            return reason;
+        }
+        return switch (track.tag()) {
+            case "mebx" -> messages.text("unsupported.quickTimeMebx");
+            case "mett" -> messages.text("unsupported.mp4Mett");
+            default -> reason;
+        };
     }
 
     private static String declared(Messages messages, String value) {

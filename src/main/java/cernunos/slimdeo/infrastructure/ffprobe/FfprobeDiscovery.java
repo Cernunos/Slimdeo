@@ -47,7 +47,8 @@ public final class FfprobeDiscovery implements VideoContentProbe {
     private static final Set<String> MOV_PADDING = Set.of("free", "skip", "wide");
     private static final String DEMUXERS = "avi,asf,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2";
     private static final String REPORT_FIELDS = "stream=codec_type,codec_name,codec_tag_string,width,height,field_order,pix_fmt,"
-            + "color_transfer,nb_read_packets,profile,channels,sample_rate:stream_disposition=attached_pic,timed_thumbnails,still_image"
+            + "color_range,color_space,color_transfer,color_primaries,nb_read_packets,profile,channels,sample_rate"
+            + ":stream_disposition=attached_pic,timed_thumbnails,still_image"
             + ":chapter=id:format=format_name";
 
     // Keep at most one process alive even when one scan is cancelled while another starts.
