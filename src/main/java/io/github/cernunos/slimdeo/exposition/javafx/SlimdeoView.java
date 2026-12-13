@@ -242,6 +242,7 @@ public final class SlimdeoView {
         var workspace = new SplitPane(rows.control(), detailArea);
         workspace.setId("batch-workspace");
         workspace.getStyleClass().add("batch-workspace");
+        workspace.setMinHeight(0);
         workspace.setOrientation(Orientation.VERTICAL);
         workspace.setDividerPositions(0.60);
         return workspace;
