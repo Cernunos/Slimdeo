@@ -103,6 +103,29 @@ class MessagesTest {
         assertTrue(messages.conversionError(refusal).startsWith(messages.text("unsupported.ADDITIONAL_TRACK") + "\n"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void explainsTheSupportedProfileWhenMp4SubtitlesAreRefused(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("subtitle", "mov_text", "tx3g"));
+        String report = messages.conversionError(refusal);
+
+        assertTrue(report.startsWith(messages.text("unsupported.mp4Tx3g") + "\n"));
+        for (String identifier : List.of("MP4", "tx3g", "UTF-8", "H.264", "avc1", "AAC", "48 kHz", "mov_text")) {
+            assertTrue(report.contains(identifier), () -> "Missing " + identifier + " for " + language);
+        }
+        assertTrue(messages.analysisDetails(new Estimate(0, 95, Optional.empty(), Optional.of(refusal)))
+                .startsWith(report + "\n"));
+    }
+
+    @Test
+    void keepsTheGenericRefusalForUnrelatedSubtitles() {
+        var messages = new Messages(Locale.ENGLISH);
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("subtitle", "ass", ""));
+
+        assertTrue(messages.conversionError(refusal).startsWith(messages.text("unsupported.ADDITIONAL_TRACK") + "\n"));
+    }
+
     @Test
     void reportsOnlyTechnicalTrackIdentifiers() {
         var messages = new Messages(Locale.FRENCH);

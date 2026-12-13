@@ -20,12 +20,14 @@ final class UnsupportedSourceMessages {
     }
 
     private static String trackReason(Messages messages, String reason, DetectedTrack track) {
-        if (!"data".equals(track.type())) {
-            return reason;
-        }
-        return switch (track.tag()) {
-            case "mebx" -> messages.text("unsupported.quickTimeMebx");
-            case "mett" -> messages.text("unsupported.mp4Mett");
+        return switch (track.type()) {
+            case "data" -> switch (track.tag()) {
+                case "mebx" -> messages.text("unsupported.quickTimeMebx");
+                case "mett" -> messages.text("unsupported.mp4Mett");
+                default -> reason;
+            };
+            case "subtitle" -> "mov_text".equals(track.codec()) && "tx3g".equals(track.tag())
+                    ? messages.text("unsupported.mp4Tx3g") : reason;
             default -> reason;
         };
     }

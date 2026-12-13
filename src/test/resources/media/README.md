@@ -56,3 +56,32 @@ done
 | --- | --- |
 | Android | `c7b7e038e54d936b4642c144cf59f72aee85f586759310ec6f6f9d2a5f4c2310` |
 | ISO | `9a9310229a896ee3c4c8b0b03e07bde2427af98aef6ca5a800597cf72f022540` |
+
+## Fixtures MP4 à sous-titres `tx3g`
+
+Les deux mires synthétiques comportent 60 images H.264 progressives à 25 images/s et un audio AAC LC stéréo muet à 48 kHz. La vidéo commence à 120 ms et les cinq sous-titres en français reprennent ces 120 ms dans leurs horodatages MP4. La première mire contient du texte brut et la deuxième ajoute un enregistrement de style gras au premier sous-titre. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+
+Pour régénérer les deux ressources, utiliser FFmpeg `n8.1.4-18-g22b33bc196-20261210` et les encodeurs `libx264`, `aac` et `mov_text` depuis la racine du dépôt. Les tests chargent les MP4 encodés pour pouvoir être lancés également avec le FFmpeg embarqué par Slimdeo.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error \
+  -f lavfi -i 'testsrc=size=96x72:rate=25,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' \
+  -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 2.40 \
+  -c:v libx264 -preset veryfast -profile:v high -crf 9 -pix_fmt yuv420p -g 8 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:chromaloc=0 \
+  -c:a aac -profile:a aac_low -b:a 64k -threads:v 1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact tx3g-base.mp4
+cp src/test/resources/media/tx3g-fixture.srt tx3g-plain.srt
+sed 's/Été à l’écran\./<b>Été à l’écran.<\/b>/' tx3g-plain.srt > tx3g-styled.srt
+for kind in plain styled; do
+  ffmpeg -nostdin -hide_banner -v error \
+    -itsoffset 0.120 -i tx3g-base.mp4 -i tx3g-base.mp4 -itsoffset 0.120 -i "tx3g-$kind.srt" \
+    -map 0:v:0 -map 1:a:0 -map 2:s:0 -c:v copy -c:a copy -c:s mov_text \
+    -metadata:s:s:0 language=fra -disposition:s:0 default+forced -fflags +bitexact -flags:s +bitexact "tx3g-$kind.mp4"
+  base64 -w 76 "tx3g-$kind.mp4" > "tx3g-$kind.mp4.b64"
+done
+```
+
+| Sous-titre | SHA-256 du MP4 décodé |
+| --- | --- |
+| Texte brut | `adf3998bb7b7e194747c60002b122b1f9a09c855603b198a987fea0652358ee8` |
+| Premier sous-titre en gras | `6ea06d5da3e3d657db96bfd839722ef9d821da5c77a8443b9b3f581a897d1bd3` |
