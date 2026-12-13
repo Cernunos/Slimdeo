@@ -55,10 +55,23 @@ public final class ConversionFailure extends IOException {
     /** Attaches a media-specific reason before the application has identified the conversion step. */
     public static IOException operation(Reason reason, IOException failure) {
         if (failure instanceof UnsupportedSourceException || failure instanceof InterruptedIOException
+                || failure instanceof WorkspaceFull
                 || operationReason(failure).isPresent()) {
             return failure;
         }
         return new OperationFailure(reason, failure);
+    }
+
+    /** Marks a failed write with confirmed exhaustion of the workspace volume. */
+    public static IOException fullWorkspace(IOException failure) {
+        return new WorkspaceFull(failure);
+    }
+
+    static IOException inDestinationWorkspace(IOException failure) {
+        if (failure instanceof WorkspaceFull) {
+            return new ConversionPreflightException(ConversionPreflightException.Reason.INSUFFICIENT_SPACE, failure);
+        }
+        return failure;
     }
 
     public static IOException inStep(ConversionStage step, IOException failure) {
@@ -94,6 +107,15 @@ public final class ConversionFailure extends IOException {
         private OperationFailure(Reason reason, IOException cause) {
             super(cause.getMessage(), cause);
             this.reason = Objects.requireNonNull(reason);
+        }
+    }
+
+    private static final class WorkspaceFull extends IOException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private WorkspaceFull(IOException cause) {
+            super(cause.getMessage(), cause);
         }
     }
 }
