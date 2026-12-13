@@ -30,6 +30,7 @@ import cernunos.slimdeo.domain.media.LegacyVideoProfile;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCameraTracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPictureFormat;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTextSubtitles;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.LocalPaths;
 import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
@@ -258,7 +259,7 @@ public final class FfprobeDiscovery implements VideoContentProbe {
             return Result.NOT_VIDEO;
         }
         var audioTracks = streams.stream().filter(stream -> "audio".equals(stream.get("codec_type"))).toList();
-        if (!supportedLayout(streams, videos, audioTracks, chapters)) {
+        if (!supportedLayout(streams, videos, audioTracks, format, chapters)) {
             return Result.UNQUALIFIED;
         }
         var video = videos.getFirst();
@@ -309,17 +310,25 @@ public final class FfprobeDiscovery implements VideoContentProbe {
     private static boolean supportedTrack(Map<String, String> stream) {
         String type = stream.getOrDefault("codec_type", "");
         return timedVideo(stream) || "audio".equals(type)
+                || FfmpegTextSubtitles.isTx3g(stream)
                 || FfmpegCameraTracks.supportsSourceDataTrack(type, stream.getOrDefault("codec_tag_string", ""));
     }
 
     private static boolean supportedLayout(List<Map<String, String>> streams, List<Map<String, String>> videos,
-                                           List<Map<String, String>> audio, boolean chapters) {
+                                           List<Map<String, String>> audio, String format, boolean chapters) {
         if (videos.size() != 1 || audio.size() > 1 || chapters || !streams.stream().allMatch(FfprobeDiscovery::supportedTrack)) {
             return false;
         }
         var tags = streams.stream().filter(stream -> "data".equals(stream.get("codec_type")))
                 .map(stream -> stream.getOrDefault("codec_tag_string", "")).toList();
-        return FfmpegCameraTracks.supportsSourceCameraProfile(videos.getFirst(), audio.isEmpty() ? Map.of() : audio.getFirst(), tags);
+        var subtitles = streams.stream().filter(FfmpegTextSubtitles::isTx3g).toList();
+        var firstAudio = audio.isEmpty() ? Map.<String, String>of() : audio.getFirst();
+        var video = videos.getFirst();
+        if (!subtitles.isEmpty()) {
+            return subtitles.size() == 1 && tags.isEmpty() && format.contains("mp4")
+                    && FfmpegTextSubtitles.supportsSourceProfile(video, firstAudio);
+        }
+        return FfmpegCameraTracks.supportsSourceCameraProfile(video, firstAudio, tags);
     }
 
     private static String declaredTransfer(Map<String, String> video) {

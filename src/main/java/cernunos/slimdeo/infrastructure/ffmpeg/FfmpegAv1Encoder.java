@@ -221,7 +221,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
-                               FfmpegPictureFormat format, Optional<FfmpegLut> lut, boolean includeCameraTracks,
+                               FfmpegPictureFormat format, Optional<FfmpegLut> lut, boolean includeSupplementaryTracks,
                                boolean usesDemuxerClock, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         if (crf < 1 || crf > 63) {
@@ -235,26 +235,31 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         if (format.isUhd422()) {
             command.addAll(List.of("-threads", Integer.toString(format.encodingParallelism())));
         }
-        command.addAll(List.of("-i", source.toAbsolutePath().toString(),
-                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"));
-        if (usesDemuxerClock) {
-            command.addAll(List.of("-enc_time_base:v", "demux"));
-        }
-        addEncodingOptions(command, format, crf);
-        addPictureOptions(command, format, lut);
-        command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
-        List<Path> cameraFiles = includeCameraTracks
-                ? FfmpegCameraTracks.addOutputOptions(command, source, output.getParent(), lut.isPresent())
-                : List.of();
-        command.addAll(List.of("-f", "matroska", output.toString()));
-        Path directory = lut.map(FfmpegLut::directory).orElseGet(output::getParent);
-        if (encodedFrames == null) {
-            MediaCommands.run(directory, command, timeout);
-        } else {
-            MediaCommands.runReportingFrames(directory, command, timeout, encodedFrames);
-        }
-        for (Path cameraFile : cameraFiles) {
-            Files.deleteIfExists(cameraFile);
+        command.addAll(List.of("-i", source.toAbsolutePath().toString()));
+        try (var subtitles = includeSupplementaryTracks ? FfmpegTextSubtitles.prepare(source, output.getParent())
+                : FfmpegTextSubtitles.Prepared.NONE) {
+            subtitles.addInputOptions(command);
+            command.addAll(List.of("-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-fps_mode", "passthrough"));
+            subtitles.addOutputOptions(command);
+            if (usesDemuxerClock) {
+                command.addAll(List.of("-enc_time_base:v", "demux"));
+            }
+            addEncodingOptions(command, format, crf);
+            addPictureOptions(command, format, lut);
+            command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
+            List<Path> cameraFiles = includeSupplementaryTracks
+                    ? FfmpegCameraTracks.addOutputOptions(command, source, output.getParent(), lut.isPresent())
+                    : List.of();
+            command.addAll(List.of("-f", "matroska", output.toString()));
+            Path directory = lut.map(FfmpegLut::directory).orElseGet(output::getParent);
+            if (encodedFrames == null) {
+                MediaCommands.run(directory, command, timeout);
+            } else {
+                MediaCommands.runReportingFrames(directory, command, timeout, encodedFrames);
+            }
+            for (Path cameraFile : cameraFiles) {
+                Files.deleteIfExists(cameraFile);
+            }
         }
     }
 
