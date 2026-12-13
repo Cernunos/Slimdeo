@@ -2,15 +2,23 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRequest.RowOptions;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Cut;
 import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Fixture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -18,8 +26,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static cernunos.slimdeo.infrastructure.files.BatchCrashWorker.SCORE;
@@ -27,6 +38,7 @@ import static cernunos.slimdeo.infrastructure.files.BatchCrashWorker.TARGET;
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -114,6 +126,107 @@ class LocalBatchCrashTest {
         assertEquals(foreignHash, files.sha256(fixture.output()));
         assertEquals(List.of("encoded"), Files.readAllLines(fixture.encodes()));
         assertPreserved(crashedWorkspace);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @EnabledIfSystemProperty(named = "slimdeo.disk.testRoot", matches = ".+")
+    void preservesTheSameQueueAndPublishedOutputsWhenResumingAcrossVolumes(boolean separateVolumes) throws Exception {
+        Path disks = Path.of(System.getProperty("slimdeo.disk.testRoot"));
+        Path secondFolder = Files.createTempDirectory(separateVolumes ? disks.resolve("a") : fixture.root(), "suite-");
+        Path removedFolder = Files.createDirectory(secondFolder.resolve("volume devenu inaccessible"));
+        assertEquals(separateVolumes,
+                !Files.getFileStore(fixture.outputDirectory()).equals(Files.getFileStore(secondFolder)));
+
+        var sources = new ArrayList<Path>();
+        sources.add(fixture.source());
+        for (String name : List.of("interrompue", "occupée", "indisponible", "dernière")) {
+            sources.add(Files.writeString(fixture.source().resolveSibling(name + ".mkv"), ("original " + name + "\n").repeat(8)));
+        }
+        var originals = hashes(sources);
+        var second = inFolder(secondFolder);
+        var overrides = Map.of(sources.get(1), second, sources.get(2), second, sources.get(3), inFolder(removedFolder),
+                sources.get(4), second);
+        var plan = new PlanAv1Batch(files).plan(new BatchRequest(sources, List.of(), Optional.of(fixture.outputDirectory()),
+                false, "-av1", Set.of(), Optional.empty(), TARGET, Set.of(), overrides));
+        var outputs = plan.entries().stream().map(entry -> entry.destination().orElseThrow()).toList();
+        var order = List.of(0, 1, 2, 3, 4);
+        assertEquals(5, plan.readyCount());
+        var application = fixture.controller(Optional.empty());
+        var attempted = new ArrayList<Integer>();
+        try {
+            application.start(plan, TARGET, update -> {
+                if (update.step().orElse(null) == ConversionStage.VALIDATING) {
+                    attempted.add(update.index());
+                }
+                if (update.index() == 1 && update.step().orElse(null) == ConversionStage.VERIFYING) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(List.of(0, 1), attempted);
+        var restart = fixture.controller(Optional.empty());
+        var paused = restart.restore().orElseThrow();
+        assertEquals(order, paused.executionOrder());
+        assertEquals(List.of(State.PUBLISHED, State.INTERRUPTED, State.NOT_RUN, State.NOT_RUN, State.NOT_RUN),
+                paused.updates().stream().map(Update::state).toList());
+        String publishedHash = files.sha256(outputs.getFirst());
+        assertTrue(Files.notExists(outputs.get(1)));
+        assertNoWorkspace(secondFolder);
+
+        Path occupied = Files.writeString(outputs.get(2), "unrelated destination", CREATE_NEW);
+        String occupiedHash = files.sha256(occupied);
+        Files.move(removedFolder, removedFolder.resolveSibling("volume retiré"));
+        attempted.clear();
+        restart.resume(paused.id(), update -> {
+            if (update.step().orElse(null) == ConversionStage.VALIDATING) {
+                attempted.add(update.index());
+            }
+        });
+
+        var finished = restart.restore().orElseThrow();
+        assertEquals(List.of(1, 2, 3, 4), attempted);
+        assertEquals(order, finished.executionOrder());
+        assertEquals(paused.rowIds(), finished.rowIds());
+        assertEquals(List.of(State.PUBLISHED, State.PUBLISHED, State.CONFLICT, State.FAILED, State.PUBLISHED),
+                finished.updates().stream().map(Update::state).toList());
+        var unavailable = assertInstanceOf(ConversionPreflightException.class,
+                finished.updates().get(3).error().orElseThrow());
+        assertEquals(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE, unavailable.reason());
+        assertTrue(Files.notExists(removedFolder));
+        assertEquals(originals, hashes(sources));
+        assertEquals(publishedHash, files.sha256(outputs.getFirst()));
+        assertEquals(occupiedHash, files.sha256(occupied));
+        assertEquals(exportHash, files.sha256(export));
+        assertEquals("foreign workspace", Files.readString(foreignTemporary));
+        for (int index : List.of(0, 1, 4)) {
+            var report = finished.updates().get(index).result().orElseThrow();
+            assertEquals(SCORE, report.vmafScore().orElseThrow());
+            assertTrue(report.candidateBytes() < report.sourceBytes());
+        }
+        assertEquals(List.of("encoded", "encoded", "encoded", "encoded"), Files.readAllLines(fixture.encodes()));
+        assertNoWorkspace(secondFolder);
+        System.out.printf("Interrupted queue on %d volume(s): %s, resumed %s%n", separateVolumes ? 2 : 1, order, attempted);
+    }
+
+    private List<String> hashes(List<Path> paths) throws IOException, InterruptedException {
+        var hashes = new ArrayList<String>();
+        for (Path path : paths) {
+            hashes.add(files.sha256(path));
+        }
+        return hashes;
+    }
+
+    private static RowOptions inFolder(Path directory) {
+        return new RowOptions(Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(directory), Optional.empty());
+    }
+
+    private static void assertNoWorkspace(Path directory) throws IOException {
+        try (var entries = Files.list(directory)) {
+            assertTrue(entries.noneMatch(path -> path.getFileName().toString().startsWith(".slimdeo-")));
+        }
     }
 
     private Path stopWorker(Cut phase) throws Exception {

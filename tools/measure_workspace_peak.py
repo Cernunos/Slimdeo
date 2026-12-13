@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import selectors
+import shutil
 import signal
 import stat
 import statistics
@@ -31,7 +32,7 @@ ORACLE_FIELDS = (
     "logical_peak", "allocated_peak", "peak_phase", "allocation_peak_phase", "prior_link_logical_bytes",
     "after_link_logical_bytes", "prior_link_allocated_bytes", "after_link_allocated_bytes", "link_proof",
     "valid_snapshots", "racing_snapshots", "max_sample_gap_ms", "oracle_agrees_with_stage_peak",
-    "destination_device", "retained_allocated_bytes",
+    "destination_device", "retained_allocated_bytes", "output_sha256",
 )
 
 
@@ -202,6 +203,8 @@ class Observer:
 
 def measure(case, number, output, options):
     require_source(case)
+    if shutil.disk_usage(output).free < options.min_free_gib * 1024 ** 3:
+        raise OSError(f"Not enough free space to start another measurement in {output}")
     directory = output / f"{number:03d}"
     directory.mkdir()
     observer = Observer(directory)
@@ -243,6 +246,13 @@ def measure(case, number, output, options):
             worker.stdout.close()
     require_source(case)
     readings = observer.measurements(result)
+    published = directory / "output.mkv"
+    readings["output_sha256"] = ""
+    if result["outcome"] == "PUBLISHED":
+        with published.open("rb") as media:
+            readings["output_sha256"] = hashlib.file_digest(media, "sha256").hexdigest()
+        if options.prune_published:
+            published.unlink()
     with (directory / "peaks-and-boundaries.json").open("x", encoding="utf-8") as details:
         json.dump({"logical_peak": observer.logical_peak, "allocated_peak": observer.allocated_peak,
                    "phase_peaks": observer.phase_peaks, "boundaries": observer.events},
@@ -317,6 +327,10 @@ def main():
     parser.add_argument("--qualify", action="store_true", help="Check the reserved-corpus thresholds after measuring")
     parser.add_argument("--volume", type=Path, action="append",
                         help="Existing destination volume root, repeat to use round-robin assignment")
+    parser.add_argument("--min-free-gib", type=float, default=0,
+                        help="Stop before a new measurement when its destination has less remaining space")
+    parser.add_argument("--prune-published", action="store_true",
+                        help="Remove newly published bench outputs after capturing their metrics and SHA-256")
     options = parser.parse_args()
     if not 1 <= options.sample_ms <= 20 or options.workers < 1 or options.timeout < 1:
         parser.error("Expected 1–20 ms between samples and positive worker and timeout values")
@@ -324,6 +338,10 @@ def main():
         parser.error("Qualification requires the complete reserved split")
     if options.volume and options.workers != 1:
         parser.error("A multi-volume sequence requires exactly one worker")
+    if options.prune_published and options.workers == 1:
+        parser.error("A recorded volume sequence requires previous publications to stay on disk")
+    if options.min_free_gib < 0:
+        parser.error("The free-space floor must be nonnegative")
     options.media_dir = options.media_dir.resolve(strict=True)
     output = options.output.resolve()
     output.mkdir()

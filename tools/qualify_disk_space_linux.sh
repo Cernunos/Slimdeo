@@ -19,5 +19,5 @@ unshare --user --map-root-user --mount --propagation private bash -euc '
         mount -t tmpfs -o size=2m,mode=0700,nosuid,nodev,noexec slimdeo-disk-qualification "$root/$volume"
     done
     "$@" -Dtest=LinuxDiskSpaceIntegrationTest -Dslimdeo.disk.testRoot="$root" -Dav1.integration=true test
-    "$@" -Dtest=LocalBatchCrashTest "-DargLine=-Djava.io.tmpdir=$root/b" test
+    "$@" -Dtest=LocalBatchCrashTest -Dslimdeo.disk.testRoot="$root" "-DargLine=-Djava.io.tmpdir=$root/b" test
 ' bash "$root" "$@"

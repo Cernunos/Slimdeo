@@ -8,10 +8,12 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.files.DestinationSpace.Target;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
@@ -120,6 +122,22 @@ class LinuxDiskSpaceIntegrationTest {
         }
 
         assertEquals(OptionalLong.of(free), disk.observe(targets).get(target).usableBytes());
+        var observedStages = new ArrayList<ConversionStage>();
+        try {
+            assertThrows(InterruptedException.class, () -> converter.convert(source, destination, 97, stage -> {
+                observedStages.add(stage);
+                if (stage == ConversionStage.VERIFYING) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(ConversionStage.VERIFYING, observedStages.getLast());
+        assertEntries(first, occupied);
+        assertEquals(OptionalLong.of(free), disk.observe(targets).get(target).usableBytes());
+        assertEquals(sourceHash, files.sha256(source));
+        assertEquals(occupiedHash, files.sha256(occupied));
         var report = converter.convert(source, destination, 97, ignored -> { });
         assertTrue(report.published());
         assertTrue(report.candidateBytes() < report.sourceBytes());
