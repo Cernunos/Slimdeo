@@ -144,7 +144,7 @@ public final class LocalBatchFiles implements BatchFiles {
                 filesVisited++;
                 if (info.isSymbolicLink()) {
                     recordIssue(path, ScanIssue.Reason.REDIRECTED);
-                } else if (info.isRegularFile()) {
+                } else if (info.isRegularFile() || WindowsCloudFiles.status(path) != WindowsCloudFiles.Status.OTHER) {
                     try {
                         if (selector.include(path)) {
                             videos.add(path);
@@ -220,15 +220,14 @@ public final class LocalBatchFiles implements BatchFiles {
     @Override
     public Optional<FileIdentity> sourceIdentity(Path source) throws IOException {
         Path path = absolutePath(source);
+        var status = WindowsCloudFiles.requireLocal(path);
         try {
             BasicFileAttributes info = attributes(path);
-            if (info.isRegularFile()) {
-                return Optional.of(fileIdentity(path, info));
-            }
+            return info.isRegularFile() || status == WindowsCloudFiles.Status.LOCAL_CLOUD_FILE
+                    ? Optional.of(fileIdentity(path, info)) : Optional.empty();
         } catch (NoSuchFileException missing) {
             return Optional.empty();
         }
-        return Optional.empty();
     }
 
     @Override
@@ -242,7 +241,7 @@ public final class LocalBatchFiles implements BatchFiles {
         checkInterrupted();
         Path path = absolutePath(source);
         Path parent = path.getParent();
-        if (parent == null || !LocalPaths.resolvesDirectly(path, observed.canonicalPath())) {
+        if (parent == null || WindowsCloudFiles.needsDownload(path) || !LocalPaths.resolvesDirectly(path, observed.canonicalPath())) {
             return Optional.empty();
         }
         requireDirectDirectory(parent);

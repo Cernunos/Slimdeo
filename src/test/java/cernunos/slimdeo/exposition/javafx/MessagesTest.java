@@ -15,6 +15,8 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
@@ -26,6 +28,7 @@ import cernunos.slimdeo.application.conversion.ChromaReport;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.PassageReport;
@@ -51,6 +54,31 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MessagesTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void showsTheRefusedTrackInTheAnalysisDetailsAndConversionReport(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("data", "bin_data", "gpmd"));
+        var estimate = new Estimate(0, 95, Optional.empty(), Optional.of(refusal));
+        String report = messages.conversionError(refusal);
+
+        assertTrue(report.startsWith(messages.text("unsupported.ADDITIONAL_TRACK") + "\n"));
+        assertTrue(report.contains("data") && report.contains("bin_data") && report.contains("gpmd"));
+        assertTrue(messages.analysisDetails(estimate).startsWith(report + "\n"));
+    }
+
+    @Test
+    void reportsOnlyTechnicalTrackIdentifiers() {
+        var messages = new Messages(Locale.FRENCH);
+        var refusal = UnsupportedSourceException.forAdditionalTrack(
+                new DetectedTrack("data", "private label", "/home/alex/private.mov"));
+
+        assertEquals("""
+                Le fichier contient une piste supplémentaire à préserver. Inspecte la vidéo pour voir la liste des pistes.
+                Piste détectée  ·  Type data  ·  Codec non renseigné  ·  Tag brut « non renseigné »""",
+                messages.conversionError(refusal));
+    }
+
     @Test
     void frenchUsesTheFrenchCatalog() {
         var messages = new Messages(Locale.FRENCH);

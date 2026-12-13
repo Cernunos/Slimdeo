@@ -12,10 +12,12 @@ import java.util.regex.Pattern;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 
 public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
-                        Optional<String> outputSha256, Optional<String> issue, Optional<String> detectedPixelFormat) {
+                        Optional<String> outputSha256, Optional<String> issue, Optional<String> detectedPixelFormat,
+                        Optional<DetectedTrack> detectedTrack) {
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
     static final String EXISTS = "DESTINATION_EXISTS";
     static final String OTHER = "CONVERSION_FAILED";
@@ -25,7 +27,7 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
 
     public StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
                      Optional<String> outputSha256, Optional<String> issue) {
-        this(phase, result, sourceSha256, outputSha256, issue, Optional.empty());
+        this(phase, result, sourceSha256, outputSha256, issue, Optional.empty(), Optional.empty());
     }
 
     public StoredRow {
@@ -44,10 +46,18 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
         if (issue.filter(code -> !knownIssue(code)).isPresent()) {
             throw new IllegalArgumentException("Invalid stored issue");
         }
-        if (detectedPixelFormat.isPresent() && (issue.flatMap(UnsupportedSourceException::reasonForIssue).orElse(null)
-                != UnsupportedSourceException.Reason.UNSUPPORTED_PIXEL_FORMAT
+        validateDiagnostic(issue.flatMap(UnsupportedSourceException::reasonForIssue).orElse(null),
+                detectedPixelFormat, detectedTrack);
+    }
+
+    private static void validateDiagnostic(UnsupportedSourceException.Reason reason, Optional<String> detectedPixelFormat,
+                                           Optional<DetectedTrack> detectedTrack) {
+        if (detectedPixelFormat.isPresent() && (reason != UnsupportedSourceException.Reason.UNSUPPORTED_PIXEL_FORMAT
                 || !UnsupportedSourceException.isPixelFormatName(detectedPixelFormat.orElseThrow()))) {
             throw new IllegalArgumentException("Invalid stored pixel format");
+        }
+        if (detectedTrack.isPresent() && reason != UnsupportedSourceException.Reason.ADDITIONAL_TRACK) {
+            throw new IllegalArgumentException("Unexpected stored track diagnostic");
         }
     }
 

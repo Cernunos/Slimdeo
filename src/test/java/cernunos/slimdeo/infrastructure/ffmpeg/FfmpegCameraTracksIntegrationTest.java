@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.DetectedTrack;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
@@ -25,6 +27,7 @@ import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
@@ -58,17 +61,8 @@ class FfmpegCameraTracksIntegrationTest {
     @Test
     void archivesOpaqueRtmdSamplesWithoutInventingAClockLabel() throws Exception {
         Path source = timedSource("conteneur pour simulation.mp4");
-        byte[] bytes = Files.readAllBytes(source);
-        // Retype the synthetic tmcd entry to exercise the exact opaque packet path for rtmd.
-        byte[] timecodeTag = "tmcd".getBytes(StandardCharsets.US_ASCII);
-        byte[] rtmdTag = "rtmd".getBytes(StandardCharsets.US_ASCII);
-        for (int offset = 0; offset <= bytes.length - timecodeTag.length; offset++) {
-            if (matches(bytes, offset, timecodeTag)) {
-                System.arraycopy(rtmdTag, 0, bytes, offset, rtmdTag.length);
-            }
-        }
         Path retypedSource = directory.resolve("caméra avec métadonnées opaques.mp4");
-        Files.write(retypedSource, bytes);
+        byte[] bytes = retypeTrack(source, retypedSource, "rtmd");
         Path candidate = directory.resolve("sortie avec archive.mkv");
 
         var result = converter().convert(retypedSource, candidate, 95, AudioMode.COPY, step -> { });
@@ -78,6 +72,37 @@ class FfmpegCameraTracksIntegrationTest {
         var video = report(candidate, "-select_streams", "v:0", "-show_entries", "stream_tags=timecode");
         assertFalse(video.contains("key=\"TIMECODE\""), video);
         assertArrayEquals(bytes, Files.readAllBytes(retypedSource));
+    }
+
+    @Test
+    void identifiesAnUnqualifiedDataTrackAndRefusesToConvertIt() throws Exception {
+        Path source = directory.resolve("synthetic additional track.mp4");
+        retypeTrack(timedSource("timecode track.mp4"), source, "gpmd");
+        assertAdditionalTrackRefused(source, new DetectedTrack("data", "bin_data", "gpmd"));
+    }
+
+    @Test
+    void identifiesAnUnqualifiedSubtitleTrackAndRefusesToConvertIt() throws Exception {
+        Path subtitles = Files.writeString(directory.resolve("subtitles.srt"),
+                "1\n00:00:00,000 --> 00:00:01,000\nSubtitle fixture\n");
+        Path source = directory.resolve("synthetic subtitle track.mov");
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=128x96:rate=25", "-i", subtitles.toString(), "-t", "1",
+                "-c:v", "libx264", "-c:s", "mov_text", source.toString());
+
+        assertAdditionalTrackRefused(source, new DetectedTrack("subtitle", "mov_text", "text"));
+    }
+
+    private void assertAdditionalTrackRefused(Path source, DetectedTrack track) throws IOException {
+        byte[] original = Files.readAllBytes(source);
+        Path candidate = directory.resolve("no output.mkv");
+
+        var refusal = assertThrows(UnsupportedSourceException.class,
+                () -> converter().convert(source, candidate, 95, AudioMode.COPY, step -> { }));
+
+        assertEquals(UnsupportedSourceException.Reason.ADDITIONAL_TRACK, refusal.reason());
+        assertEquals(track, refusal.detectedTrack().orElseThrow());
+        assertFalse(Files.exists(candidate));
+        assertArrayEquals(original, Files.readAllBytes(source));
     }
 
     @Test
@@ -134,6 +159,20 @@ class FfmpegCameraTracksIntegrationTest {
             }
         }
         return true;
+    }
+
+    private static byte[] retypeTrack(Path source, Path destination, String tag) throws IOException {
+        byte[] bytes = Files.readAllBytes(source);
+        // Change the synthetic sample entry tag; the packet payload is still synthetic timecode.
+        byte[] timecodeTag = "tmcd".getBytes(StandardCharsets.US_ASCII);
+        byte[] replacement = tag.getBytes(StandardCharsets.US_ASCII);
+        for (int offset = 0; offset <= bytes.length - timecodeTag.length; offset++) {
+            if (matches(bytes, offset, timecodeTag)) {
+                System.arraycopy(replacement, 0, bytes, offset, replacement.length);
+            }
+        }
+        Files.write(destination, bytes);
+        return bytes;
     }
 
     private static ConvertAv1 converter() {
