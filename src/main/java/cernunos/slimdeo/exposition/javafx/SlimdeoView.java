@@ -43,11 +43,12 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Report;
 import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchRequest.InputOccurrence;
 import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.RetryDraft;
@@ -98,7 +99,7 @@ public final class SlimdeoView {
     private final Map<Path, BatchRequest.RowOptions> rowOptions = new HashMap<>();
     private final CheckBox recursive = new CheckBox();
     private final CheckBox searchByContent = new CheckBox();
-    private final Label feedback = new Label();
+    private final BatchFeedback feedback = new BatchFeedback();
     private final ProgressBar phaseProgress = new ProgressBar();
     private final Label importProblem = new Label();
     private final Label importSummary = new Label();
@@ -552,13 +553,6 @@ public final class SlimdeoView {
     }
 
     private VBox runControls() {
-        feedback.setId("batch-feedback");
-        feedback.setWrapText(true);
-        feedback.setMinWidth(0);
-        feedback.setMinHeight(Region.USE_PREF_SIZE);
-        feedback.setMaxWidth(Double.MAX_VALUE);
-        feedback.visibleProperty().bind(feedback.textProperty().isNotEmpty());
-        feedback.managedProperty().bind(feedback.visibleProperty());
         start.setId("batch-start");
         start.setText(messages.text("batch.start"));
         start.getStyleClass().add("primary-action");
@@ -593,7 +587,8 @@ public final class SlimdeoView {
         phaseProgress.setId("batch-phase-progress");
         phaseProgress.setMaxWidth(Double.MAX_VALUE);
         phaseProgress.setAccessibleText(messages.text("batch.progress.accessible"));
-        return new VBox(6, phaseProgress, feedback, awakeControls.status(), controls);
+        return new VBox(6, phaseProgress, feedback.controls(window, messages, draftPreview::workspaceReport),
+                awakeControls.status(), controls);
     }
 
     private void saveSleepPreference() {
@@ -818,15 +813,13 @@ public final class SlimdeoView {
         feedback.setText(messages.text("analysis.starting"));
         importProblem.setText("");
 
-        var task = new Task<List<Estimate>>() {
+        var task = new Task<Report>() {
             @Override
-            protected List<Estimate> call() throws Exception {
-                return duringVideoWork(stayAwake,
-                        () -> analyzer.analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(),
-                                index -> {
-                                    Path source = plan.entries().get(index).source();
-                                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
-                                }));
+            protected Report call() throws Exception {
+                return duringVideoWork(stayAwake, () -> analyzer.analyzeWithWorkspace(plan, recipe, index -> {
+                    Path source = plan.entries().get(index).source();
+                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
+                }));
             }
         };
         task.messageProperty().addListener((property, previous, message) -> {
@@ -834,14 +827,14 @@ public final class SlimdeoView {
                 feedback.setText(message);
             }
         });
-        startOperation(task, estimates -> {
-            if (acceptAnalysis(analysis)) {
-                rows.showEstimates(estimates);
-                feedback.setText(messages.analysisSummary(estimates));
+        startOperation(task, report -> {
+            if (acceptAnalysis(analysis, Optional.of(report.workspace()))) {
+                rows.showEstimates(report.estimates());
+                feedback.setText(messages.analysisSummary(report.estimates()));
                 rows.focusResults();
             }
         }, failure -> {
-            if (acceptAnalysis(analysis)) {
+            if (acceptAnalysis(analysis, Optional.empty())) {
                 if (failure instanceof InterruptedException) {
                     showAnalysisCancelled();
                 } else {
@@ -852,8 +845,8 @@ public final class SlimdeoView {
         });
     }
 
-    private boolean acceptAnalysis(Analysis analysis) {
-        var outcome = draftPreview.finishAnalysis(analysis);
+    private boolean acceptAnalysis(Analysis analysis, Optional<BatchWorkspaceReport> report) {
+        var outcome = draftPreview.finishAnalysis(analysis, report);
         if (outcome == AnalysisOutcome.OBSOLETE) {
             return false;
         }
@@ -1276,6 +1269,7 @@ public final class SlimdeoView {
         show(start, drafting && queueAvailable);
         analyze.setDisable(!editable || !draftPreview.canAnalyze());
         show(analyze, drafting && queueAvailable && !runningAnalysis);
+        feedback.showDiskSpace(editable, draftPreview.workspaceReport());
         cancel.setText(messages.text(runningAnalysis ? "analysis.cancel" : "batch.cancel"));
         show(cancel, runningBatch || runningAnalysis);
         show(finishCurrent, runningBatch);

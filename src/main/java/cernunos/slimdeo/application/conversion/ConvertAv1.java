@@ -154,7 +154,7 @@ public final class ConvertAv1 {
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
                 reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
-                Selection selection = chooseSetting(input, inspected.duration(), staging, target, observer, reuse, recipe);
+                Selection selection = chooseSetting(input, inspected.duration(), staging, target, observer, reuse, recipe, false);
                 result = convertAndVerify(input, output, staging, selection.index(), target, recipe, progress,
                         observer, inspected, costs);
                 costs.finish();
@@ -191,15 +191,15 @@ public final class ConvertAv1 {
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(source, staging.directory()));
                 costs.begin(ConversionStage.SAMPLING);
                 Selection selection = chooseSetting(source, inspected.duration(), staging, target, NO_OBSERVER,
-                        canReuse(staging, status), recipe);
+                        canReuse(staging, status), recipe, true);
                 var sample = selection.sample();
                 boolean reachesTarget = sample.score().compareTo(target.minimumScore()) >= 0;
                 MkvSizeEstimate mkv = reachesTarget ? inspected.estimateMkvSize(sample)
                         : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
                 staging.checkSource();
                 costs.finish();
-                return new Av1Analysis(CRF_SETTINGS.get(selection.index()), sample.score(), sample.estimatedVideoBytes(),
-                        sourceBytes, reachesTarget, costs.completed(), mkv);
+                return Av1Analysis.fromSample(CRF_SETTINGS.get(selection.index()), sample, sourceBytes, reachesTarget,
+                        costs.completed(), mkv, inspected, selection.preparedBytes());
             }
         } catch (InterruptedIOException failure) {
             if (Thread.interrupted()) {
@@ -239,7 +239,7 @@ public final class ConvertAv1 {
     }
 
     private Selection chooseSetting(Path source, Duration duration, SourceStaging staging, QualityTarget target,
-                                    Observer observer, boolean reuse, MediaRecipe recipe)
+                                    Observer observer, boolean reuse, MediaRecipe recipe, boolean measurePreparation)
             throws IOException, InterruptedException {
         long firstStarted = System.nanoTime();
         try (var prepared = prepareSamples(source, duration, staging, observer, reuse, firstStarted, recipe)) {
@@ -262,7 +262,7 @@ public final class ConvertAv1 {
                         Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                         Map.of(), recipe.encoding().id()));
                 if (passes || index == CRF_SETTINGS.size() - 1) {
-                    return new Selection(index, sample);
+                    return new Selection(index, sample, measurePreparation && reuse ? staging.temporaryBytes() : OptionalLong.empty());
                 }
             }
             throw new IllegalStateException("The CRF search must contain at least one setting");
@@ -288,7 +288,7 @@ public final class ConvertAv1 {
     private record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) {
     }
 
-    private record Selection(int index, Av1Encoder.Sample sample) {
+    private record Selection(int index, Av1Encoder.Sample sample, OptionalLong preparedBytes) {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,

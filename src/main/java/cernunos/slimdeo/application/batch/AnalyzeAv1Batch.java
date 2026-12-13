@@ -5,6 +5,7 @@ package cernunos.slimdeo.application.batch;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.Av1Analysis;
@@ -13,6 +14,7 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reas
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.application.files.DestinationSpace;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
@@ -26,12 +28,24 @@ public final class AnalyzeAv1Batch {
     public record Estimate(int index, int targetVmaf, Optional<Av1Analysis> analysis, Optional<IOException> error) {
     }
 
+    public record Report(List<Estimate> estimates, BatchWorkspaceReport workspace) {
+        public Report {
+            estimates = List.copyOf(estimates);
+        }
+    }
+
     private final ConvertAv1 converter;
     private final BatchFiles files;
+    private final DestinationSpace destinationSpace;
 
     public AnalyzeAv1Batch(ConvertAv1 converter, BatchFiles files) {
+        this(converter, files, ignored -> Map.of());
+    }
+
+    public AnalyzeAv1Batch(ConvertAv1 converter, BatchFiles files, DestinationSpace destinationSpace) {
         this.converter = converter;
         this.files = files;
+        this.destinationSpace = destinationSpace;
     }
 
     public static boolean canAnalyze(Entry entry) {
@@ -41,6 +55,12 @@ public final class AnalyzeAv1Batch {
     public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Integer> progress)
             throws IOException, InterruptedException {
         return analyze(plan, vmafTarget, audioMode, VideoTreatment.PRESERVE, progress);
+    }
+
+    public Report analyzeWithWorkspace(BatchPlan plan, BatchRecipe recipe, Consumer<Integer> progress)
+            throws IOException, InterruptedException {
+        var estimates = analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), progress);
+        return new Report(estimates, EstimateBatchWorkspace.estimate(plan, estimates, destinationSpace));
     }
 
     public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,

@@ -336,10 +336,9 @@ final class BatchTable {
         if (!estimates.isEmpty() && !hasSelection()) {
             int index = estimates.stream().filter(estimate -> estimate.analysis().isPresent())
                     .findFirst().orElse(estimates.getFirst()).index();
-            var row = planRows.get(index);
-            table.getSelectionModel().select(row);
-            table.scrollTo(row);
+            table.getSelectionModel().select(planRows.get(index));
         }
+        table.scrollTo(table.getSelectionModel().getSelectedItem());
         details.setScrollTop(0);
         details.setScrollLeft(0);
     }

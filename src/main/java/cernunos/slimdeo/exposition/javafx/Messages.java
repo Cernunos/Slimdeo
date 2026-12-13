@@ -673,7 +673,7 @@ final class Messages {
         }
     }
 
-    private String fileSize(double bytes) {
+    String fileSize(double bytes) {
         int unit = 0;
         double value = bytes;
         while (value >= 1024 && unit < 6) {

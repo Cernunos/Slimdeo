@@ -5,10 +5,12 @@ package cernunos.slimdeo.application.conversion;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.LongConsumer;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.conversion.WorkspaceForecast;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 
 public interface Av1Verifier {
@@ -83,6 +85,11 @@ public interface Av1Verifier {
 
         default MkvSizeEstimate estimateMkvSize(Av1Encoder.Sample sample) throws InterruptedException {
             return MkvSizeEstimate.Unavailable.MEASUREMENT_UNAVAILABLE;
+        }
+
+        /** Reuses metadata already inspected for a successful MKV projection. */
+        default Optional<WorkspaceForecast.Sample> workspaceSample() {
+            return Optional.empty();
         }
 
         PublicationEvidence verify(Path candidate) throws IOException, InterruptedException;

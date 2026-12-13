@@ -13,6 +13,7 @@ import java.util.Optional;
 import cernunos.slimdeo.application.conversion.Av1Encoder.VideoMkvSample;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate.Unavailable;
+import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Projects the muxed excerpts to one MKV header and includes the size of the copied track. */
@@ -28,6 +29,13 @@ final class FfmpegMkvSize {
     private static final BigDecimal AUDIO_MARGIN = new BigDecimal("0.02");
 
     private FfmpegMkvSize() {
+    }
+
+    static boolean supports(Row video, Optional<Row> audio, boolean supportedContainer, AudioMode audioMode) {
+        return supportedContainer && "h264".equals(video.field("codec_name")) && "yuv420p".equals(video.field("pix_fmt"))
+                && "bt709".equals(video.field("color_transfer")) && "bt709".equals(video.field("color_space"))
+                && "bt709".equals(video.field("color_primaries"))
+                && audio.filter(track -> audioMode != AudioMode.COPY || !FfmpegCopiedAudio.isStereoAac(track)).isEmpty();
     }
 
     static MkvSizeEstimate estimate(Path source, Path directory, Optional<Row> copiedAudio, boolean mp4,

@@ -8,6 +8,7 @@ import javafx.animation.PauseTransition;
 import javafx.concurrent.Task;
 import javafx.util.Duration;
 import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Analysis;
@@ -56,6 +57,10 @@ final class DraftPreview {
         return state.current();
     }
 
+    Optional<BatchWorkspaceReport> workspaceReport() {
+        return state.workspaceReport();
+    }
+
     boolean canApprove() {
         return state.canApprove();
     }
@@ -80,8 +85,8 @@ final class DraftPreview {
         return state.cancelAnalysis();
     }
 
-    AnalysisOutcome finishAnalysis(Analysis ticket) {
-        return state.finishAnalysis(ticket);
+    AnalysisOutcome finishAnalysis(Analysis ticket, Optional<BatchWorkspaceReport> report) {
+        return state.finishAnalysis(ticket, report);
     }
 
     private void stopDiscovery() {

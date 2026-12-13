@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchRequest.Folder;
+import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.application.batch.VideoContentProbe.Observation;
@@ -193,12 +194,18 @@ class DraftPreviewStateTest {
         assertEquals(99, after.defaultRecipe().targetVmaf());
         assertTrue(state.complete(edited, after));
         var current = state.beginAnalysis().orElseThrow();
-        assertEquals(AnalysisOutcome.OBSOLETE, state.finishAnalysis(original));
+        var emptyReport = Optional.of(new BatchWorkspaceReport(List.of(), 0));
+        assertEquals(AnalysisOutcome.OBSOLETE, state.finishAnalysis(original, emptyReport));
+        assertTrue(state.workspaceReport().isEmpty());
         assertTrue(state.isAnalyzing(current));
         assertFalse(state.canApprove());
-        assertEquals(AnalysisOutcome.CURRENT, state.finishAnalysis(current));
+        assertEquals(AnalysisOutcome.CURRENT, state.finishAnalysis(current, emptyReport));
+        assertEquals(emptyReport, state.workspaceReport());
         assertSame(after, state.current().orElseThrow());
         assertTrue(state.canApprove());
+
+        assertTrue(state.beginAnalysis().isPresent());
+        assertTrue(state.workspaceReport().isEmpty());
     }
 
     @Test
@@ -212,8 +219,10 @@ class DraftPreviewStateTest {
         assertFalse(state.isAnalyzing(analysis));
         assertTrue(state.beginAnalysis().isEmpty());
         assertTrue(state.approve().isEmpty());
-        assertEquals(AnalysisOutcome.CANCELLED, state.finishAnalysis(analysis));
-        assertEquals(AnalysisOutcome.OBSOLETE, state.finishAnalysis(analysis));
+        var emptyReport = Optional.of(new BatchWorkspaceReport(List.of(), 0));
+        assertEquals(AnalysisOutcome.CANCELLED, state.finishAnalysis(analysis, emptyReport));
+        assertEquals(AnalysisOutcome.OBSOLETE, state.finishAnalysis(analysis, emptyReport));
+        assertTrue(state.workspaceReport().isEmpty());
         assertFalse(state.cancelAnalysis());
         assertSame(preview, state.current().orElseThrow());
         assertTrue(state.canApprove());
