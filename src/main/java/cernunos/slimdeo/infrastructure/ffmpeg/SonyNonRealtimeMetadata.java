@@ -18,6 +18,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
 
 /** Preserves Sony's self-contained non-real-time MP4 metadata, including binary LUTs, byte for byte. */
 final class SonyNonRealtimeMetadata {
@@ -104,26 +105,11 @@ final class SonyNonRealtimeMetadata {
     }
 
     private static Box header(RandomAccessFile file, long offset, long end) throws IOException {
-        if (end - offset < 8) {
-            throw incomplete("An MP4 metadata box header is truncated.");
+        try {
+            return IsoMediaBoxes.header(file, offset, end);
+        } catch (IsoMediaBoxes.InvalidBox invalidBox) {
+            throw incomplete(invalidBox.getMessage());
         }
-        file.seek(offset);
-        long length = Integer.toUnsignedLong(file.readInt());
-        int type = file.readInt();
-        int header = 8;
-        if (length == 1) {
-            if (end - offset < 16) {
-                throw incomplete("An extended MP4 metadata box header is truncated.");
-            }
-            length = file.readLong();
-            header = 16;
-        } else if (length == 0) {
-            length = end - offset;
-        }
-        if (length < header || length > end - offset) {
-            throw incomplete("An MP4 metadata box exceeds its enclosing file or box.");
-        }
-        return new Box(type, offset, length, header);
     }
 
     private static Map<String, String> captureTags(byte[] bytes, Box meta, Box xml) throws IOException {
@@ -224,15 +210,5 @@ final class SonyNonRealtimeMetadata {
     }
 
     private record Children(boolean sonyHandler, Box xml) {
-    }
-
-    private record Box(int type, long offset, long length, int header) {
-        long payload() {
-            return offset + header;
-        }
-
-        long end() {
-            return offset + length;
-        }
     }
 }

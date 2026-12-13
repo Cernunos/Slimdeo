@@ -68,8 +68,12 @@ public final class UnsupportedSourceException extends IOException {
     }
 
     public static UnsupportedSourceException forAdditionalTrack(DetectedTrack track) {
+        return forAdditionalTrack(track, "The input has a track with no qualified preservation rule.");
+    }
+
+    public static UnsupportedSourceException forAdditionalTrack(DetectedTrack track, String explanation) {
         return new UnsupportedSourceException(Reason.ADDITIONAL_TRACK,
-                "The input has a track with no qualified preservation rule.", null, Objects.requireNonNull(track));
+                explanation, null, Objects.requireNonNull(track));
     }
 
     public static UnsupportedSourceException restored(Reason reason, Optional<String> pixelFormat,

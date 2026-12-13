@@ -108,8 +108,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Tracks tracks = readTracks(source, workDirectory, false);
         Row video = tracks.video();
         boolean implicitLimitedRange = usesImplicitLimitedRange(tracks);
-        var format = FfmpegPictureFormat.from(video).requireSupported();
-        FfmpegAv1Encoder.requireAvailable(format, workDirectory);
+        FfmpegAv1Encoder.requireAvailable(FfmpegPictureFormat.from(video).requireSupported(), workDirectory);
         boolean lutApplied = treatment.lut().isPresent();
         String transfer = video.field("color_transfer");
         boolean logWithoutContext = LOG_TRANSFERS.contains(transfer) && !lutApplied && !tracks.camera().declaresSLog3();
@@ -142,6 +141,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             if (first == null) {
                 throw new UnsupportedSourceException(Reason.NO_DECODABLE_FRAMES, "The input has no decodable video frames.");
             }
+            FfmpegCameraTracks.checkVideoClock(tracks.camera(), video, first);
             BigDecimal sourceOrigin = time(first.number("pts"), timeBase);
             long index = 0;
             BigDecimal end = BigDecimal.ZERO;
@@ -349,7 +349,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     + "qualified archive profile for this container.");
         }
         var camera = output ? FfmpegCameraTracks.metadata(video, container, cameraTracks)
-                : FfmpegCameraTracks.sourceMetadata(input, video, container, cameraTracks);
+                : FfmpegCameraTracks.sourceMetadata(input, video, container, cameraTracks, audioTrack);
         String containerStart = container == null ? "" : container.field("start_time");
         boolean mp4 = containerName.contains("mp4") && FfmpegCameraTracks.tag(container, "major_brand")
                 .filter(brand -> !brand.equals("qt  ")).isPresent();

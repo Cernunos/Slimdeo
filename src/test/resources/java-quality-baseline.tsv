@@ -21,7 +21,7 @@ COMPLEXITY	25	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Pa
 COMPLEXITY	24	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio#matches(Path,Path,Path,Row,Row,BigDecimal,BigDecimal,boolean,Duration)
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.SonyNonRealtimeMetadata#captureTags(XMLStreamReader)
 COMPLEXITY	15	cernunos.slimdeo.infrastructure.ffmpeg.VmafScorer#read(Path,VmafMeasurement.Coverage,Optional<Duration>)
-COMPLEXITY	24	cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery#classify(String)
+COMPLEXITY	21	cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery#classify(String)
 COMPLEXITY	18	cernunos.slimdeo.infrastructure.files.BatchStateCodec#decodeSnapshot(Properties)
 COMPLEXITY	20	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#measuredObservation(Properties,ProofPolicy)
 COMPLEXITY	14	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#readObservation(Properties)
