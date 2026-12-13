@@ -43,6 +43,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
@@ -436,6 +437,95 @@ class Av1ConversionIntegrationTest {
     }
 
     @Test
+    void opensACollectionThroughNormalApprovalAndRemovesOnlyItsDefinition() throws Exception {
+        Path imported = Files.createDirectory(directory.resolve("collection"));
+        Path output = Files.createDirectory(directory.resolve("sorties"));
+        Path state = directory.resolve("state");
+        var saved = new LocalFolderCollections(Optional.of(state)).create("Vidéos été", List.of(imported), true, true);
+        Path good = Files.move(fixture("collection/1 source.mkv", TEST_PATTERN, true, FULL_VIDEO_SECONDS),
+                imported.resolve("1 source sans extension"));
+        Path missed = fixture("collection/2 score insuffisant.mkv", TEST_PATTERN, false);
+        Path reference = fixture("référence.mkv", TEST_PATTERN, false);
+        Path equal = imported.resolve("3 sans gain.mkv");
+        var encoder = new FfmpegAv1Encoder();
+        encoder.encode(reference, equal, 24);
+        Path changed = fixture("collection/4 remplaçable.mkv", TEST_PATTERN, false);
+        Path conflict = fixture("collection/5 conflit.mkv", TEST_PATTERN, false);
+        Path flat = fixture("image uniforme.mkv", "color=c=gray:size=320x180:rate=25", false);
+
+        var opened = new LocalFolderCollections(Optional.of(state)).list().getFirst();
+        assertEquals(saved.id(), opened.id());
+        var request = new BatchRequest(List.of(), opened.imports(), Optional.of(output), false, "-av1",
+                Set.of(), Optional.empty(), 97).withContentSearch(opened.contentSearch());
+        var files = new LocalBatchFiles();
+        var planner = new PlanAv1Batch(files, new FfprobeDiscovery());
+        var preview = planner.plan(request, ignored -> { });
+        assertEquals(List.of(good, missed, equal, changed, conflict),
+                preview.plan().entries().stream().map(entry -> entry.source()).toList());
+        assertEquals(5, preview.plan().readyCount());
+        assertEquals(5, preview.discovery().probesStarted());
+
+        Path parked = Files.move(changed, directory.resolve("original déplacé.mkv"));
+        Files.writeString(changed, "replacement at the same path");
+        Path occupied = Files.writeString(output.resolve("5 conflit-av1.mkv"), "previous export");
+        var protectedHashes = new LinkedHashMap<Path, String>();
+        for (Path protectedFile : List.of(good, missed, equal, parked, changed, conflict, occupied)) {
+            protectedHashes.put(protectedFile, files.sha256(protectedFile));
+        }
+
+        var controlled = controlledCandidates(encoder, flat, missed.toRealPath(), equal.toRealPath());
+        var runner = new ConvertAv1Batch(conversion(controlled), files);
+        var batch = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state));
+        var recipe = preview.defaultRecipe();
+        batch.start(preview.plan(), recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), ignored -> { });
+        var approved = batch.restore().orElseThrow();
+        var updates = approved.updates();
+        assertEquals(List.of(State.PUBLISHED, State.REJECTED, State.REJECTED, State.FAILED, State.CONFLICT),
+                updates.stream().map(Update::state).toList());
+        var result = updates.getFirst().result().orElseThrow();
+        assertTrue(result.candidateBytes() < result.sourceBytes());
+        var verified = VmafScorer.measure(good, result.destination(), directory, Coverage.FULL_FILE, Duration.ofMinutes(1));
+        assertEquals(25L * FULL_VIDEO_SECONDS, verified.frameCount());
+        assertEquals(0, verified.measurement().score().compareTo(result.vmafScore().orElseThrow()));
+        assertTrue(verified.measurement().score().compareTo(BigDecimal.valueOf(97)) >= 0);
+        var lowQuality = updates.get(1).result().orElseThrow();
+        assertEquals("BELOW_QUALITY_TARGET", lowQuality.rejectionCode().orElseThrow());
+        assertTrue(lowQuality.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) < 0);
+        var noGain = updates.get(2).result().orElseThrow();
+        assertEquals("NO_SIZE_GAIN", noGain.rejectionCode().orElseThrow());
+        assertEquals(noGain.sourceBytes(), noGain.candidateBytes());
+        assertTrue(noGain.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        var replaced = assertInstanceOf(ConversionPreflightException.class, updates.get(3).error().orElseThrow());
+        assertEquals(ConversionPreflightException.Reason.SOURCE_CHANGED, replaced.reason());
+        assertInstanceOf(FileAlreadyExistsException.class, updates.getLast().error().orElseThrow());
+        try (var outputs = Files.list(output)) {
+            assertEquals(Set.of("1 source sans extension-av1.mkv", "5 conflit-av1.mkv"),
+                    Set.copyOf(outputs.map(path -> path.getFileName().toString()).toList()));
+        }
+
+        protectedHashes.put(result.destination(), files.sha256(result.destination()));
+        try (var records = Files.list(state)) {
+            for (Path record : records.filter(Av1ConversionIntegrationTest::durableBatchRecord).toList()) {
+                protectedHashes.put(record, files.sha256(record));
+            }
+        }
+        assertTrue(protectedHashes.containsKey(state.resolve("batch.properties")));
+        assertTrue(protectedHashes.keySet().stream().anyMatch(path -> path.getFileName().toString().startsWith("row-")));
+        var collections = new LocalFolderCollections(Optional.of(state));
+        assertEquals(opened, collections.list().getFirst());
+        var reopened = planner.plan(request, ignored -> { });
+        assertEquals(Optional.of(Problem.DESTINATION_EXISTS), reopened.plan().entries().getFirst().problem());
+        assertEquals(Optional.of(Problem.SOURCE_CONTENT_UNREADABLE), reopened.plan().entries().get(3).problem());
+        collections.remove(saved.id());
+
+        assertTrue(new LocalFolderCollections(Optional.of(state)).list().isEmpty());
+        assertEquals(approved.id(), batch.restore().orElseThrow().id());
+        for (var entry : protectedHashes.entrySet()) {
+            assertEquals(entry.getValue(), files.sha256(entry.getKey()), entry.getKey()::toString);
+        }
+    }
+
+    @Test
     void refusesPlaylistInputWhoseVideoIsOutsideTheSelectedFile() throws Exception {
         Path video = fixture("clip.mkv", TEST_PATTERN, false);
         Path playlist = directory.resolve("playlist.ffconcat");
@@ -481,6 +571,31 @@ class Av1ConversionIntegrationTest {
 
     private static ConvertAv1 conversion(Av1Encoder encoder) {
         return new ConvertAv1(encoder, new FfmpegAv1Verifier(), new LocalConversionWorkspace(), new FfmpegToolsProbe());
+    }
+
+    private static Av1Encoder controlledCandidates(FfmpegAv1Encoder encoder, Path flat, Path missed, Path equal) {
+        return new Av1Encoder() {
+            @Override
+            public BigDecimal sampleScore(Path input, Duration duration, Path workDirectory, int crf)
+                    throws IOException, InterruptedException {
+                return input.equals(missed) || input.equals(equal) ? BigDecimal.valueOf(100)
+                        : encoder.sampleScore(input, duration, workDirectory, crf);
+            }
+
+            @Override
+            public void encode(Path input, Path candidate, int crf) throws IOException, InterruptedException {
+                if (input.equals(equal)) {
+                    Files.copy(input, candidate);
+                } else {
+                    encoder.encode(input.equals(missed) ? flat : input, candidate, crf);
+                }
+            }
+        };
+    }
+
+    private static boolean durableBatchRecord(Path path) {
+        String name = path.getFileName().toString();
+        return "batch.properties".equals(name) || name.startsWith("row-") || name.startsWith("attempt-");
     }
 
     private Av1ConversionResult convertFromReusedInventory(Path source, Path destination, int target,

@@ -39,6 +39,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
+import io.github.cernunos.slimdeo.application.FolderCollectionException;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 import io.github.cernunos.slimdeo.application.StageCost;
@@ -400,6 +401,20 @@ final class Messages {
     String batchHistoryError(Throwable error) {
         return error instanceof BatchStoreException failure && failure.reason() == BatchStoreException.Reason.CHANGED
                 ? text("batch.history.changed") : batchActionError(error);
+    }
+
+    String collectionError(Throwable error) {
+        if (error instanceof FolderCollectionException failure) {
+            return text("batch.collections.error." + failure.reason().name());
+        }
+        if (error instanceof BatchStoreException failure) {
+            return switch (failure.reason()) {
+                case IN_USE -> text("batch.collections.error.IN_USE");
+                case CORRUPT -> text("batch.collections.error.CORRUPT");
+                default -> text("batch.collections.error.unavailable");
+            };
+        }
+        return text("batch.collections.error.unavailable");
     }
 
     String lutError(Throwable error) {
