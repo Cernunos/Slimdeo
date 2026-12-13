@@ -1,5 +1,7 @@
 # Estimer la taille finale du MKV
 
+Ce document conserve le banc et les résultats de la [PR #34](https://github.com/Cernunos/Slimdeo/pull/34). L’extension de la copie AAC et la disponibilité actuelle des estimations sont décrites dans [la qualification AAC](qualification-copie-aac.md).
+
 1. Importer ensemble une vidéo H.264 SDR BT.709 en 4:2:0 8 bits sans audio et une vidéo avec AAC LC stéréo. Vérifier que l’aperçu ordinaire ne lance aucune analyse.
 2. Activer **Analyser le lot**. L’analyse conserve le score sur extraits, le réglage essayé et la taille extrapolée de la vidéo. La colonne **Extraits / MKV** et le détail de la ligne affichent la plage de taille finale si elle est disponible. L’analyse signale le motif d’indisponibilité pour les autres lignes. Le total additionne les bornes des seules lignes couvertes et indique leur nombre ainsi que le nombre de lignes analysées.
 3. Changer la recette après l’analyse, puis relancer l’analyse. Vérifier que la plage précédente disparaît au changement et que l’inventaire et les exclusions du brouillon restent disponibles. Remplacer également une source entre l’aperçu et le lancement. Actualiser le brouillon pour analyser sa nouvelle identité.
@@ -16,7 +18,7 @@ L’estimation repose sur le premier réglage qui atteint la cible sur extraits.
 
 ## Banc reproductible
 
-Utiliser Java 25 et les outils vidéo qualifiés de [la recette commune](qualification.md). Le générateur utilise un FFmpeg complet avec les sources synthétiques `lavfi` et libx264. Les analyses et conversions utilisent le FFmpeg et le ffprobe du DEB de la PR #33. Le corpus contient 12 sources de calibration, 18 sources réservées par famille et des cas limites séparés. Les thèmes et graines de la réserve sont distincts de ceux utilisés en calibration. Les enregistrements `sources.tsv` permettent de vérifier chemins, paramètres et empreintes des entrées.
+Rejouer les commandes sur le commit `ef132be` de la #34, avec Java 25 et les outils vidéo qualifiés de [la recette commune](qualification.md). Le générateur utilise un FFmpeg complet avec les sources synthétiques `lavfi` et libx264. Les analyses et conversions utilisent le FFmpeg et le ffprobe du DEB de la PR #33. Le corpus contient 12 sources de calibration, 18 sources réservées par famille et des cas limites séparés. Les thèmes et graines de la réserve sont distincts de ceux utilisés en calibration. Les enregistrements `sources.tsv` permettent de vérifier chemins, paramètres et empreintes des entrées.
 
 ```bash
 ./mvnw --batch-mode -Dmedia.integration=true -Dav1.integration=true verify

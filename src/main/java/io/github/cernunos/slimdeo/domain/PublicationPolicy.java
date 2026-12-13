@@ -83,6 +83,7 @@ public final class PublicationPolicy {
             case TIMELINE -> PublicationDecision.TIMELINE_CHANGED;
             case COLOR -> PublicationDecision.COLOR_CHANGED;
             case CAMERA_ARCHIVE -> PublicationDecision.CAMERA_ARCHIVE_CHANGED;
+            case AUDIO_COPY -> PublicationDecision.AUDIO_COPY_NOT_VERIFIED;
             case TRACKS -> PublicationDecision.TRACKS_CHANGED;
         };
     }

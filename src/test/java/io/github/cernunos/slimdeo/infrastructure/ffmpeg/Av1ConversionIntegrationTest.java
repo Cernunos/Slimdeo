@@ -172,45 +172,34 @@ class Av1ConversionIntegrationTest {
         MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", silent.toString(),
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "4", "-map", "0:v:0",
                 "-map", "1:a:0", "-c:v", "copy", "-c:a", "pcm_s16le", pcm.toString()), Duration.ofSeconds(30));
-        Path adts = directory.resolve("audio.aac");
-        // The raw AAC transport omits the encoder's priming side data before remuxing into MKV.
-        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i",
-                "sine=frequency=440:sample_rate=32000", "-t", "3.968", "-c:a", "aac", "-profile:a", "aac_low",
-                "-ac", "2", "-b:a", "128k", "-f", "adts", adts.toString()), Duration.ofSeconds(30));
-        Path aac = directory.resolve("audio AAC.mkv");
-        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", silent.toString(),
-                "-i", adts.toString(), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-bsf:a", "aac_adtstoasc",
-                aac.toString()), Duration.ofSeconds(30));
         Path occupied = Files.writeString(directory.resolve("audio PCM-av1.mkv"), "previous export");
         var files = new LocalBatchFiles();
         var protectedHashes = new LinkedHashMap<Path, String>();
-        for (Path protectedFile : List.of(silent, compact, pcm, adts, aac, occupied)) {
+        for (Path protectedFile : List.of(silent, compact, pcm, occupied)) {
             protectedHashes.put(protectedFile, files.sha256(protectedFile));
         }
 
         var defaults = new BatchRecipe(97, AudioMode.AUTO, VideoTreatment.PRESERVE);
-        var copiedAudio = new BatchRequest.RowOptions(new BatchRecipe(97, AudioMode.COPY, VideoTreatment.PRESERVE));
-        var request = new BatchRequest(List.of(silent, compact, pcm, aac), List.of(), Optional.empty(),
-                false, "-av1", Set.of(), Optional.empty(), defaults, Set.of(), Map.of(aac, copiedAudio));
+        var request = new BatchRequest(List.of(silent, compact, pcm), List.of(), Optional.empty(),
+                false, "-av1", Set.of(), Optional.empty(), defaults, Set.of(), Map.of());
         var plan = new PlanAv1Batch(files).plan(request);
         assertEquals(Optional.of(Problem.DESTINATION_EXISTS), plan.entries().get(2).problem());
         var converter = conversion(new FfmpegAv1Encoder());
         var estimates = new AnalyzeAv1Batch(converter, files).analyze(plan, 97, AudioMode.AUTO, ignored -> { });
 
-        assertEquals(List.of(0, 1, 2, 3), estimates.stream().map(AnalyzeAv1Batch.Estimate::index).toList());
+        assertEquals(List.of(0, 1, 2), estimates.stream().map(AnalyzeAv1Batch.Estimate::index).toList());
         var silentRange = assertInstanceOf(MkvSizeEstimate.Range.class,
                 estimates.getFirst().analysis().orElseThrow().mkvSize());
         var compactRange = assertInstanceOf(MkvSizeEstimate.Range.class, estimates.get(1).analysis().orElseThrow().mkvSize());
         assertTrue(compactRange.minimumBytes() > Files.size(compact));
         assertEquals(MkvSizeEstimate.Unavailable.OUTSIDE_PROFILE, estimates.get(2).analysis().orElseThrow().mkvSize());
-        assertEquals(MkvSizeEstimate.Unavailable.UNQUALIFIED_FAMILY, estimates.get(3).analysis().orElseThrow().mkvSize());
-        assertDirectoryContainsOnly(silent, compact, pcm, adts, aac, occupied);
+        assertDirectoryContainsOnly(silent, compact, pcm, occupied);
 
         var runner = new ConvertAv1Batch(converter, files);
         var batch = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(directory.resolve("state")));
         batch.start(plan, 97, AudioMode.AUTO, ignored -> { });
         var updates = batch.restore().orElseThrow().updates();
-        assertEquals(List.of(State.PUBLISHED, State.REJECTED, State.FAILED), updates.stream().map(Update::state).toList());
+        assertEquals(List.of(State.PUBLISHED, State.REJECTED), updates.stream().map(Update::state).toList());
         var published = updates.getFirst().result().orElseThrow();
         assertEquals("muette-av1.mkv", published.destination().getFileName().toString());
         assertTrue(published.outputAudioCodec().isEmpty());
@@ -224,9 +213,7 @@ class Av1ConversionIntegrationTest {
         var noGain = updates.get(1).result().orElseThrow();
         assertEquals("NO_SIZE_GAIN", noGain.rejectionCode().orElseThrow());
         assertTrue(noGain.candidateBytes() > noGain.sourceBytes());
-        var audioProof = assertInstanceOf(ConversionFailure.class, updates.getLast().error().orElseThrow());
-        assertEquals(ConversionFailure.Reason.MEDIA_TRACKS, audioProof.reason());
-        assertDirectoryContainsOnly(silent, compact, pcm, adts, aac, occupied, directory.resolve("muette-av1.mkv"),
+        assertDirectoryContainsOnly(silent, compact, pcm, occupied, directory.resolve("muette-av1.mkv"),
                 directory.resolve("state"));
         for (var entry : protectedHashes.entrySet()) {
             assertEquals(entry.getValue(), files.sha256(entry.getKey()), entry.getKey()::toString);

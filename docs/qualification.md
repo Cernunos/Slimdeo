@@ -54,6 +54,8 @@ La [recette des sorties vérifiées](qualification-sorties-verifiees.md) couvre 
 
 La [qualification de l’estimation du MKV](qualification-estimation-mkv.md) couvre l’analyse explicite, les plages de taille et les contrôles de publication.
 
+La [qualification de la copie AAC](qualification-copie-aac.md) couvre le signal audio décodé, sa chronologie, les refus d’amorçage et l’extension de l’estimation aux profils vérifiés.
+
 La [recette des collections de dossiers](qualification-collections.md) couvre leur réouverture après redémarrage, la protection des définitions et la découverte explicite depuis l’aperçu.
 
 ## Recette des réglages par sélection

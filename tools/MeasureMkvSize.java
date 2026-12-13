@@ -36,26 +36,24 @@ public final class MeasureMkvSize {
             + "\tmaximum_bytes\toutcome\tactual_candidate_bytes\tactual_vmaf\tactual_crf\tanalysis_ms\tconversion_ms\tanalysis_error";
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 3 || args.length > 5 || !List.of("calibration", "reserve", "edge").contains(args[1])
-                || (args.length == 5 && !"aac-candidat".equals(args[4]))) {
+        if (args.length < 3 || args.length > 4 || !List.of("calibration", "reserve", "edge").contains(args[1])) {
             throw new IllegalArgumentException("Usage: MeasureMkvSize <corpus> <calibration|reserve|edge> <new-results>"
-                    + " [workers] [aac-candidat]");
+                    + " [workers]");
         }
         Locale.setDefault(Locale.ROOT);
         Path split = Path.of(args[0]).resolve(args[1]).toRealPath();
         Path output = Files.createDirectory(Path.of(args[2]).toAbsolutePath().normalize());
         int workers = args.length >= 4 ? Integer.parseInt(args[3]) : 2;
-        boolean candidateAac = args.length == 5;
         var tools = MediaExecutables.installed();
         var cases = readManifest(split, args[1]);
-        System.out.printf("%s · %d sources · Java %s · ffmpeg %s · ffprobe %s · %d travailleurs · AAC candidat %s%n",
-                split, cases.size(), Runtime.version(), tools.ffmpeg().orElseThrow(), tools.ffprobe().orElseThrow(), workers, candidateAac);
+        System.out.printf("%s · %d sources · Java %s · ffmpeg %s · ffprobe %s · %d travailleurs%n",
+                split, cases.size(), Runtime.version(), tools.ffmpeg().orElseThrow(), tools.ffprobe().orElseThrow(), workers);
         var measurements = new ArrayList<Measurement>();
         try (var pool = Executors.newFixedThreadPool(workers);
              var results = Files.newBufferedWriter(output.resolve("mesures.tsv"))) {
             results.write(RESULTS);
             results.newLine();
-            var pending = cases.stream().map(one -> pool.submit(() -> measure(one, output, candidateAac))).toList();
+            var pending = cases.stream().map(one -> pool.submit(() -> measure(one, output))).toList();
             for (var future : pending) {
                 var measurement = future.get();
                 measurements.add(measurement);
@@ -96,14 +94,14 @@ public final class MeasureMkvSize {
         return List.copyOf(fixtures);
     }
 
-    private static Measurement measure(Fixture fixture, Path output, boolean candidateAac) throws Exception {
+    private static Measurement measure(Fixture fixture, Path output) throws Exception {
         requireOriginal(fixture);
         Path source = fixture.source();
         long bytes = Files.size(source);
         long audioBytes = audioPackets(fixture);
         Path destination = output.resolve(fixture.family() + "-" + fixture.scene() + ".mkv");
         var files = new LocalBatchFiles();
-        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(candidateAac),
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(),
                 new LocalConversionWorkspace(Optional.of(output.resolve("état"))), new FfmpegToolsProbe());
         var request = new BatchRequest(List.of(source), List.of(), Optional.of(output), false, "-banc");
         var plan = new PlanAv1Batch(files).plan(request);
