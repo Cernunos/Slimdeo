@@ -5,7 +5,9 @@ package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +31,16 @@ class MediaCommandsTest {
     @Test
     void refusesToReturnATruncatedCount() throws Exception {
         assertThrows(IOException.class, () -> MediaCommands.countOutput(directory, outputCommand(8193), TIMEOUT, 8192));
+    }
+
+    @Test
+    void hashesAllBinaryOutputBeyondTheCapturedTextLimit() throws Exception {
+        int size = 1_500_001;
+        var digest = MediaCommands.hashOutput(directory, outputCommand(size), TIMEOUT);
+
+        assertEquals(size, digest.bytes());
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(new byte[size])),
+                digest.sha256());
     }
 
     private static List<String> outputCommand(int size) throws Exception {

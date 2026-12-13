@@ -108,7 +108,6 @@ final class BatchTable {
         });
 
         details.setId("batch-details");
-        details.setAccessibleText(messages.text("batch.details"));
         details.setEditable(false);
         details.setWrapText(true);
         details.setMinHeight(64);

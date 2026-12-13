@@ -27,11 +27,12 @@ public record PublicationEvidence(long sourceBytes, long candidateBytes, Optiona
         TIMELINE,
         COLOR,
         CAMERA_ARCHIVE,
+        AUDIO_COPY,
         TRACKS;
 
-        /** The archive result gives a more precise explanation for the mandatory track proof. */
+        /** The archive and audio results can give more precise reasons for a track refusal. */
         public boolean requiredForProof() {
-            return this != CAMERA_ARCHIVE;
+            return this != CAMERA_ARCHIVE && this != AUDIO_COPY;
         }
     }
 

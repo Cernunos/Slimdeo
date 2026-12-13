@@ -7,8 +7,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -49,6 +52,15 @@ final class MediaCommands {
         }
         return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE,
                 input -> countBytes(input, maximumBytes), null);
+    }
+
+    /** Measures the complete binary stdout stream without keeping the contents. */
+    static OutputDigest hashOutput(Path workingDirectory, List<String> command, Duration timeout)
+            throws IOException, InterruptedException {
+        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, MediaCommands::digestOutput, null);
+    }
+
+    record OutputDigest(long bytes, String sha256) {
     }
 
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
@@ -214,6 +226,23 @@ final class MediaCommands {
                 }
                 total += available;
             }
+        }
+    }
+
+    private static OutputDigest digestOutput(InputStream input) throws IOException {
+        try (input) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            for (int available; (available = input.read(buffer)) != -1;) {
+                total = Math.addExact(total, available);
+                digest.update(buffer, 0, available);
+            }
+            return new OutputDigest(total, HexFormat.of().formatHex(digest.digest()));
+        } catch (NoSuchAlgorithmException missing) {
+            throw new IllegalStateException("The Java runtime does not provide SHA-256", missing);
+        } catch (ArithmeticException tooLarge) {
+            throw new IOException("The native media output size cannot be represented", tooLarge);
         }
     }
 

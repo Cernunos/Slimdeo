@@ -279,6 +279,13 @@ def prepare_sample(work, ffmpeg):
     return source
 
 
+def verify_float_audio_pipe(ffmpeg):
+    source = "aevalsrc=0.1*sin(2*PI*370*t)|0.1*sin(2*PI*613*t):s=48000:d=0.1:c=stereo"
+    pcm = run(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-f", "lavfi", "-i", source,
+              "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1", capture_output=True).stdout
+    check(len(pcm) == 4_800 * 2 * 4, "The installed FFmpeg did not write the complete F32LE stereo signal")
+
+
 def prepare_full_range_sample(work, ffmpeg):
     source = work / "Original 10 bits pleine plage.mkv"
     video = ("testsrc2=size=320x180:rate=25,format=yuv420p10le,"
@@ -520,6 +527,8 @@ def upgrade_cycle(desktop, installer, previous, image, work):
 
     ffmpeg = desktop.media_executable(launcher, "ffmpeg")
     ffprobe = desktop.media_executable(launcher, "ffprobe")
+    verify_float_audio_pipe(ffmpeg)
+    lines.append("The installed FFmpeg returned the complete native-rate F32LE stereo signal on stdout.")
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)
@@ -616,7 +625,9 @@ def arm_cycle(desktop, installer, directory):
         try:
             launcher = desktop.installed_launcher()
             smoke(desktop, launcher, work / "state", work / "window.txt", "fr")
-            source = prepare_camera_sample(work, desktop.media_executable(launcher, "ffmpeg"))
+            ffmpeg = desktop.media_executable(launcher, "ffmpeg")
+            verify_float_audio_pipe(ffmpeg)
+            source = prepare_camera_sample(work, ffmpeg)
             output = work / "AV1.mkv"
             convert(desktop, launcher, work / "state", source, output, work / "conversion.txt",
                     previous=False, expected_video=PROFESSIONAL_VIDEO)

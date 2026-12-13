@@ -133,7 +133,7 @@ build_library dav1d "$dav1d_source" -Denable_tools=false -Denable_examples=false
 
 ffmpeg_settings=(--prefix="$programs" --disable-autodetect --enable-shared --disable-static
     --disable-gpl --disable-nonfree --disable-version3 --disable-network --disable-ffplay --disable-doc --disable-debug
-    --disable-encoders --enable-encoder=ffv1,flac,libaom_av1,libsvtav1,pcm_s16le,pcm_s24le,png,rawvideo,wrapped_avframe
+    --disable-encoders --enable-encoder=ffv1,flac,libaom_av1,libsvtav1,pcm_f32le,pcm_s16le,pcm_s24le,png,rawvideo,wrapped_avframe
     --disable-decoder=libaom_av1 --enable-filter=lut3d
     --enable-libaom --enable-libsvtav1 --enable-libvmaf --enable-libdav1d --enable-zlib
     --pkg-config=pkg-config --pkg-config-flags=--static

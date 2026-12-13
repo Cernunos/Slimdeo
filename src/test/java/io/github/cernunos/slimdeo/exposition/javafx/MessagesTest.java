@@ -43,6 +43,7 @@ import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.VideoInfo;
 import io.github.cernunos.slimdeo.application.VideoInspectionException;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
+import io.github.cernunos.slimdeo.domain.PublicationDecision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -571,6 +572,22 @@ class MessagesTest {
         assertFalse(french.conversionResult(missing).contains("Contrôle des couleurs  Réussi"));
         assertEquals("La sortie a été refusée, car les informations de couleur ont changé.",
                 french.conversionResult(tagsChanged).lines().findFirst().orElseThrow());
+    }
+
+    @Test
+    void explainsInTheBatchReportWhyAnAacCopyWasRejected() {
+        var result = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 32, Optional.empty(), 2048, 1024,
+                Optional.of(PublicationDecision.AUDIO_COPY_NOT_VERIFIED.name()), false);
+        var update = new Update(0, State.REJECTED, Optional.empty(), Optional.of(result), Optional.empty());
+        var french = new Messages(Locale.FRENCH);
+        var english = new Messages(Locale.ENGLISH);
+
+        assertEquals("La sortie a été refusée, car Slimdeo n’a pas pu confirmer que la copie AAC préserve la piste, "
+                        + "ses échantillons et leur synchronisation avec la vidéo.",
+                french.batchUpdate(update).lines().findFirst().orElseThrow());
+        assertEquals("Output rejected because Slimdeo could not confirm that the AAC copy preserves the track, "
+                        + "the audio samples and their alignment with the video.",
+                english.batchUpdate(update).lines().findFirst().orElseThrow());
     }
 
     @Test
