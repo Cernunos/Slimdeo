@@ -1,5 +1,7 @@
 # Qualification de la distribution
 
+Le 13 décembre 2026 au soir, la fiche publique du Microsoft Store affiche **Slimdeo** par **Cernunos**. Les réponses du catalogue pour la France et les États-Unis identifient le produit `9NVKMW8DTQ3N`. La recette d’installation et de migration du paquet public reste à consigner. [Microsoft Store France](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=fr-FR&gl=FR) · [Microsoft Store États-Unis](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=en-US&gl=US)
+
 Le 12 décembre 2026 à 22 h 04 (heure de Paris), les téléchargements ont été vérifiés par des requêtes HTTPS sans compte, cookie ni jeton. La page des versions et le tag GitHub répondaient en HTTP 200. L’API listait une seule version, `v0.1.6-beta.1`, marquée comme bêta et publiée le 11 décembre 2026. La fiche du Microsoft Store renvoyait `ProductNotFound` en HTTP 410 après redirection, en France comme aux États-Unis. Cette observation porte sur les deux marchés interrogés. [Versions GitHub](https://github.com/Cernunos/Slimdeo/releases) · [API du tag](https://api.github.com/repos/Cernunos/Slimdeo/releases/tags/v0.1.6-beta.1) · [Store France](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=fr-FR&gl=FR) · [Store États-Unis](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=en-US&gl=US)
 
 ## Fichiers publics de la bêta
@@ -20,7 +22,7 @@ La recette de cette bêta a couvert la mise à niveau depuis 0.1.0, l’installa
 
 ## Soumission Store et candidats de la PR #27
 
-Le manifeste du premier MSIX de soumission déclare l’identité `Cernunos.Slimdeo`, la version `1.0.0.0` et l’architecture x64. Le code est celui de `edccc97442ba0d6260489101916b3b7bbf455735`, antérieur au lot 13B. La recette a enregistré l’empreinte du paquet avant signature. Un certificat local temporaire a servi à l’installation d’essai, puis le paquet signé et son certificat ont été retirés. L’indisponibilité de la fiche publique empêche de relever la version et l’empreinte d’un MSIX distribué par le Store. [Construction Store](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719/job/150599616649) · [Recette Store](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719/job/150599800697)
+Le manifeste du premier MSIX de soumission déclare l’identité `Cernunos.Slimdeo`, la version `1.0.0.0` et l’architecture x64. Le code est celui de `edccc97442ba0d6260489101916b3b7bbf455735`, antérieur au lot 13B. La recette a enregistré l’empreinte du paquet avant signature. Un certificat local temporaire a servi à l’installation d’essai, puis le paquet signé et son certificat ont été retirés. La version et l’empreinte du paquet distribué par le Store restent à relever sur le canal public. [Construction Store](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719/job/150599616649) · [Recette Store](https://github.com/Cernunos/Slimdeo/actions/runs/48964038719/job/150599800697)
 
 Les trois candidats 13B du tableau proviennent du commit de fusion de test `af38842c164eb9dd86a6f8ed17fd4ccb5b3d1de3`. Son arbre Git est identique à ceux de la tête `e4f25f74d8384bbb1a3fc1aa004a6e2d76ddd33a` et du commit de fusion `128d420f50d31d73a5506274a96c4e00fd3d7cd3` de la PR #27. Les installateurs internes EXE et DEB portaient aussi le numéro `0.1.6`. Les empreintes permettent de les identifier face à la bêta publique. Le point d’accès anonyme à l’archive de l’artefact MSIX de test a répondu HTTP 401. [PR #27](https://github.com/Cernunos/Slimdeo/pull/27) · [Artefacts du workflow](https://github.com/Cernunos/Slimdeo/actions/runs/49017793631)
 
@@ -37,7 +39,7 @@ La CI du lot 13B a observé la demande Win32 avec `powercfg` et exercé le trans
 
 Le candidat de ce lot augmente le numéro d’installation pour exercer une vraie mise à niveau depuis les fichiers `0.1.6` de GitHub Releases. La recette retélécharge les deux binaires publics et vérifie leur empreinte avant installation. Un environnement de test conserve les données produites par la bêta jusqu’au contrôle du nouveau paquet. La recette détaillée de la mise à niveau et le relevé des résultats se trouvent dans la [qualification des paquets](qualification.md#recette-avant-distribution) et dans la PR du lot 10A.
 
-Pour recommander le Microsoft Store, il reste à vérifier la disponibilité publique, l’identité et le parcours d’installation sur Windows 11 x64. Pour annoncer la mise à niveau et la veille sur poste avec le candidat, il faut joindre son empreinte, le parcours graphique Ubuntu réellement observé et les relevés de veille. Les guides [Windows](distribution-windows.md) et [Ubuntu](distribution-linux.md) pointent vers les fichiers publics disponibles.
+Pour le Microsoft Store, la recette du paquet public sur Windows 11 x64 inclut son identité, son installation et la migration. Pour annoncer la mise à niveau et la veille sur poste avec le candidat autonome, il faut joindre son empreinte, le parcours graphique Ubuntu réellement observé et les relevés de veille. [Guide Windows](distribution-windows.md) · [Guide Ubuntu](distribution-linux.md)
 
 ## Décision de diffusion après intégration du rapport d’espace disque
 

@@ -92,6 +92,35 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void persistsSourceDownloadDiagnosticsWithCompatibleBlockedAndFailedCodes() throws IOException {
+        var previous = batch();
+        var blocked = previous.plan().entries().getLast().withProblem(Problem.SOURCE_DOWNLOAD_REQUIRED);
+        var plan = new BatchPlan(List.of(previous.plan().entries().getFirst(), blocked));
+        var failed = new StoredRow(Phase.FAILED, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of("SOURCE_DOWNLOAD_REQUIRED"));
+        var batch = new StoredBatch(previous.id(), previous.targetVmaf(), plan, List.of(failed, emptyRow(Phase.BLOCKED)));
+        var snapshot = new BatchStateCodec.Snapshot(UUID.randomUUID(), batch);
+        var data = BatchStateCodec.encodeSnapshot(snapshot);
+        var rowId = batch.rowIds().getFirst();
+        var overlay = BatchStateCodec.encodeRow(batch.id(), 0, rowId, failed);
+
+        assertEquals(snapshot, BatchStateCodec.decodeSnapshot(data));
+        assertEquals(failed, BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+        assertEquals("SOURCE_UNAVAILABLE", data.getProperty("1.entry.problem"));
+        assertEquals("SOURCE_CHANGED", data.getProperty("0.row.issue"));
+        assertEquals("SOURCE_CHANGED", overlay.getProperty("row.issue"));
+
+        data.remove("1.entry.problem.sourceDownloadRequired");
+        data.remove("0.row.issue.sourceDownloadRequired");
+        overlay.remove("row.issue.sourceDownloadRequired");
+        var legacy = BatchStateCodec.decodeSnapshot(data).batch();
+        assertEquals(Problem.SOURCE_UNAVAILABLE, legacy.plan().entries().getLast().problem().orElseThrow());
+        assertEquals(Phase.FAILED, legacy.rows().getFirst().phase());
+        assertEquals(Optional.of("SOURCE_CHANGED"), legacy.rows().getFirst().issue());
+        assertEquals(legacy.rows().getFirst(), BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+    }
+
+    @Test
     void savesAConfiguredOrderWithoutReassigningTheRecipeOrAnExistingResult() throws IOException {
         var old = batch();
         var store = new LocalBatchStore(state());

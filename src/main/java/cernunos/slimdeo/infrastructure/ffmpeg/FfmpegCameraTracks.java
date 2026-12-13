@@ -38,7 +38,8 @@ public final class FfmpegCameraTracks {
     private static final Pattern CAPTURE_SIGNAL = Pattern.compile(LOG + "|" + GAMUT + "|"
             + GAMUT + "\\s*/\\s*" + LOG + "|" + LOG + "\\s*/\\s*" + GAMUT, Pattern.CASE_INSENSITIVE);
     private static final Pattern SAFE_TAG_NAME = Pattern.compile("[a-z0-9._-]{1,128}");
-    private static final Set<String> SUPPORTED_TAGS = Set.of("tmcd", "rtmd");
+    private static final Set<String> SUPPORTED_TAGS = Set.of("tmcd", "rtmd", TimedMetadataProfile.QUICKTIME_MEBX.tag(),
+            TimedMetadataProfile.PIXEL_METT.tag());
 
     private FfmpegCameraTracks() {
     }
@@ -47,6 +48,10 @@ public final class FfmpegCameraTracks {
                     Map<String, String> containerTags) {
         boolean needsArchive(boolean lutApplied) {
             return lutApplied || !tracks.isEmpty();
+        }
+
+        Optional<TimedMetadataProfile> timedProfile() {
+            return TimedMetadataProfile.detect(dataTags(tracks));
         }
 
         boolean declaresSLog3() {
@@ -100,8 +105,34 @@ public final class FfmpegCameraTracks {
         return new Metadata(List.copyOf(tracks), timecode, captureTags(video), captureTags(container));
     }
 
-    static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks) throws IOException {
+    static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks, Optional<Row> audio)
+            throws IOException, InterruptedException {
+        var tags = dataTags(tracks);
+        var timedProfile = TimedMetadataProfile.detect(tags);
+        if (timedProfile.isPresent()) {
+            var profile = timedProfile.orElseThrow();
+            if (!profile.matches(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags)) {
+                throw profile.unsupportedLayout();
+            }
+            QuickTimeTimedMetadata.read(source, profile);
+        }
         return withSonyCaptureTags(metadata(video, container, tracks), sonyMetadata(source, tracks));
+    }
+
+    private static List<String> dataTags(List<Row> tracks) {
+        return tracks.stream().map(track -> track.field("codec_tag_string")).toList();
+    }
+
+    static void checkVideoClock(Metadata metadata, Row video, Row firstFrame) throws UnsupportedSourceException {
+        var profile = metadata.timedProfile();
+        if (profile.isPresent() && !video.field("start_pts").equals(firstFrame.field("pts"))) {
+            throw profile.orElseThrow().ineligible("The declared video start does not match the first decoded image.");
+        }
+    }
+
+    public static boolean supportsSourceCameraProfile(Map<String, String> video, Map<String, String> audio,
+                                                      List<String> dataTags) {
+        return TimedMetadataProfile.detect(dataTags).map(profile -> profile.matches(video, audio, dataTags)).orElse(true);
     }
 
     private static Optional<SonyNonRealtimeMetadata> sonyMetadata(Path source, List<Row> tracks) throws IOException {
@@ -173,7 +204,7 @@ public final class FfmpegCameraTracks {
 
     private static SourceReport readMetadata(Path source, Path directory) throws IOException, InterruptedException {
         String report = MediaCommands.run(directory, probe(source, "-show_entries",
-                "stream=index,codec_type,codec_tag_string,pix_fmt,color_range,color_space,color_transfer,color_primaries,r_frame_rate"
+                "stream=index,id,codec_type,codec_tag_string,start_pts,time_base,pix_fmt,color_range,color_space,color_transfer,color_primaries,r_frame_rate"
                         + ":stream_tags:format_tags"), METADATA_TIMEOUT);
         Row video = null;
         Row container = null;
@@ -196,10 +227,18 @@ public final class FfmpegCameraTracks {
     private static Path archive(Path source, Path directory, SourceReport report) throws IOException, InterruptedException {
         Path data = Files.createTempFile(directory, "camera-packets-", ".xml");
         Path attachment = Files.createTempFile(directory, "camera-archive-", ".zip");
+        Path unedited = null;
         boolean complete = false;
         try {
             var tracks = report.metadata().tracks();
-            if (!tracks.isEmpty()) {
+            var profile = report.metadata().timedProfile();
+            Optional<QuickTimeTimedMetadata> timedMetadata = Optional.empty();
+            if (profile.isPresent()) {
+                timedMetadata = Optional.of(QuickTimeTimedMetadata.read(source, profile.orElseThrow()));
+                unedited = Files.createTempFile(directory, "camera-packets-unedited-", ".xml");
+                reportTimedPackets(source, directory, data, unedited);
+                QuickTimePacketReports.verify(data, unedited, timedMetadata.orElseThrow());
+            } else if (!tracks.isEmpty()) {
                 MediaCommands.runToFile(directory, probe(source, "-select_streams", "d", "-show_streams",
                         "-show_packets", "-show_data"), DATA_TIMEOUT, data);
                 verifyTrackReport(data, tracks);
@@ -212,27 +251,46 @@ public final class FfmpegCameraTracks {
                     report.sony().orElseThrow().addTo(zip);
                 }
                 if (!tracks.isEmpty()) {
-                    addEntry(zip, "data-tracks.xml");
-                    try (var input = Files.newInputStream(data)) {
-                        byte[] buffer = new byte[64 * 1024];
-                        for (int length; (length = input.read(buffer)) != -1; ) {
-                            if (Thread.interrupted()) {
-                                throw new InterruptedException("Camera metadata preparation cancelled");
-                            }
-                            zip.write(buffer, 0, length);
-                        }
-                    }
-                    zip.closeEntry();
+                    addReport(zip, "data-tracks.xml", data);
+                }
+                if (timedMetadata.isPresent()) {
+                    addReport(zip, QuickTimePacketReports.UNEDITED_ENTRY, unedited);
+                    timedMetadata.orElseThrow().addTo(zip);
                 }
             }
             complete = true;
             return attachment;
         } finally {
             Files.deleteIfExists(data);
+            if (unedited != null) {
+                Files.deleteIfExists(unedited);
+            }
             if (!complete) {
                 Files.deleteIfExists(attachment);
             }
         }
+    }
+
+    private static void reportTimedPackets(Path source, Path directory, Path presented, Path unedited)
+            throws IOException, InterruptedException {
+        MediaCommands.runToFile(directory, probe(source, "-select_streams", "d", "-show_streams", "-show_packets",
+                "-show_data", "-show_data_hash", "SHA256"), DATA_TIMEOUT, presented);
+        MediaCommands.runToFile(directory, probe(source, "-ignore_editlist", "1", "-select_streams", "d", "-show_streams",
+                "-show_packets", "-show_data_hash", "SHA256"), DATA_TIMEOUT, unedited);
+    }
+
+    private static void addReport(ZipOutputStream zip, String name, Path report) throws IOException, InterruptedException {
+        addEntry(zip, name);
+        try (var input = Files.newInputStream(report)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int length; (length = input.read(buffer)) != -1; ) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException("Camera metadata preparation cancelled");
+                }
+                zip.write(buffer, 0, length);
+            }
+        }
+        zip.closeEntry();
     }
 
     private static void addEntry(ZipOutputStream zip, String filename) throws IOException {

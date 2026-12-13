@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.files;
+
+import java.io.IOException;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Optional;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+
+/** Observes a source path for analysis or fingerprints it for conversion and publication. */
+record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity, Optional<String> sha256) {
+    static WorkspaceSource inspect(Path path, boolean verifyBytes) throws IOException, InterruptedException {
+        Path requested = path.toAbsolutePath().normalize();
+        requireLocal(requested);
+        Path real = requested.toRealPath();
+        if (!LocalPaths.resolvesDirectly(requested, real)) {
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        }
+        if (!verifyBytes) {
+            return new WorkspaceSource(requested, real, FileIdentity.read(real), Optional.empty());
+        }
+        var fingerprint = fingerprint(real);
+        return new WorkspaceSource(requested, real, fingerprint.identity(), Optional.of(fingerprint.sha256()));
+    }
+
+    void checkIdentity() throws IOException, InterruptedException {
+        checkInterrupted();
+        requireLocal(requestedPath);
+        try {
+            if (requestedPath.toRealPath().equals(realPath) && FileIdentity.read(realPath).equals(identity)) {
+                return;
+            }
+        } catch (IOException unavailable) {
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED, unavailable);
+        }
+        throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+    }
+
+    private static void requireLocal(Path source) throws ConversionPreflightException {
+        if (WindowsCloudFiles.needsDownload(source)) {
+            throw new ConversionPreflightException(Reason.SOURCE_DOWNLOAD_REQUIRED);
+        }
+    }
+
+    void checkSource() throws IOException, InterruptedException {
+        checkIdentity();
+        if (sha256.isPresent() && !fingerprint(realPath).equals(new Fingerprint(identity, sha256.orElseThrow()))) {
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        }
+    }
+
+    static String sha256OfRegularFile(Path path) throws IOException, InterruptedException {
+        return fingerprint(path).sha256();
+    }
+
+    private static Fingerprint fingerprint(Path source) throws IOException, InterruptedException {
+        checkInterrupted();
+        FileIdentity before = FileIdentity.read(source);
+        MessageDigest digest = sha256Digest();
+        try (var input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[128 * 1024];
+            int bytesRead;
+            while ((bytesRead = input.read(buffer)) != -1) {
+                checkInterrupted();
+                digest.update(buffer, 0, bytesRead);
+            }
+        } catch (ClosedByInterruptException interruptedRead) {
+            Thread.interrupted();
+            throw new InterruptedException("Source inspection interrupted");
+        }
+        checkInterrupted();
+        if (!before.equals(FileIdentity.read(source))) {
+            throw new IOException("The source changed while it was being read");
+        }
+        return new Fingerprint(before, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    private static MessageDigest sha256Digest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", impossible);
+        }
+    }
+
+    private static void checkInterrupted() throws InterruptedException {
+        if (Thread.interrupted()) {
+            throw new InterruptedException("Conversion interrupted");
+        }
+    }
+
+    private record Fingerprint(FileIdentity identity, String sha256) { }
+
+    record FileIdentity(Object fileKey, FileTime creationTime, FileTime lastModifiedTime, long size) {
+        static FileIdentity read(Path file) throws IOException {
+            var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile() && WindowsCloudFiles.status(file) != WindowsCloudFiles.Status.LOCAL_CLOUD_FILE) {
+                throw new IOException("The source must be a regular file");
+            }
+            return new FileIdentity(attributes.fileKey(), attributes.creationTime(), attributes.lastModifiedTime(),
+                    attributes.size());
+        }
+    }
+}

@@ -5,7 +5,7 @@ package cernunos.slimdeo.infrastructure.files;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace;
-import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.infrastructure.files.WorkspaceSource.FileIdentity;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -24,11 +24,8 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HexFormat;
 import java.util.Optional;
 import java.util.OptionalLong;
 
@@ -71,7 +68,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
                     identity.requireMatch(directory);
                 }
             }
-            SourceFile sourceFile = SourceFile.inspect(source);
+            var sourceFile = WorkspaceSource.inspect(source, true);
             requireAbsent(finalPath);
             checkInterrupted();
             return new LocalStaging(sourceFile, finalPath, directory, identity, registration);
@@ -92,7 +89,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
     @Override
     public SourceStaging openAnalysis(Path source) throws IOException, InterruptedException {
         checkInterrupted();
-        SourceFile sourceFile = SourceFile.inspect(source);
+        var sourceFile = WorkspaceSource.inspect(source, false);
         // The JVM creates a private directory on the system temporary volume.
         Path directory = Files.createTempDirectory("slimdeo-analysis-");
         return new LocalSourceStaging(sourceFile, directory, DirectoryIdentity.read(directory));
@@ -229,49 +226,8 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         }
     }
 
-    private static SourceFingerprint fingerprint(Path source) throws IOException, InterruptedException {
-        checkInterrupted();
-        FileIdentity before = FileIdentity.read(source);
-        MessageDigest digest = sha256();
-        try (var input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] buffer = new byte[128 * 1024];
-            int bytesRead;
-            while ((bytesRead = input.read(buffer)) != -1) {
-                checkInterrupted();
-                digest.update(buffer, 0, bytesRead);
-            }
-        } catch (ClosedByInterruptException interruptedRead) {
-            Thread.interrupted();
-            throw new InterruptedException("Source inspection interrupted");
-        }
-        checkInterrupted();
-        if (!before.equals(FileIdentity.read(source))) {
-            throw new IOException("The source changed while it was being read");
-        }
-        return new SourceFingerprint(before, HexFormat.of().formatHex(digest.digest()));
-    }
-
     static String sha256OfRegularFile(Path file) throws IOException, InterruptedException {
-        return fingerprint(file).sha256();
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is required by the Java runtime", impossible);
-        }
-    }
-
-    private record FileIdentity(Object fileKey, FileTime creationTime, FileTime lastModifiedTime, long size) {
-        static FileIdentity read(Path file) throws IOException {
-            var attributes = attributes(file);
-            if (!attributes.isRegularFile()) {
-                throw new IOException("The source must be a regular file");
-            }
-            return new FileIdentity(attributes.fileKey(), attributes.creationTime(), attributes.lastModifiedTime(),
-                    attributes.size());
-        }
+        return WorkspaceSource.sha256OfRegularFile(file);
     }
 
     private record DirectoryIdentity(Object fileKey, FileTime creationTime) {
@@ -319,38 +275,12 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         });
     }
 
-    private record SourceFingerprint(FileIdentity identity, String sha256) {
-    }
-
-    private record SourceFile(Path requestedPath, Path realPath, SourceFingerprint fingerprint) {
-        static SourceFile inspect(Path path) throws IOException, InterruptedException {
-            Path requested = path.toAbsolutePath().normalize();
-            Path real = requested.toRealPath();
-            if (!LocalPaths.resolvesDirectly(requested, real)) {
-                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
-            }
-            return new SourceFile(requested, real, LocalConversionWorkspace.fingerprint(real));
-        }
-
-        void checkIdentity() throws IOException, InterruptedException {
-            checkInterrupted();
-            try {
-                if (requestedPath.toRealPath().equals(realPath) && FileIdentity.read(realPath).equals(fingerprint.identity())) {
-                    return;
-                }
-            } catch (IOException unavailable) {
-                throw new ConversionPreflightException(Reason.SOURCE_CHANGED, unavailable);
-            }
-            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
-        }
-    }
-
     private static class LocalSourceStaging implements SourceStaging {
-        final SourceFile source;
+        final WorkspaceSource source;
         final Path directory;
         final DirectoryIdentity directoryIdentity;
 
-        private LocalSourceStaging(SourceFile source, Path directory, DirectoryIdentity directoryIdentity) {
+        private LocalSourceStaging(WorkspaceSource source, Path directory, DirectoryIdentity directoryIdentity) {
             this.source = source;
             this.directory = directory;
             this.directoryIdentity = directoryIdentity;
@@ -363,7 +293,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
         @Override
         public Optional<String> sourceSha256() {
-            return Optional.of(source.fingerprint().sha256());
+            return source.sha256();
         }
 
         @Override
@@ -373,10 +303,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
         @Override
         public void checkSource() throws IOException, InterruptedException {
-            checkSourceIdentity();
-            if (!fingerprint(source.realPath()).equals(source.fingerprint())) {
-                throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
-            }
+            source.checkSource();
         }
 
         @Override
@@ -439,7 +366,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         private final Path destination;
         private final WorkspaceRecovery.Registration registration;
 
-        private LocalStaging(SourceFile source, Path destination, Path directory, DirectoryIdentity directoryIdentity,
+        private LocalStaging(WorkspaceSource source, Path destination, Path directory, DirectoryIdentity directoryIdentity,
                              WorkspaceRecovery.Registration registration) {
             super(source, directory, directoryIdentity);
             this.destination = destination;

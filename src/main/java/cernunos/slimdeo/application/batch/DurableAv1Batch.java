@@ -468,7 +468,7 @@ public final class DurableAv1Batch {
             Path destination = entry.destination().orElseThrow();
             Optional<IOException> error = row.phase() == Phase.PREPARED
                     ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
-                    : row.issue().map(code -> restoredError(code, destination, row.detectedPixelFormat()));
+                    : row.issue().map(code -> restoredError(code, destination, row));
             var outputStatus = row.phase() == Phase.PUBLISHED ? Optional.of(inspectVerifiedOutput(entry, row))
                     : Optional.<PublishedOutputStatus>empty();
             updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
@@ -488,15 +488,14 @@ public final class DurableAv1Batch {
         };
     }
 
-    private static IOException restoredError(String code, Path destination, Optional<String> detectedPixelFormat) {
+    private static IOException restoredError(String code, Path destination, StoredRow row) {
         var operationalFailure = ConversionFailure.fromIssue(code);
         if (operationalFailure.isPresent()) {
             return operationalFailure.orElseThrow();
         }
         var unsupported = UnsupportedSourceException.reasonForIssue(code);
         if (unsupported.isPresent()) {
-            return detectedPixelFormat.map(UnsupportedSourceException::forPixelFormat)
-                    .orElseGet(() -> new UnsupportedSourceException(unsupported.orElseThrow(), null));
+            return UnsupportedSourceException.restored(unsupported.orElseThrow(), row.detectedPixelFormat(), row.detectedTrack());
         }
         return switch (code) {
             case EXISTS -> new FileAlreadyExistsException(destination.toString());
@@ -563,11 +562,11 @@ public final class DurableAv1Batch {
             var previous = rows.get(update.index());
             var outputHash = phase == Phase.PUBLISHED ? previous.outputSha256() : Optional.<String>empty();
             var error = update.error();
-            var pixelFormat = error.filter(UnsupportedSourceException.class::isInstance)
-                    .map(UnsupportedSourceException.class::cast)
-                    .flatMap(UnsupportedSourceException::detectedPixelFormat);
+            var refusal = error.filter(UnsupportedSourceException.class::isInstance)
+                    .map(UnsupportedSourceException.class::cast);
             var stored = new StoredRow(phase, update.result(), previous.sourceSha256(), outputHash,
-                    error.map(DurableAv1Batch::issue), pixelFormat);
+                    error.map(DurableAv1Batch::issue), refusal.flatMap(UnsupportedSourceException::detectedPixelFormat),
+                    refusal.flatMap(UnsupportedSourceException::detectedTrack));
             update(update.index(), stored);
         }
 

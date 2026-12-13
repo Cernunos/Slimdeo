@@ -43,25 +43,44 @@ public final class UnsupportedSourceException extends IOException {
 
     private final Reason reason;
     private final String detectedPixelFormat;
+    private final DetectedTrack detectedTrack;
 
     public UnsupportedSourceException(String message) {
         this(Reason.UNKNOWN, message);
     }
 
     public UnsupportedSourceException(Reason reason, String message) {
-        this(reason, message, null);
+        this(reason, message, null, null);
     }
 
-    private UnsupportedSourceException(Reason reason, String message, String detectedPixelFormat) {
+    private UnsupportedSourceException(Reason reason, String message, String detectedPixelFormat,
+                                       DetectedTrack detectedTrack) {
         super(message);
         this.reason = Objects.requireNonNull(reason);
         this.detectedPixelFormat = detectedPixelFormat;
+        this.detectedTrack = detectedTrack;
     }
 
     public static UnsupportedSourceException forPixelFormat(String reportedFormat) {
         return new UnsupportedSourceException(Reason.UNSUPPORTED_PIXEL_FORMAT,
                 "The input pixel format is outside the qualified profile.",
-                Optional.ofNullable(reportedFormat).filter(UnsupportedSourceException::isPixelFormatName).orElse(null));
+                Optional.ofNullable(reportedFormat).filter(UnsupportedSourceException::isPixelFormatName).orElse(null), null);
+    }
+
+    public static UnsupportedSourceException forAdditionalTrack(DetectedTrack track) {
+        return forAdditionalTrack(track, "The input has a track with no qualified preservation rule.");
+    }
+
+    public static UnsupportedSourceException forAdditionalTrack(DetectedTrack track, String explanation) {
+        return new UnsupportedSourceException(Reason.ADDITIONAL_TRACK,
+                explanation, null, Objects.requireNonNull(track));
+    }
+
+    public static UnsupportedSourceException restored(Reason reason, Optional<String> pixelFormat,
+                                                      Optional<DetectedTrack> track) {
+        return pixelFormat.map(UnsupportedSourceException::forPixelFormat)
+                .or(() -> track.map(UnsupportedSourceException::forAdditionalTrack))
+                .orElseGet(() -> new UnsupportedSourceException(reason, null));
     }
 
     static void requirePreserve(VideoTreatment treatment) throws UnsupportedSourceException {
@@ -80,6 +99,10 @@ public final class UnsupportedSourceException extends IOException {
 
     public Optional<String> detectedPixelFormat() {
         return Optional.ofNullable(detectedPixelFormat);
+    }
+
+    public Optional<DetectedTrack> detectedTrack() {
+        return Optional.ofNullable(detectedTrack);
     }
 
     public String issueCode() {

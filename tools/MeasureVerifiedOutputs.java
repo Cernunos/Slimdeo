@@ -313,8 +313,8 @@ class MeasureVerifiedOutputs {
             }
             Path file = Path.of(path);
             if (file.startsWith(root) && stack.getFrames().stream().anyMatch(frame ->
-                    "fingerprint".equals(frame.getMethod().getName())
-                            && frame.getMethod().getType().getName().endsWith(".LocalConversionWorkspace"))) {
+                    "sourceFingerprint".equals(frame.getMethod().getName())
+                            && frame.getMethod().getType().getName().endsWith(".LocalBatchFiles"))) {
                 read.merge(file, event.getLong("bytesRead"), Long::sum);
             }
         }

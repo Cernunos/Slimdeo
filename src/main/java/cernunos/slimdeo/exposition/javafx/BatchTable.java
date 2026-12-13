@@ -363,8 +363,7 @@ final class BatchTable {
             row.status.set(messages.text(recognized ? "batch.import.recognized" : "batch.import.notExamined"));
             row.describe(messages.text(recognized ? "batch.import.recognizedHelp" : "batch.import.notExaminedHelp"));
         } else {
-            row.status.set(ordinaryProblem.map(this::plannedStatus)
-                    .orElseGet(() -> messages.text("batch.destinationReady")));
+            row.status.set(ordinaryProblem.map(this::plannedStatus).orElseGet(() -> messages.text("batch.destinationReady")));
             row.describe(ordinaryProblem.map(messages::batchProblem).orElse(""));
         }
         return row;
@@ -378,6 +377,7 @@ final class BatchTable {
             case SOURCE_CONTENT_UNREADABLE -> messages.text("batch.import.contentUnreadable");
             case SOURCE_CONTENT_UNCONFIRMED -> messages.text("batch.import.contentUnconfirmed");
             case SOURCE_NO_VIDEO -> messages.text("batch.import.noVideo");
+            case SOURCE_DOWNLOAD_REQUIRED -> messages.text("analysis.status.DOWNLOAD_REQUIRED");
             default -> messages.text("batch.blocked");
         };
     }

@@ -414,6 +414,7 @@ class Av1ConversionIntegrationTest {
         var analysis = new AnalyzeAv1Batch(conversion(encoder), files)
                 .analyze(preview.plan(), 97, AudioMode.COPY, ignored -> { }).getFirst().analysis().orElseThrow();
         assertInstanceOf(MkvSizeEstimate.Range.class, analysis.mkvSize());
+        assertTrue(analysis.workspaceEvidence().orElseThrow().preparedBytes() > 0);
         assertDirectoryContainsOnly(source, unrelated);
 
         Av1Encoder misleadingExcerpts = new Av1Encoder() {
