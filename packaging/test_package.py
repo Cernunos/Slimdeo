@@ -6,8 +6,36 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from zipfile import ZipFile
 
-from package import copy_media_bundle
+from package import copy_media_bundle, validate_application_jar
+
+
+class ApplicationJarTest(unittest.TestCase):
+    LAUNCHER = "cernunos/slimdeo/bootstrap/SlimdeoLauncher.class"
+
+    def write_jar(self, names):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        path = Path(work.name) / "slimdeo.jar"
+        with ZipFile(path, "w") as jar:
+            for name in names:
+                jar.writestr(name, b"")
+        return path
+
+    def test_application_jar_accepts_the_launcher_and_application_classes(self):
+        path = self.write_jar([self.LAUNCHER, "cernunos/slimdeo/domain/Video.class", "i18n/messages.properties"])
+        validate_application_jar(path)
+
+    def test_application_jar_rejects_a_missing_launcher(self):
+        path = self.write_jar(["cernunos/slimdeo/bootstrap/SlimdeoApplication.class"])
+        with self.assertRaisesRegex(ValueError, "is missing cernunos.slimdeo.bootstrap.SlimdeoLauncher"):
+            validate_application_jar(path)
+
+    def test_application_jar_rejects_classes_left_over_from_an_older_build(self):
+        path = self.write_jar([self.LAUNCHER, "old/package/SlimdeoLauncher.class"])
+        with self.assertRaisesRegex(ValueError, "contains a class outside cernunos.slimdeo"):
+            validate_application_jar(path)
 
 
 class MediaBundlePermissionsTest(unittest.TestCase):

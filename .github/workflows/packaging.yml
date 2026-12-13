@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SLIMDEO_SOURCE_REVISION: ${{ github.sha }}
+
 jobs:
   media:
     name: Build private media tools (${{ matrix.target }})
@@ -86,11 +89,14 @@ jobs:
         env:
           # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
           MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
+          SLIMDEO_DEB_MAINTAINER: ${{ vars.SLIMDEO_DEB_MAINTAINER }}
         run: |
           python3 -m unittest discover -s packaging -p 'test_package.py'
           python3 packaging/package.py --type deb --media-dir target/private-media/payload --output-dir target/beta-build
 
       - name: Qualify the exact DEB
+        env:
+          SLIMDEO_QUALIFICATION_CONTACT: ${{ github.server_url }}/${{ github.repository }}
         run: python3 packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-ubuntu
 
       - name: Upload the qualified DEB and app image
@@ -156,6 +162,8 @@ jobs:
           python packaging/package.py --type exe --media-dir target/private-media/payload --output-dir target/beta-build
 
       - name: Qualify the exact EXE on Windows x64
+        env:
+          SLIMDEO_QUALIFICATION_CONTACT: ${{ github.server_url }}/${{ github.repository }}
         run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-windows
 
       - name: Check that the installer chooses the Windows display language
@@ -221,7 +229,7 @@ jobs:
 
       - name: Install, open and uninstall the MSIX on Windows 11
         shell: powershell
-        run: .\packaging\store\qualify.ps1 -Package target/store-validation/Slimdeo-test.msix -Receipt target/store-validation/qualification-msix.txt
+        run: .\.github\scripts\qualify-store-msix.ps1 -Package target/store-validation/Slimdeo-test.msix -Receipt target/store-validation/qualification-msix.txt
 
       - name: Upload the MSIX qualification report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

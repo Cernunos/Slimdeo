@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from zipfile import BadZipFile, ZipFile
 
 sys.dont_write_bytecode = True
 from icon import write_icons
@@ -22,7 +23,8 @@ from icon import write_icons
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "target"
 NAME = "Slimdeo"
-MAIN_CLASS = "io.github.cernunos.slimdeo.bootstrap.SlimdeoLauncher"
+JAVA_NAMESPACE = "cernunos.slimdeo"
+MAIN_CLASS = f"{JAVA_NAMESPACE}.bootstrap.SlimdeoLauncher"
 UPGRADE_UUID = "e8c0f451-93f6-4e98-99d7-413c64bb4171"
 APP_DESCRIPTION = "Desktop video compression with quality verification"
 RUNTIME_MODULES = "java.desktop,java.logging,java.xml,jdk.localedata,jdk.unsupported"
@@ -120,6 +122,18 @@ def copy_media_bundle(host, media_directory, destination):
     (destination / manifest.name).write_bytes(manifest_content)
 
 
+def validate_application_jar(path):
+    with ZipFile(path) as jar:
+        classes = [name for name in jar.namelist() if name.endswith(".class")]
+    namespace_prefix = JAVA_NAMESPACE.replace(".", "/") + "/"
+    launcher = MAIN_CLASS.replace(".", "/") + ".class"
+    if launcher not in classes:
+        raise ValueError(f"{path.name} is missing {MAIN_CLASS}. Run a clean Maven build.")
+    for name in classes:
+        if not name.startswith(namespace_prefix):
+            raise ValueError(f"{path.name} contains a class outside {JAVA_NAMESPACE}: {name}. Run a clean Maven build.")
+
+
 def build_input(host, staging, artifact, project_version, media_directory):
     input_directory = staging / "input"
     input_directory.mkdir()
@@ -138,6 +152,7 @@ def build_input(host, staging, artifact, project_version, media_directory):
         module.rename(modules / module.name)
 
     jar_name = f"{artifact}-{project_version}.jar"
+    validate_application_jar(BUILD / jar_name)
     shutil.copy2(BUILD / jar_name, input_directory / jar_name)
     for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(ROOT / notice, input_directory / notice)
@@ -145,12 +160,12 @@ def build_input(host, staging, artifact, project_version, media_directory):
     return input_directory, jar_name
 
 
-def build_native(jpackage, package_type, version, icon, image, installers, staging):
+def build_native(jpackage, package_type, version, icon, image, installers, staging, deb_maintainer):
     arguments = [jpackage, "--verbose", "--type", package_type, "--name", NAME, "--app-version", version,
                  "--vendor", "Cernunos", "--description", APP_DESCRIPTION, "--app-image", image,
                  "--license-file", ROOT / "LICENSE"]
     if package_type == "deb":
-        build_deb(arguments, version, installers, staging)
+        build_deb(arguments, version, installers, staging, deb_maintainer)
     else:
         from windows.locale_detector import compile_locale_detector
         from windows.resources import prepare_windows_resources
@@ -163,12 +178,14 @@ def build_native(jpackage, package_type, version, icon, image, installers, stagi
                          "--win-upgrade-uuid", UPGRADE_UUID])
 
 
-def build_deb(arguments, version, installers, staging):
+def build_deb(arguments, version, installers, staging, maintainer):
     jpackage_output = staging / "deb"
-    run(arguments + ["--dest", jpackage_output, "--install-dir", "/opt", "--linux-package-name", "slimdeo",
-                     "--linux-deb-maintainer", "Cernunos@users.noreply.github.com", "--linux-app-category", "video",
-                     "--linux-package-deps", "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1, "
-                     "fonts-noto-core, fonts-noto-cjk"])
+    options = ["--dest", jpackage_output, "--install-dir", "/opt", "--linux-package-name", "slimdeo",
+               "--linux-app-category", "video", "--linux-package-deps",
+               "libgtk-3-0t64 | libgtk-3-0, libxtst6, libgl1, libxxf86vm1, fonts-noto-core, fonts-noto-cjk"]
+    if maintainer:
+        options.extend(["--linux-deb-maintainer", maintainer])
+    run(arguments + options)
 
     # Let dpkg own the menu entry so a desktop session is unnecessary during install and removal.
     deb = jpackage_output / f"slimdeo_{version}_amd64.deb"
@@ -216,7 +233,7 @@ def package(args):
 
         if args.type != "app-image":
             installers.mkdir(parents=True, exist_ok=True)
-            build_native(jpackage, args.type, version, icon, image, installers, staging)
+            build_native(jpackage, args.type, version, icon, image, installers, staging, args.deb_maintainer)
             artifacts = list(installers.glob(f"*.{args.type}"))
             if len(artifacts) != 1 or not artifacts[0].is_file():
                 raise ValueError(f"Expected one .{args.type} installer in {installers}.")
@@ -228,11 +245,13 @@ def main():
     parser.add_argument("--type", required=True, choices=("app-image", "deb", "exe"))
     parser.add_argument("--media-dir", type=Path, required=True, help="Prepared media bundle with its SHA256SUMS.")
     parser.add_argument("--version", help="Native package version. Defaults to the numeric Maven version.")
+    parser.add_argument("--deb-maintainer", default=os.environ.get("SLIMDEO_DEB_MAINTAINER"),
+                        help="Debian maintainer email. Also configurable with SLIMDEO_DEB_MAINTAINER.")
     parser.add_argument("--output-dir", type=Path, default=BUILD / "package")
     args = parser.parse_args()
     try:
         package(args)
-    except (OSError, ValueError, subprocess.CalledProcessError) as failure:
+    except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as failure:
         print(f"Packaging failed: {failure}", file=sys.stderr)
         return 1
     return 0

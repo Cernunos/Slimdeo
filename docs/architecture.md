@@ -23,11 +23,22 @@ Slimdeo est une application de bureau pour produire des vidéos plus petites et 
 | --- | --- |
 | `exposition` | Gérer les imports et les réglages, afficher l’aperçu puis le résultat de chaque ligne. Appeler l’application hors du thread JavaFX. |
 | `application` | Exposer les cas d’usage, porter les contrats de lecture et orchestrer les étapes de conversion. |
-| `domain` | Évaluer les preuves de qualité, de conservation des caractéristiques et de gain de taille. Le système de fichiers applique ensuite les règles de publication. |
+| `domain` | Valider les recettes, les conflits de destinations et l’ordre admissible d’un lot. Évaluer les preuves de qualité, de conservation des caractéristiques et de gain de taille. |
 | `infrastructure` | Piloter les outils avec des arguments distincts, traiter les sorties et délais, gérer les temporaires et la publication finale. |
 | `bootstrap` | Assembler les composants et démarrer JavaFX. |
 
-Un seul projet Maven suffit au démarrage. L’exposition passe par l’application. L’application porte les ports nécessaires et appelle les règles du domaine. L’infrastructure fournit les implémentations de ces ports. ArchUnit contrôle les dépendances entre packages, l’accès aux API de fichiers et de processus et l’absence de cycles. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose les versions des deux outils et les fonctions d’encodage et de mesure requises. `ConvertAv1` orchestre le contrôle préalable, la sélection des réglages, l’encodage, la vérification et la publication.
+Le namespace Java est `cernunos.slimdeo` et les coordonnées Maven sont `cernunos:slimdeo`. La CI appelle les commandes Maven et les outils de qualification depuis ses adaptateurs dans `.github`. Le moteur et les commandes locales utilisent les mêmes contrats. L’exposition passe par l’application pour les décisions et partage les types du plan et de la recette pour les afficher ou les saisir. L’infrastructure implémente les ports de l’application. ArchUnit contrôle ces usages, l’accès aux API de fichiers et de processus et l’absence de cycles entre les sous-packages de l’application et du domaine. `VideoInspector` expose la lecture via `ffprobe`. `EncodingToolsProbe` expose les versions des deux outils et les fonctions d’encodage et de mesure requises. `ConvertAv1` orchestre le contrôle préalable, la sélection des réglages, l’encodage, la vérification et la publication.
+
+| Package | Responsabilité |
+| --- | --- |
+| `application.batch` | Préparer, approuver, lancer, reprendre et consulter un lot. |
+| `application.conversion` | Analyser et convertir un média, évaluer son résultat et sélectionner une LUT. |
+| `application.collections`, `application.history` | Gérer les définitions de dossiers et les observations des essais. |
+| `application.desktop`, `application.files`, `application.inspection`, `application.power` | Définir les contrats de bureau, de fichiers, d’inspection et de maintien éveillé. |
+| `domain.batch` | Représenter le plan, calculer les collisions et valider ou réordonner les lignes exécutables. |
+| `domain.conversion`, `domain.media`, `domain.quality` | Valider les recettes, reconnaître les profils historiques et décider de l’admissibilité d’un candidat. |
+
+Les objets-valeurs, comme la recette et l’identité observée du fichier, portent leurs invariants et se comparent par leur contenu. Une ligne enregistrée est identifiée par son UUID. Le lot enregistré garantit la cohérence entre le plan approuvé, son ordre d’exécution et ses lignes. Le stockage applique cette validation à l’état relu. [Audit Java](audit-architecture-java.md)
 
 `PlanAv1Batch` calcule un aperçu immuable à partir de la demande et des observations du port `BatchFiles`. Le port sépare le scan et les vérifications en lecture seule de la création éventuelle de sous-dossiers au démarrage d’une ligne. `ConvertAv1Batch` diagnostique les outils une fois puis exécute les lignes prêtes dans l’ordre avec le moteur `ConvertAv1`. Une erreur sur une source ou une destination affecte la ligne concernée. L’interruption du traitement courant arrête le lot après nettoyage.
 

@@ -7,10 +7,10 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import io.github.cernunos.slimdeo.application.BatchHistory;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalLanguagePreferences;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalSleepPreference;
+import cernunos.slimdeo.application.batch.BatchHistory;
+import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
+import cernunos.slimdeo.infrastructure.files.LocalLanguagePreferences;
+import cernunos.slimdeo.infrastructure.files.LocalSleepPreference;
 
 /** Prepare and reread the reinstall fixture via the installed app's persistence API. */
 class QualificationState {

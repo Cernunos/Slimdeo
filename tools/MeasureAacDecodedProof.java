@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
+package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
 import java.math.BigDecimal;

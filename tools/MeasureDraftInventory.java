@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import io.github.cernunos.slimdeo.application.AudioMode;
-import io.github.cernunos.slimdeo.application.BatchFiles;
-import io.github.cernunos.slimdeo.application.BatchRecipe;
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.application.BatchRequest.RowOptions;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch.DraftInventory;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
-import io.github.cernunos.slimdeo.application.VideoContentProbe;
-import io.github.cernunos.slimdeo.application.VideoTreatment;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
-import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRequest.RowOptions;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.DraftInventory;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.batch.VideoContentProbe;
+import cernunos.slimdeo.application.conversion.SelectLut;
+import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -98,7 +100,7 @@ class MeasureDraftInventory {
         var baseline = new BatchRecipe(95, AudioMode.COPY, VideoTreatment.PRESERVE);
         var target = new BatchRecipe(97, AudioMode.COPY, VideoTreatment.PRESERVE);
         var audio = new BatchRecipe(97, AudioMode.FLAC, VideoTreatment.PRESERVE);
-        var rendering = new BatchRecipe(97, AudioMode.FLAC, VideoTreatment.applyLut(lut, new LocalBatchFiles()));
+        var rendering = new BatchRecipe(97, AudioMode.FLAC, SelectLut.fromFile(lut, new LocalBatchFiles()));
         var row = root.resolve("Album 0/Séance 0/00-vidéo.mp4");
         var rowRecipe = new BatchRecipe(99, AudioMode.PCM, VideoTreatment.PRESERVE);
         var rowSuffix = new RowOptions(rowRecipe, Optional.empty(), Optional.of("-ligne"));

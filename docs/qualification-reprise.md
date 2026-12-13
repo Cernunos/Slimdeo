@@ -21,7 +21,7 @@ La récupération s’en tient aux espaces de conversion enregistrés dans le re
 ./mvnw -Dtest=LocalBatchCrashTest test
 ```
 
-Sous Windows, exécuter `.\mvnw.cmd "-Dtest=LocalBatchCrashTest" test`. La CI exécute la recette dans son `verify` ordinaire. Le [test de coupure](../src/test/java/io/github/cernunos/slimdeo/infrastructure/files/LocalBatchCrashTest.java) décrit les assertions exécutées.
+Sous Windows, exécuter `.\mvnw.cmd "-Dtest=LocalBatchCrashTest" test`. La CI exécute la recette dans son `verify` ordinaire. Le [test de coupure](../src/test/java/cernunos/slimdeo/infrastructure/files/LocalBatchCrashTest.java) décrit les assertions exécutées.
 
 Le 12 décembre 2026, les quatre scénarios ont réussi sous Linux sur ext4 et sur tmpfs. Dans chaque passage, le registre d’état et la destination étaient sur le même volume. Pour reproduire la recette sur un volume choisi, transmettre à la JVM de test `-DargLine=-Djava.io.tmpdir=<répertoire-existant>`. Le type de volume indiqué par le test confirme l’emplacement utilisé.
 

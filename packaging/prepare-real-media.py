@@ -16,14 +16,16 @@ from urllib.request import Request, urlopen
 SOURCE = "https://upload.wikimedia.org/wikipedia/commons/7/74/Elephant.webm"
 SOURCE_BYTES = 16_551_398
 SOURCE_SHA256 = "a3fe16885785956d1316059d6a7f0e9d2f13161e526a59dcc73d3b1cf19994df"
-USER_AGENT = "Slimdeo-beta-qualification/1.0 (https://github.com/Cernunos/Slimdeo)"
+USER_AGENT = "Slimdeo-beta-qualification/1.0"
 
 
 def download_source(destination):
     digest = hashlib.sha256()
     received = 0
     deadline = time.monotonic() + 90
-    request = Request(SOURCE, headers={"User-Agent": USER_AGENT})
+    contact = os.environ.get("SLIMDEO_QUALIFICATION_CONTACT")
+    user_agent = f"{USER_AGENT} ({contact})" if contact else USER_AGENT
+    request = Request(SOURCE, headers={"User-Agent": user_agent})
     with urlopen(request, timeout=20) as response, destination.open("xb") as file:
         while chunk := response.read(64 * 1024):
             received += len(chunk)
