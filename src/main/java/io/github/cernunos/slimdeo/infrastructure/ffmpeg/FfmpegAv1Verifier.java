@@ -19,8 +19,10 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.LongConsumer;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.application.Av1Verifier;
 import io.github.cernunos.slimdeo.application.ConversionFailure;
+import io.github.cernunos.slimdeo.application.MkvSizeEstimate;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException.Reason;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
@@ -40,12 +42,23 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
     private static final String STREAM_FIELDS = "stream=index,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
-            + "start_pts,duration_ts,sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
+            + "start_pts,duration_ts,profile,sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash," + PICTURE_FIELDS
             + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name,start_time:format_tags";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=side_data_type";
     private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
             + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
+
+    private final boolean measureUnqualifiedSizeProfiles;
+
+    public FfmpegAv1Verifier() {
+        this(false);
+    }
+
+    /** Allows the qualification bench to compare a candidate estimate before enabling its profile. */
+    FfmpegAv1Verifier(boolean measureUnqualifiedSizeProfiles) {
+        this.measureUnqualifiedSizeProfiles = measureUnqualifiedSizeProfiles;
+    }
 
     public static boolean supportsSourceTransfer(String transfer) {
         return SDR_TRANSFERS.contains(transfer) || LOG_TRANSFERS.contains(transfer);
@@ -80,12 +93,19 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                                         VideoTreatment treatment) throws IOException, InterruptedException {
         if (!reuseInspections) {
             var duration = validateSource(source, workDirectory, requestedAudio, treatment);
-            return new PreparedMedia(source, workDirectory, requestedAudio, treatment, duration, Optional.empty());
+            return new PreparedMedia(source, workDirectory, requestedAudio, treatment, duration, Optional.empty(),
+                    measureUnqualifiedSizeProfiles);
         }
         Path frames = Files.createTempFile(workDirectory, "inspected-source-frames-", ".xml");
         var inspection = inspectSource(source, workDirectory, requestedAudio, treatment, frames);
         return new PreparedMedia(source, workDirectory, requestedAudio, treatment, inspection.duration(),
-                Optional.of(inspection));
+                Optional.of(inspection), measureUnqualifiedSizeProfiles);
+    }
+
+    @Override
+    public PreparedSource prepareAnalysis(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment)
+            throws IOException, InterruptedException {
+        return prepareSource(source, workDirectory, audioMode, true, treatment);
     }
 
     private static SourceInspection inspectSource(Path source, Path workDirectory, AudioMode requestedAudio,
@@ -329,7 +349,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         var camera = output ? FfmpegCameraTracks.metadata(video, container, cameraTracks)
                 : FfmpegCameraTracks.sourceMetadata(input, video, container, cameraTracks);
         String containerStart = container == null ? "" : container.field("start_time");
-        return new Tracks(video, audioTrack, containerName.startsWith("matroska"), legacyProfile, containerStart,
+        boolean mp4 = containerName.contains("mp4") && FfmpegCameraTracks.tag(container, "major_brand")
+                .filter(brand -> !brand.equals("qt  ")).isPresent();
+        return new Tracks(video, audioTrack, containerName.startsWith("matroska"), mp4, legacyProfile, containerStart,
                 camera, List.copyOf(attachments));
     }
 
@@ -596,7 +618,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }
 
-    private record Tracks(Row video, Optional<Row> audio, boolean matroska, Optional<LegacyVideoProfile> legacyProfile,
+    private record Tracks(Row video, Optional<Row> audio, boolean matroska, boolean mp4, Optional<LegacyVideoProfile> legacyProfile,
                           String containerStart, FfmpegCameraTracks.Metadata camera, List<Row> attachments) { }
 
     private record LegacyVideoTiming(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {
@@ -629,8 +651,41 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount) { }
 
     private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment,
-                                 Duration duration, Optional<SourceInspection> inspection)
+                                 Duration duration, Optional<SourceInspection> inspection,
+                                 boolean measureUnqualifiedSizeProfiles)
             implements PreparedSource {
+        @Override
+        public MkvSizeEstimate estimateMkvSize(Av1Encoder.Sample sample) throws InterruptedException {
+            if (inspection.isEmpty()) {
+                return MkvSizeEstimate.Unavailable.MEASUREMENT_UNAVAILABLE;
+            }
+            var inspected = inspection.orElseThrow();
+            var tracks = inspected.tracks();
+            var video = tracks.video();
+            boolean supportedPicture = "h264".equals(video.field("codec_name")) && "yuv420p".equals(video.field("pix_fmt"))
+                    && "bt709".equals(video.field("color_transfer")) && "bt709".equals(video.field("color_space"))
+                    && "bt709".equals(video.field("color_primaries"));
+            if (!supportedPicture || treatment.lut().isPresent() || tracks.camera().needsArchive(false)
+                    || !(tracks.matroska() || tracks.mp4()) || tracks.audio()
+                            .filter(audio -> audioMode != AudioMode.COPY || !tracks.matroska() || !isStereoAac(audio))
+                            .isPresent()) {
+                return MkvSizeEstimate.Unavailable.OUTSIDE_PROFILE;
+            }
+            if (tracks.audio().isPresent() && !measureUnqualifiedSizeProfiles) {
+                return MkvSizeEstimate.Unavailable.UNQUALIFIED_FAMILY;
+            }
+            if (sample.videoMkvSample().isEmpty()) {
+                return MkvSizeEstimate.Unavailable.MEASUREMENT_UNAVAILABLE;
+            }
+            return FfmpegMkvSize.estimate(source, workDirectory, tracks.audio().isPresent(), inspected.frameCount(),
+                    sample.videoMkvSample().orElseThrow());
+        }
+
+        private static boolean isStereoAac(Row audio) {
+            return "aac".equals(audio.field("codec_name")) && "LC".equals(audio.field("profile"))
+                    && "2".equals(audio.field("channels")) && "stereo".equals(audio.field("channel_layout"));
+        }
+
         @Override
         public OptionalLong frameCount() {
             return inspection.isPresent() ? OptionalLong.of(inspection.orElseThrow().frameCount()) : OptionalLong.empty();

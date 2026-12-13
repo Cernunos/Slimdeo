@@ -86,15 +86,28 @@ public interface Av1Encoder {
     }
 
     /** The optional size extrapolates video-only excerpts. It is not a measurement of the final file. */
-    record Sample(BigDecimal score, Optional<VmafMeasurement> measurement, OptionalLong estimatedVideoBytes) {
+    record Sample(BigDecimal score, Optional<VmafMeasurement> measurement, OptionalLong estimatedVideoBytes,
+                  Optional<VideoMkvSample> videoMkvSample) {
         public Sample {
             if (estimatedVideoBytes.isPresent() && estimatedVideoBytes.getAsLong() <= 0) {
                 throw new IllegalArgumentException("An estimated video size must be positive");
             }
         }
 
+        public Sample(BigDecimal score, Optional<VmafMeasurement> measurement, OptionalLong estimatedVideoBytes) {
+            this(score, measurement, estimatedVideoBytes, Optional.empty());
+        }
+
         public Sample(BigDecimal score, Optional<VmafMeasurement> measurement) {
             this(score, measurement, OptionalLong.empty());
+        }
+    }
+
+    record VideoMkvSample(long encodedBytes, long frames, int excerpts) {
+        public VideoMkvSample {
+            if (encodedBytes <= 0 || frames <= 0 || excerpts <= 0 || excerpts > frames) {
+                throw new IllegalArgumentException("Expected nonempty encoded excerpts");
+            }
         }
     }
 }

@@ -82,7 +82,8 @@ final class BatchTable {
         verifiedOutput.setId("batch-verified-output");
         verifiedOutput.setSortable(false);
         verifiedOutput.setVisible(false);
-        analysisStatus = column("analysis.column", 208, row -> row.analysisStatus);
+        analysisStatus = column("analysis.column", 208, row -> row.analysisStatus, true);
+        analysisStatus.setId("batch-analysis");
         analysisStatus.setMinWidth(150);
         analysisStatus.setVisible(false);
         executionRank.setId("batch-execution-order");
@@ -327,7 +328,7 @@ final class BatchTable {
         }
         for (Estimate estimate : estimates) {
             var row = planRows.get(estimate.index());
-            row.analysisStatus.set(messages.analysisStatus(estimate));
+            row.analysisStatus.set(messages.analysisCell(estimate));
             String analysis = messages.analysisDetails(estimate);
             String conflict = row.entry.problem().map(messages::batchProblem).orElse("");
             row.describe(conflict.isEmpty() ? analysis : conflict + "\n\n" + analysis);
@@ -453,6 +454,11 @@ final class BatchTable {
     }
 
     private TableColumn<Row, String> column(String title, double width, Function<Row, ObservableValue<String>> value) {
+        return column(title, width, value, false);
+    }
+
+    private TableColumn<Row, String> column(String title, double width, Function<Row, ObservableValue<String>> value,
+                                            boolean wrap) {
         var column = new TableColumn<Row, String>(messages.text(title));
         column.setPrefWidth(width);
         column.setMinWidth(100);
@@ -474,7 +480,8 @@ final class BatchTable {
                     }
                 }
             };
-            cell.setTextOverrun(OverrunStyle.LEADING_ELLIPSIS);
+            cell.setWrapText(wrap);
+            cell.setTextOverrun(wrap ? OverrunStyle.CLIP : OverrunStyle.LEADING_ELLIPSIS);
             return cell;
         });
         return column;

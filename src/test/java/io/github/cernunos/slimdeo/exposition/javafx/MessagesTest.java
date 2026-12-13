@@ -36,6 +36,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
+import io.github.cernunos.slimdeo.application.MkvSizeEstimate;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.UnsupportedSourceException;
@@ -157,9 +158,11 @@ class MessagesTest {
     }
 
     @Test
-    void distinguishesEachExcerptOutcomeAndTotalsOnlyAvailableSizesAtTarget() {
-        var atTarget = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of());
-        var belowTarget = new Av1Analysis(14, new BigDecimal("97.85"), OptionalLong.of(8096), 8000, false, List.of());
+    void distinguishesEachExcerptOutcomeAndTotalsOnlyRowsWithAnMkvRange() {
+        var atTarget = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of(),
+                new MkvSizeEstimate.Range(1280, 1536, 2048));
+        var belowTarget = new Av1Analysis(14, new BigDecimal("97.85"), OptionalLong.of(8096), 8000, false, List.of(),
+                MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET);
         var noSize = new Av1Analysis(26, new BigDecimal("95.20"), OptionalLong.empty(), 8000, true, List.of());
         var error = new IOException("Example failed inspection");
         var failure = new Estimate(3, 95, Optional.empty(), Optional.of(error));
@@ -173,19 +176,53 @@ class MessagesTest {
 
         assertEquals("""
                 Excerpt analysis complete. At target  2  ·  Below target  1  ·  Unsupported sources  1  ·  Analysis failures  1
-                Estimated video size at target, excluding audio  1 KiB  ·  Files counted  1""",
+                Estimated MKV total  1.25 KiB–2 KiB  ·  Rows covered  1/5""",
                 english.analysisSummary(estimates));
         assertEquals("Cible atteinte", french.analysisStatus(estimates.getFirst()));
         assertEquals("Sous la cible", french.analysisStatus(estimates.get(1)));
         assertEquals("Échec de l’analyse", french.analysisStatus(failure));
         assertEquals("Source incompatible", french.analysisStatus(unsupported));
-        assertEquals("Analyse sur extraits terminée. Sources incompatibles  1",
+        assertEquals("""
+                Analyse sur extraits terminée. Sources incompatibles  1
+                Total MKV estimé  Indisponible  ·  Lignes couvertes  0/1""",
                 french.analysisSummary(List.of(unsupported)));
+        assertEquals("Cible atteinte\n1,25 Kio à 2 Kio", french.analysisCell(estimates.getFirst()));
+        assertEquals("Sous la cible\nIndisponible", french.analysisCell(estimates.get(1)));
+        assertTrue(french.analysisDetails(estimates.getFirst()).contains("Taille MKV estimée  1,25 Kio à 2 Kio"));
         assertTrue(english.analysisDetails(estimates.get(1)).contains("falls below the target"));
         assertTrue(french.analysisDetails(estimates.get(1))
                 .contains("Score VMAF sur extraits  97,85 points  ·  Cible VMAF  99 points"));
         assertTrue(english.analysisDetails(estimates.get(2)).contains("size excluding audio  Unavailable"));
         assertTrue(english.analysisDetails(failure).contains("The analysis failed.\n\nExample failed inspection"));
+    }
+
+    @Test
+    void presentsEachUnavailableMkvReasonWhileKeepingTheExcerptScore() {
+        var messages = new Messages(Locale.ROOT);
+        for (var reason : MkvSizeEstimate.Unavailable.values()) {
+            var result = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.of(1024), 8000, true, List.of(), reason);
+            var row = new Estimate(0, 95, Optional.of(result), Optional.empty());
+            String description = messages.analysisDetails(row);
+            assertTrue(description.contains("Estimated MKV size  Unavailable"));
+            assertTrue(description.contains(messages.text("analysis.mkv.reason." + reason.name())));
+            assertTrue(description.contains("Estimated video size excluding audio  1 KiB"));
+            assertTrue(description.contains("VMAF score on excerpts  96.1 points"));
+        }
+    }
+
+    @Test
+    void roundsMkvBoundsOutwardAndTotalsLargeEstimatesWithoutOverflow() {
+        var messages = new Messages(Locale.ROOT);
+        var small = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.empty(), 4000, true, List.of(),
+                new MkvSizeEstimate.Range(1025, 1026, 1027));
+        var smallRow = new Estimate(0, 95, Optional.of(small), Optional.empty());
+        assertEquals("Target met\n1 KiB–1.01 KiB", messages.analysisCell(smallRow));
+
+        var large = new Av1Analysis(26, new BigDecimal("96.10"), OptionalLong.empty(), Long.MAX_VALUE, true, List.of(),
+                new MkvSizeEstimate.Range(Long.MAX_VALUE - 2, Long.MAX_VALUE - 1, Long.MAX_VALUE));
+        var aggregate = List.of(new Estimate(0, 95, Optional.of(large), Optional.empty()),
+                new Estimate(1, 95, Optional.of(large), Optional.empty()));
+        assertTrue(messages.analysisSummary(aggregate).contains("15.99 EiB–16 EiB  ·  Rows covered  2/2"));
     }
 
     @Test

@@ -187,16 +187,19 @@ public final class ConvertAv1 {
             costs.begin(Step.VALIDATING);
             try (SourceStaging staging = workspace.openAnalysis(source)) {
                 costs.attach(staging);
-                Duration duration = verifier.validateSource(source, staging.directory(), audioMode, treatment);
+                var inspected = verifier.prepareAnalysis(source, staging.directory(), audioMode, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(source, staging.directory()));
                 costs.begin(Step.SAMPLING);
-                Selection selection = chooseSetting(source, duration, staging, target, NO_OBSERVER,
+                Selection selection = chooseSetting(source, inspected.duration(), staging, target, NO_OBSERVER,
                         canReuse(staging, status), recipe);
+                var sample = selection.sample();
+                boolean reachesTarget = sample.score().compareTo(target.minimumScore()) >= 0;
+                MkvSizeEstimate mkv = reachesTarget ? inspected.estimateMkvSize(sample)
+                        : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
                 staging.checkSource();
                 costs.finish();
-                var sample = selection.sample();
                 return new Av1Analysis(CRF_SETTINGS.get(selection.index()), sample.score(), sample.estimatedVideoBytes(),
-                        sourceBytes, sample.score().compareTo(target.minimumScore()) >= 0, costs.completed());
+                        sourceBytes, reachesTarget, costs.completed(), mkv);
             }
         } catch (InterruptedIOException failure) {
             if (Thread.interrupted()) {

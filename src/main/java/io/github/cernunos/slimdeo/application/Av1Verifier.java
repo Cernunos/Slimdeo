@@ -50,6 +50,11 @@ public interface Av1Verifier {
         return prepareSource(source, workDirectory, audioMode, reuseInspections);
     }
 
+    default PreparedSource prepareAnalysis(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment)
+            throws IOException, InterruptedException {
+        return prepareSource(source, workDirectory, audioMode, false, treatment);
+    }
+
     private PreparedSource inspectSource(Path source, Path workDirectory, AudioMode audioMode)
             throws IOException, InterruptedException {
         Duration duration = validateSource(source, workDirectory, audioMode);
@@ -72,6 +77,10 @@ public interface Av1Verifier {
         /** The number of video frames actually decoded during source validation. */
         default OptionalLong frameCount() {
             return OptionalLong.empty();
+        }
+
+        default MkvSizeEstimate estimateMkvSize(Av1Encoder.Sample sample) throws InterruptedException {
+            return MkvSizeEstimate.Unavailable.MEASUREMENT_UNAVAILABLE;
         }
 
         PublicationEvidence verify(Path candidate) throws IOException, InterruptedException;

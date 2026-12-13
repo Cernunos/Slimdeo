@@ -164,8 +164,11 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                         .divide(BigDecimal.valueOf(sampleMillis * references.size()), 0, RoundingMode.HALF_UP);
                 OptionalLong estimatedBytes = sizeEstimate.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
                         ? OptionalLong.empty() : OptionalLong.of(sizeEstimate.longValueExact());
+                Optional<VideoMkvSample> videoMkvSample = encodedBytes.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0
+                        ? Optional.empty()
+                        : Optional.of(new VideoMkvSample(encodedBytes.longValueExact(), frameCount, references.size()));
                 return new Sample(score, Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount)),
-                        estimatedBytes);
+                        estimatedBytes, videoMkvSample);
             }
         }
 
