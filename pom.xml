@@ -9,7 +9,6 @@
   <version>0.1.7-SNAPSHOT</version>
     <name>Slimdeo</name>
     <description>Desktop video compression with quality verification for Windows and Linux.</description>
-    <url>https://github.com/Cernunos/Slimdeo</url>
 
     <licenses>
         <license>

@@ -466,8 +466,8 @@ def record_environment(desktop, windows_arm=False):
         lines.append(host)
     if windows_arm:
         lines.append("Windows 11 Arm. Exact Windows x64 package tested with emulation.")
-    if os.environ.get("GITHUB_SHA"):
-        lines.append(f"Workflow commit: {os.environ['GITHUB_SHA']}")
+    if revision := os.environ.get("SLIMDEO_SOURCE_REVISION"):
+        lines.append(f"Source revision: {revision}")
     return lines
 
 
