@@ -104,7 +104,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         decodeFrameReport(source, workDirectory, frameReport);
         var timing = FfmpegFrameTiming.inspect(source, frameReport, tracks, display);
         FfmpegTextSubtitles.requireWithin(subtitles, timing.origin(), timing.duration());
-        return new SourceInspection(tracks, frameReport, timing.duration(), timing.frames(), subtitles, display, timing.variable());
+        return new SourceInspection(tracks, frameReport, timing.duration(), timing.frames(), subtitles, display, timing.quickTimeTimeline());
     }
 
     private static void requireSourceStreams(Tracks tracks, Path workDirectory, AudioMode requestedAudio,
@@ -177,9 +177,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()
                 : decodeFrameReport(source, workDirectory, workDirectory.resolve("source-frames.xml"));
-        var variable = sourceTimeline(source, originalFrames, original, display, inspection);
+        var quickTimeTimeline = sourceTimeline(source, originalFrames, original, display, inspection);
         var frames = comparePresentation(originalFrames, candidate, workDirectory, original, convertedVideo, lutApplied,
-                display, variable);
+                display, quickTimeTimeline);
         if (frames instanceof FrameMismatch mismatch) {
             return rejected(sourceBytes, candidateBytes, mismatch.check());
         }
@@ -200,7 +200,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
 
         var report = measureVideo(source, candidate, workDirectory, originalVideo, alignment, treatment, progress,
-                display, variable);
+                display, quickTimeTimeline);
         var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
         for (MediaCheck check : MediaCheck.values()) {
             if (check != MediaCheck.AUDIO_COPY) {
@@ -217,16 +217,16 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                                                                    Optional<SourceInspection> inspection)
             throws IOException, InterruptedException {
         if (inspection.isPresent()) {
-            return inspection.orElseThrow().variable();
+            return inspection.orElseThrow().quickTimeTimeline();
         }
-        return display.isPresent() ? FfmpegFrameTiming.inspect(source, report, tracks, display).variable() : Optional.empty();
+        return display.isPresent() ? FfmpegFrameTiming.inspect(source, report, tracks, display).quickTimeTimeline() : Optional.empty();
     }
 
     private static VmafScorer.Report measureVideo(Path source, Path candidate, Path directory, Row original,
                                                    Alignment alignment, VideoTreatment treatment, LongConsumer progress,
-                                                   Optional<QuickTimeDisplay> display, Optional<QuickTimeVideoTimeline> variable)
+                                                   Optional<QuickTimeDisplay> display, Optional<QuickTimeVideoTimeline> quickTimeTimeline)
             throws IOException, InterruptedException {
-        var period = variable.isEmpty() ? Optional.of(FfmpegFrameTiming.duration(framePeriod(original)))
+        var period = quickTimeTimeline.isEmpty() ? Optional.of(FfmpegFrameTiming.duration(framePeriod(original)))
                 : Optional.<Duration>empty();
         var lut = FfmpegLut.prepare(treatment, directory);
         return VmafScorer.measureFullVideo(source, candidate, directory, MEDIA_TIMEOUT, period,
@@ -273,11 +273,11 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private static FrameComparison comparePresentation(Path originalReport, Path candidate, Path directory, Tracks source,
                                                         Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display,
-                                                        Optional<QuickTimeVideoTimeline> variable)
+                                                        Optional<QuickTimeVideoTimeline> quickTimeTimeline)
             throws IOException, InterruptedException {
-        if (variable.isPresent()) {
-            return compareVariableFrames(originalReport, candidate, directory, source, converted, lutApplied, display,
-                    variable.orElseThrow());
+        if (quickTimeTimeline.isPresent()) {
+            return compareQuickTimeFrames(originalReport, candidate, directory, source, converted, lutApplied, display,
+                    quickTimeTimeline.orElseThrow());
         }
         return compareFrames(originalReport, candidate, directory, source, converted, lutApplied, display);
     }
@@ -339,7 +339,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
     }
 
-    private static FrameComparison compareVariableFrames(Path originalReport, Path candidate, Path directory, Tracks source,
+    private static FrameComparison compareQuickTimeFrames(Path originalReport, Path candidate, Path directory, Tracks source,
                                                           Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display,
                                                           QuickTimeVideoTimeline timeline)
             throws IOException, InterruptedException {
@@ -418,7 +418,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private record SourceInspection(Tracks tracks, Path frames, Duration duration, long frameCount,
                                     Optional<Tx3gTextMetadata.Track> subtitles, Optional<QuickTimeDisplay> display,
-                                    Optional<QuickTimeVideoTimeline> variable) { }
+                                    Optional<QuickTimeVideoTimeline> quickTimeTimeline) { }
 
     private record PreparedMedia(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment,
                                  Duration duration, Optional<SourceInspection> inspection)

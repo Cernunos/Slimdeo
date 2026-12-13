@@ -65,7 +65,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
-        boolean variableClock = variableTimeline(source, display).isPresent();
+        boolean preserveQuickTimeClock = quickTimeTimeline(source, display).isPresent();
         Optional<FfmpegLut> lut = FfmpegLut.prepare(treatment, workDirectory);
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
@@ -76,12 +76,12 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), variableClock);
+                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), preserveQuickTimeClock);
                 references.add(reference);
             }
             var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
             return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat,
-                    display, variableClock);
+                    display, preserveQuickTimeClock);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -111,9 +111,17 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             String id = format.isUhd422() ? "libaom-av1-422-uhd-v1" : "libaom-av1-422-v1";
             return new Recipe(OptionalInt.of(aomSpeed(format)), Optional.of(id));
         }
+        var video = sourcePicture.video();
+        boolean hasQuickTimeDisplay = QuickTimeDisplay.hasDisplayData(video);
         String id = "svt-av1-420-lp" + format.encodingParallelism()
                 + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "")
-                + (QuickTimeDisplay.hasDisplayData(sourcePicture.video()) ? "-quicktime-display-v2" : "-v1");
+                + (hasQuickTimeDisplay ? "-quicktime-display-v2" : "-v1");
+        if (hasQuickTimeDisplay && "1/600".equals(video.field("time_base"))) {
+            var display = QuickTimeDisplay.inspectSource(source, workDirectory, video, VideoTreatment.PRESERVE);
+            if (quickTimeTimeline(source, display).filter(QuickTimeVideoTimeline::fractionalCadence).isPresent()) {
+                return new Recipe(preset(), Optional.of(id + "-fractional")).withAdditionalCrf(12);
+            }
+        }
         return new Recipe(preset(), Optional.of(id));
     }
 
@@ -131,7 +139,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format,
-                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean variableClock)
+                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean preserveQuickTimeClock)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
@@ -142,7 +150,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         command.addAll(List.of("-i", source.toAbsolutePath().toString(), "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough"));
-        if (variableClock) {
+        if (preserveQuickTimeClock) {
             command.addAll(List.of("-enc_time_base:v", "demux"));
         }
         addPictureOptions(command, format, lut);
@@ -152,7 +160,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
                                       long sampleMillis, FfmpegPictureFormat format,
-                                      Optional<QuickTimeDisplay> display, boolean variableClock) implements PreparedSamples {
+                                      Optional<QuickTimeDisplay> display, boolean preserveQuickTimeClock) implements PreparedSamples {
         @Override
         public Sample measure(int crf) throws IOException, InterruptedException {
             Path workDirectory = directory.path().getParent();
@@ -163,7 +171,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
                     encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false,
-                            variableClock, null);
+                            preserveQuickTimeClock, null);
                     var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT, format, display);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
@@ -173,7 +181,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 }
                 BigDecimal score = weightedScore.divide(BigDecimal.valueOf(frameCount), MathContext.DECIMAL128);
                 var measurement = Optional.of(VmafScorer.observed(score, Coverage.EXCERPTS, frameCount));
-                if (variableClock) {
+                if (preserveQuickTimeClock) {
                     return new Sample(score, measurement, OptionalLong.empty());
                 }
                 BigDecimal sizeEstimate = encodedBytes.multiply(BigDecimal.valueOf(sourceMillis))
@@ -232,7 +240,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var format = sourcePicture.picture();
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
         if (display.isPresent()) {
-            var terminal = variableTimeline(source, display).map(FfmpegAv1Encoder::terminal);
+            var terminal = quickTimeTimeline(source, display).map(FfmpegAv1Encoder::terminal);
             FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), display.orElseThrow(), audioMode, ENCODE_TIMEOUT, terminal,
                     intermediate -> encodeRaster(source, intermediate, crf, format, encodedFrames));
             return;
@@ -242,7 +250,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         encode(source, candidate, crf, audioMode, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
     }
 
-    private static Optional<QuickTimeVideoTimeline> variableTimeline(Path source, Optional<QuickTimeDisplay> display)
+    private static Optional<QuickTimeVideoTimeline> quickTimeTimeline(Path source, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
         return display.isEmpty() ? Optional.empty() : QuickTimeVideoTimeline.inspect(source, display.orElseThrow());
     }

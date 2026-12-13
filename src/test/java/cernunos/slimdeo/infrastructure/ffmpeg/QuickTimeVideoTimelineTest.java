@@ -66,6 +66,72 @@ class QuickTimeVideoTimelineTest {
     }
 
     @Test
+    void provesFractionalCadenceWithEvenTiesAndReorderedDecodeDurations() throws Exception {
+        int[] decode = fractionalDurations(92, 23, 72);
+        int[] compositionOffsets = new int[decode.length];
+        compositionOffsets[23] = 21;
+        compositionOffsets[24] = -21;
+        compositionOffsets[71] = 20;
+        compositionOffsets[72] = -20;
+        var source = movie(decode, offsets(0, compositionOffsets), composition(21, -21, 21, 0, 1842), edit(1842, 0));
+        var timeline = QuickTimeVideoTimeline.inspect(source, DISPLAY).orElseThrow();
+
+        assertTrue(timeline.fractionalCadence());
+        assertEquals(92, timeline.frames().size());
+        assertEquals(new Frame(460, 21, 20), timeline.frames().get(23));
+        assertEquals(new Frame(481, 20, 21), timeline.frames().get(24));
+        assertEquals(new Frame(1421, 20, 21), timeline.frames().get(71));
+        assertEquals(new Frame(1441, 21, 20), timeline.frames().get(72));
+        assertEquals(new Frame(1822, 20, 20), timeline.frames().getLast());
+    }
+
+    @Test
+    void leavesOtherConstantRatesAndUnprovenDecodeCadencesOnTheHistoricalPath() throws Exception {
+        int[] alternating = {20, 21, 20, 21, 20, 21, 20, 21};
+        assertTrue(QuickTimeVideoTimeline.inspect(movie(alternating, ABSENT, ABSENT, ABSENT), DISPLAY).isEmpty());
+        var drifts = movie(fractionalDurations(92, 23, 25), ABSENT, ABSENT, ABSENT);
+        assertTrue(QuickTimeVideoTimeline.inspect(drifts, DISPLAY).isEmpty());
+        var oddTies = movie(fractionalDurations(142, 23, 73, 122), ABSENT, ABSENT, ABSENT);
+        assertTrue(QuickTimeVideoTimeline.inspect(oddTies, DISPLAY).isEmpty());
+    }
+
+    @Test
+    void provesThePresentationSeparatelyFromTheDecodeCadence() throws Exception {
+        int[] decode = fractionalDurations(92, 23, 72);
+        int[] compositionOffsets = new int[decode.length];
+        // Move the long presentation interval from image 23 to image 36, keeping both edits and DTS intact.
+        Arrays.fill(compositionOffsets, 24, 37, -1);
+        assertRefused(movie(decode, offsets(1, compositionOffsets), ABSENT, edit(1842, 0)),
+                Reason.UNSUPPORTED_FRAME_TIMING);
+    }
+
+    @Test
+    void requiresTheSamePhaseForIndividuallyPlausibleDecodeAndPresentationIntervals() throws Exception {
+        int[] decode = fractionalDurations(92, 23, 72);
+        int[] compositionOffsets = new int[decode.length];
+        // The shifted boundaries admit a presentation phase of +0.01 tick, but DTS requires +0.04.
+        compositionOffsets[24] = -1;
+        compositionOffsets[73] = -1;
+        compositionOffsets[74] = -1;
+        assertRefused(movie(decode, offsets(1, compositionOffsets), ABSENT, edit(1842, 0)),
+                Reason.UNSUPPORTED_FRAME_TIMING);
+    }
+
+    @Test
+    void provesTheTerminalDurationAndRejectsAPartialFractionalEdit() throws Exception {
+        int[] decode = fractionalDurations(74, 23, 72);
+        var valid = movie(decode, ABSENT, ABSENT, edit(1482, 0));
+        assertTrue(QuickTimeVideoTimeline.inspect(valid, DISPLAY).orElseThrow().fractionalCadence());
+        int[] terminalSwap = new int[decode.length];
+        terminalSwap[72] = 21;
+        terminalSwap[73] = -21;
+        assertRefused(movie(decode, offsets(1, terminalSwap), ABSENT, edit(1483, 0)),
+                Reason.UNSUPPORTED_FRAME_TIMING);
+        assertRefused(movie(decode, ABSENT, ABSENT, edit(1481, 0)),
+                Reason.QUICKTIME_VIDEO_TIMELINE_EDIT);
+    }
+
+    @Test
     void appliesTheSampleBudgetOnlyWhenBuildingAVariableTimeline() throws Exception {
         int overBudget = 100_001;
         byte[] sizes = atom("stsz", ints(0, 128, overBudget));
@@ -129,6 +195,15 @@ class QuickTimeVideoTimelineTest {
     private static void assertRefused(Path source, Reason reason) {
         var refusal = assertThrows(UnsupportedSourceException.class, () -> QuickTimeVideoTimeline.inspect(source, DISPLAY));
         assertEquals(reason, refusal.reason());
+    }
+
+    private static int[] fractionalDurations(int frameCount, int... longIntervals) {
+        var durations = new int[frameCount];
+        Arrays.fill(durations, 20);
+        for (int index : longIntervals) {
+            durations[index] = 21;
+        }
+        return durations;
     }
 
     private Path movie(int[] durations, byte[] ctts, byte[] cslg, byte[] edit) throws IOException {

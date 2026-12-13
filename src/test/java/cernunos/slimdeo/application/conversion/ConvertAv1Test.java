@@ -130,6 +130,31 @@ class ConvertAv1Test {
     }
 
     @Test
+    void appliesTheRecipeFallbackToAnalysisAndIntegralVerification() throws Exception {
+        var fixture = new Fixture();
+        fixture.recipe = fixture.recipe.withAdditionalCrf(12);
+        fixture.defaultSampleScore = new BigDecimal("94.88");
+        fixture.sampleScores.put(12, new BigDecimal("95.23"));
+        var analyzer = fixture.converter();
+
+        var analysis = analyzer.analyze(SOURCE, 1_000, 95, AudioMode.COPY, fixture.toolStatus);
+
+        assertTrue(analysis.reachesSampleTarget());
+        assertEquals(12, analysis.crf());
+        assertEquals(List.of(38, 32, 26, 20, 14, 12), fixture.sampledCrfs);
+        fixture.sampleScores.put(14, new BigDecimal("95.01"));
+        fixture.evidence.add(evidence("94.88", 800, Coverage.FULL_FILE));
+        fixture.evidence.add(evidence("95.23", 900, Coverage.FULL_FILE));
+
+        var result = fixture.converter().convert(SOURCE, DESTINATION, step -> { });
+
+        assertTrue(result.published());
+        assertEquals(12, result.crf());
+        assertEquals(List.of(14, 12), fixture.encodedCrfs);
+        assertEquals(List.of(fixture.candidates.getFirst()), fixture.discardedCandidates);
+    }
+
+    @Test
     void retriesExcessiveChromaDifferencesWithoutPublishingEitherRefusedCandidate() throws Exception {
         var fixture = new Fixture();
         fixture.sampleScores.put(38, BigDecimal.valueOf(90));
@@ -502,6 +527,7 @@ class ConvertAv1Test {
         private final List<Path> candidates = new ArrayList<>();
         private final List<Path> discardedCandidates = new ArrayList<>();
         private final ArrayDeque<PublicationEvidence> evidence = new ArrayDeque<>();
+        private Av1Encoder.Recipe recipe = new Av1Encoder.Recipe(OptionalInt.of(8), Optional.of("test-av1-v1"));
         private EncodingToolStatus toolStatus =
                 new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         private IOException toolCheckFailure;
@@ -558,7 +584,7 @@ class ConvertAv1Test {
 
         @Override
         public Av1Encoder.Recipe recipe(Path source, Path directory) {
-            return new Av1Encoder.Recipe(preset(), Optional.of("test-av1-v1"));
+            return recipe;
         }
 
         @Override

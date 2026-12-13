@@ -124,3 +124,9 @@ Le MOV décompressé fait 39 928 octets. Son SHA-256 est `05afa1e6784c875986ea89
 Le test reproduit la perte de durée dans un MP4 AV1 intermédiaire ordinaire. Il compare ensuite chaque début, durée et fin dans le MKV du parcours normal. Un nouveau remux décale le dernier PTS de 1 ms et allonge aussi sa durée de 1 ms. L’écart cumulé de 2 ms sur sa fin doit entraîner un refus avant la mesure VMAF.
 
 Les variantes défavorables gardent les mêmes données vidéo. Deux tables `ctts` placent la deuxième image sur le PTS de la troisième ou au-delà, et une dernière durée nulle exerce le contrôle des durées. Le témoin quasi constant utilise deux durées de 31 ticks et 22 durées de 30 ticks. Son horloge reste à 600 ticks/s. La recette Linux d’annulation interrompt le remux de la mire variable et reprend la même ligne avec les fichiers protégés intacts.
+
+## Fixture QuickTime à cadence fractionnaire de 29,97 images/s
+
+La ressource `quicktime-fractional.mov.gz.b64` reprend la mire de recadrage avec 92 images et une horloge vidéo et film de 600 ticks/s. Pour la régénérer, reprends la commande ci-dessus avec `rate=30000/1001`, `-t 3.07` et ajoute `-movie_timescale 600`. Le reste du signal reste identique. Dans le script Python, écris la ressource `quicktime-fractional.mov.gz.b64` avec `sequence=0`. La taille du MOV décompressé est de 128 458 octets et son SHA-256 est `647d6b55b1943f841fe026aee2c95c04800589805c1717cbb176e5b059a50e20`.
+
+Le test reprend les données et le calendrier audio et `mebx` de cette ressource. Il place les intervalles de 21 ticks aux indices 23 et 72 pour exercer les deux arrondis au pair. La variante de dérive place ces deux intervalles l’un après l’autre avec la même durée totale. Les autres variantes doublent un PTS, retirent la durée terminale ou raccourcissent l’édition vidéo. Les recettes de remplacement de source et de reprise après annulation exercent aussi ce profil.

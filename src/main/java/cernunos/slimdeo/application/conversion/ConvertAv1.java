@@ -56,7 +56,6 @@ public final class ConvertAv1 {
 
     private static final Observer NO_OBSERVER = new Observer() { };
     private static final QualityTarget DEFAULT_TARGET = QualityTarget.VMAF_95;
-    private static final List<Integer> CRF_SETTINGS = List.of(38, 32, 26, 20, 14);
 
     private final Av1Encoder encoder;
     private final Av1Verifier verifier;
@@ -198,7 +197,7 @@ public final class ConvertAv1 {
                         : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
                 staging.checkSource();
                 costs.finish();
-                return Av1Analysis.fromSample(CRF_SETTINGS.get(selection.index()), sample, sourceBytes, reachesTarget,
+                return Av1Analysis.fromSample(recipe.encoding().crfSettings().get(selection.index()), sample, sourceBytes, reachesTarget,
                         costs.completed(), mkv, inspected, selection.preparedBytes());
             }
         } catch (InterruptedIOException failure) {
@@ -242,10 +241,11 @@ public final class ConvertAv1 {
                                     Observer observer, boolean prepareReferences, MediaRecipe recipe, boolean measurePreparation)
             throws IOException, InterruptedException {
         long firstStarted = System.nanoTime();
+        var settings = recipe.encoding().crfSettings();
         try (var prepared = prepareSamples(source, duration, staging, observer, prepareReferences, firstStarted, recipe)) {
-            for (int index = 0; index < CRF_SETTINGS.size(); index++) {
+            for (int index = 0; index < settings.size(); index++) {
                 checkCancelled();
-                int crf = CRF_SETTINGS.get(index);
+                int crf = settings.get(index);
                 long start = index == 0 ? firstStarted : System.nanoTime();
                 Av1Encoder.Sample sample;
                 try {
@@ -261,7 +261,7 @@ public final class ConvertAv1 {
                         passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
                         Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                         Map.of(), recipe.encoding().id()));
-                if (passes || index == CRF_SETTINGS.size() - 1) {
+                if (passes || index == settings.size() - 1) {
                     return new Selection(index, sample, measurePreparation ? staging.temporaryBytes() : OptionalLong.empty());
                 }
             }
@@ -279,7 +279,7 @@ public final class ConvertAv1 {
             staging.checkSourceIdentity();
             return encoder.prepareSamples(source, duration, staging.directory(), recipe.treatment());
         } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.EXCERPTS, CRF_SETTINGS.getFirst(), recipe.encoding(), started,
+            observeFailure(observer, Coverage.EXCERPTS, recipe.encoding().crfSettings().getFirst(), recipe.encoding(), started,
                     "SAMPLING_ERROR", failure);
             throw failure;
         }
@@ -295,9 +295,9 @@ public final class ConvertAv1 {
                                                   QualityTarget target, MediaRecipe recipe, Consumer<Progress> progress,
                                                   Observer observer, Av1Verifier.PreparedSource inspected, StageCosts costs)
             throws IOException, InterruptedException {
-        int index = firstSetting;
-        while (true) {
-            int crf = CRF_SETTINGS.get(index);
+        var settings = recipe.encoding().crfSettings();
+        for (int index = firstSetting; ; index++) {
+            int crf = settings.get(index);
             Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
             int attempt = index - firstSetting + 1;
             var encoding = Progress.attempt(ConversionStage.ENCODING, attempt);
@@ -331,9 +331,8 @@ public final class ConvertAv1 {
                     evidence.mediaChecks(), recipe.encoding().id(), evidence.expectedFrameCount(), evidence.chroma()));
 
             if ((decision == PublicationDecision.BELOW_QUALITY_TARGET
-                    || decision == PublicationDecision.CHROMA_BELOW_THRESHOLD) && index + 1 < CRF_SETTINGS.size()) {
+                    || decision == PublicationDecision.CHROMA_BELOW_THRESHOLD) && index + 1 < settings.size()) {
                 staging.discard(candidate);
-                index++;
                 continue;
             }
             if (eligible) {

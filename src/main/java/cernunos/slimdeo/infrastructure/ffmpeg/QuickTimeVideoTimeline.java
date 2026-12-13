@@ -16,7 +16,7 @@ import static cernunos.slimdeo.application.conversion.UnsupportedSourceException
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS;
 
 /** Video presentation times established from the original QuickTime sample tables. */
-record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
+record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, boolean fractionalCadence) {
     QuickTimeVideoTimeline {
         frames = List.copyOf(frames);
     }
@@ -28,7 +28,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
         if (display == null) {
             return Optional.empty();
         }
-        var tables = QuickTimeVideoTables.readVariable(source);
+        var tables = QuickTimeVideoTables.read(source);
         return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow());
     }
 
@@ -46,8 +46,9 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
         for (long decodeDuration : tables.durations()) {
             largestDecodeInterval = Math.max(largestDecodeInterval, decodeDuration);
         }
-        var presentation = presentationOrder(frames, largestDecodeInterval);
-        return presentation.map(intervals -> new QuickTimeVideoTimeline(tables.mediaClock(), 0, intervals));
+        var presentation = presentationOrder(frames, largestDecodeInterval, tables);
+        return presentation.map(intervals -> new QuickTimeVideoTimeline(tables.mediaClock(), 0, intervals,
+                tables.fractionalPhase().isPresent()));
     }
 
     private static List<Frame> decodeOrder(QuickTimeVideoTables tables) throws IOException, InterruptedException {
@@ -83,7 +84,8 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
         }
     }
 
-    private static Optional<List<Frame>> presentationOrder(List<Frame> frames, long maxDecodeInterval)
+    private static Optional<List<Frame>> presentationOrder(List<Frame> frames, long maxDecodeInterval,
+                                                            QuickTimeVideoTables tables)
             throws IOException, InterruptedException {
         var intervals = new ArrayList<Frame>(frames.size());
         long start = frames.getFirst().pts();
@@ -98,6 +100,10 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames) {
             intervals.add(new Frame(frame.pts() - start, duration, frame.declaredDuration()));
             minimum = Math.min(minimum, duration);
             maximum = Math.max(maximum, duration);
+        }
+        if (tables.fractionalPhase().isPresent()) {
+            QuickTimeFractionalCadence.requirePresentation(tables.fractionalPhase().orElseThrow(), intervals);
+            return Optional.of(intervals);
         }
         return maximum - minimum > 1 ? Optional.of(intervals) : Optional.empty();
     }
