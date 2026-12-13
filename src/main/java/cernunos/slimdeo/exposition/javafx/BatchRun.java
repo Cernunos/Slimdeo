@@ -11,9 +11,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRunControl;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.BatchRunControl;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.domain.batch.BatchPlan;
 
 /** Transmet les événements du worker à JavaFX à chaque rafraîchissement. */
 final class BatchRun {

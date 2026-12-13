@@ -21,9 +21,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import cernunos.slimdeo.application.ConversionFailure;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Preserves camera data that has no native Matroska track as a checked archival attachment. */

@@ -4,9 +4,9 @@ package cernunos.slimdeo.exposition.javafx;
 
 import java.util.EnumMap;
 import java.util.Map;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 
 /** Counts recorded decisions and sums the measured savings of outputs confirmed to be present. */
 record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs, double savedBytes) {

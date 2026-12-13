@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchPlan.Problem;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
-import cernunos.slimdeo.application.StoredBatch;
-import cernunos.slimdeo.application.StoredRow;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.batch.StoredBatch;
+import cernunos.slimdeo.application.batch.StoredRow;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import cernunos.slimdeo.infrastructure.files.LocalBatchStore;

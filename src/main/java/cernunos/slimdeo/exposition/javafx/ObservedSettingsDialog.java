@@ -22,10 +22,10 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
-import cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
-import cernunos.slimdeo.application.AttemptHistory.Report;
-import cernunos.slimdeo.application.AttemptHistory.Snapshot;
-import cernunos.slimdeo.application.AttemptHistory.Summary;
+import cernunos.slimdeo.application.history.AttemptHistory.RecipeGroup;
+import cernunos.slimdeo.application.history.AttemptHistory.Report;
+import cernunos.slimdeo.application.history.AttemptHistory.Snapshot;
+import cernunos.slimdeo.application.history.AttemptHistory.Summary;
 
 /** Displays local observations without changing the saved batch or its settings. */
 final class ObservedSettingsDialog {
@@ -83,7 +83,7 @@ final class ObservedSettingsDialog {
 
         var pane = dialog.getDialogPane();
         pane.setId("observed-settings");
-        pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
+        pane.getStylesheets().add(ObservedSettingsDialog.class.getResource("/slimdeo.css").toExternalForm());
         pane.setMinWidth(670);
         pane.setPrefWidth(Math.clamp(owner.getWidth() - 70, 690, 950));
         pane.setContent(new VBox(12, targetRow, scope, table, details, feedback));

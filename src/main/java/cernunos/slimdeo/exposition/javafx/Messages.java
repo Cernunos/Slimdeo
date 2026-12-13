@@ -20,37 +20,36 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.ResourceBundle;
-import cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
-import cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
-import cernunos.slimdeo.application.AttemptHistory.Report;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1Analysis;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchActionException;
-import cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue;
-import cernunos.slimdeo.application.BatchHistory;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.ConversionFailure;
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConvertAv1.Step;
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.EncodingToolStatus;
-import cernunos.slimdeo.application.FolderCollectionException;
-import cernunos.slimdeo.application.MkvSizeEstimate;
-import cernunos.slimdeo.application.PassageReport;
-import cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
-import cernunos.slimdeo.application.StageCost;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.VideoInfo;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.application.VideoInfo.Details;
-import cernunos.slimdeo.application.VideoInfo.Track;
-import cernunos.slimdeo.application.VideoInspectionException;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
+import cernunos.slimdeo.application.batch.BatchActionException;
+import cernunos.slimdeo.application.batch.BatchHistory;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.collections.FolderCollectionException;
+import cernunos.slimdeo.application.conversion.Av1Analysis;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
+import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
+import cernunos.slimdeo.application.history.AttemptHistory.RecipeGroup;
+import cernunos.slimdeo.application.history.AttemptHistory.Report;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.inspection.VideoInfo.Details;
+import cernunos.slimdeo.application.inspection.VideoInfo.Track;
+import cernunos.slimdeo.application.inspection.VideoInspectionException;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
 final class Messages {
@@ -576,7 +575,7 @@ final class Messages {
             lines.add(text(smaller && meetsTarget ? "conversion.result.publishedQualified" : "conversion.result.published"));
         } else {
             lines.add(format("conversion.result.rejected", rejectionReason(result, rejection, sizesKnown)));
-            lines.add(conversionStep(Step.VERIFYING));
+            lines.add(conversionStep(ConversionStage.VERIFYING));
         }
         lines.add("");
         lines.add(format("conversion.result.sizes", resultFileSize(result.sourceBytes()),
@@ -742,7 +741,7 @@ final class Messages {
         return withDiagnostic(text("conversion.error.unexpected"), error);
     }
 
-    private String conversionStep(Step step) {
+    private String conversionStep(ConversionStage step) {
         return format("conversion.result.step", text("cost.step." + step.name()));
     }
 

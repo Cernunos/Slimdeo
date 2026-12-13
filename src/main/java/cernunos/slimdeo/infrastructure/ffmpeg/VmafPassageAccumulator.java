@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.Duration;
 import java.util.ArrayDeque;
-import cernunos.slimdeo.domain.PassageQuality;
+import cernunos.slimdeo.domain.quality.PassageQuality;
 
 /**
  * Collects the first minimum-mean, frame-aligned window closest to one second and

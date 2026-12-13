@@ -10,10 +10,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.FolderCollection;
-import cernunos.slimdeo.application.FolderCollectionException;
-import cernunos.slimdeo.application.FolderCollections;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.collections.FolderCollection;
+import cernunos.slimdeo.application.collections.FolderCollectionException;
+import cernunos.slimdeo.application.collections.FolderCollections;
 
 /** Persists collection definitions as one document under the local state lock. */
 public final class LocalFolderCollections implements FolderCollections {
@@ -24,7 +24,7 @@ public final class LocalFolderCollections implements FolderCollections {
     private final Path directory;
 
     public LocalFolderCollections(Optional<Path> stateDirectory) {
-        directory = stateDirectory.orElseGet(LocalBatchStore::defaultDirectory);
+        directory = stateDirectory.orElseGet(LocalStateFiles::defaultDirectory);
     }
 
     @Override

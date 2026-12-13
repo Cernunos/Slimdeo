@@ -2,8 +2,8 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;

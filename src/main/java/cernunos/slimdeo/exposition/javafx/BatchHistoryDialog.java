@@ -38,12 +38,12 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
-import cernunos.slimdeo.application.BatchHistory.Entry;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.DurableAv1Batch;
-import cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.PassagePreview;
+import cernunos.slimdeo.application.batch.BatchHistory.Entry;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.RetryDraft;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.conversion.PassagePreview;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
 
 /** Browses archived reports without replacing the active batch or an unsaved draft. */
 final class BatchHistoryDialog {
@@ -96,7 +96,7 @@ final class BatchHistoryDialog {
         var pane = dialog.getDialogPane();
         pane.setId("batch-history");
         pane.getStyleClass().add("slimdeo");
-        pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
+        pane.getStylesheets().add(BatchHistoryDialog.class.getResource("/slimdeo.css").toExternalForm());
         pane.setPrefSize(Math.clamp(owner.getWidth() - 32, 690, 920), Math.clamp(owner.getHeight() - 54, 530, 700));
         pane.setContent(new VBox(10, screen, status));
         VBox.setVgrow(screen, Priority.ALWAYS);

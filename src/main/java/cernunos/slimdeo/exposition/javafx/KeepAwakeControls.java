@@ -6,7 +6,7 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.Region;
-import cernunos.slimdeo.application.KeepAwake;
+import cernunos.slimdeo.application.power.KeepAwake;
 
 /** Allows opting in before work and reports the state of the request beside progress. */
 final class KeepAwakeControls {

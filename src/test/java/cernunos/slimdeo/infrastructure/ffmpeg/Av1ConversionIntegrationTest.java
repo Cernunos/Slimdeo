@@ -17,37 +17,37 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import cernunos.slimdeo.application.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.Av1Encoder;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue;
-import cernunos.slimdeo.application.BatchFiles.ScanProgress;
-import cernunos.slimdeo.application.BatchPlan.Problem;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.ConversionFailure;
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConvertAv1;
-import cernunos.slimdeo.application.ConvertAv1.Step;
-import cernunos.slimdeo.application.ConvertAv1Batch;
-import cernunos.slimdeo.application.DurableAv1Batch;
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.MkvSizeEstimate;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.StageCost;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.domain.PublicationDecision;
-import cernunos.slimdeo.domain.PublicationPolicy;
-import cernunos.slimdeo.domain.QualityTarget;
-import cernunos.slimdeo.domain.VmafMeasurement.Coverage;
-import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
-import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
-import cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.Av1Encoder;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
+import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
+import cernunos.slimdeo.application.files.BatchFiles.ScanProgress;
+import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.quality.PublicationDecision;
+import cernunos.slimdeo.domain.quality.PublicationPolicy;
+import cernunos.slimdeo.domain.quality.QualityTarget;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
@@ -118,7 +118,7 @@ class Av1ConversionIntegrationTest {
 
         assertEquals(State.FAILED, restored.state());
         var failure = assertInstanceOf(ConversionFailure.class, restored.error().orElseThrow());
-        assertEquals(Step.ENCODING, failure.step());
+        assertEquals(ConversionStage.ENCODING, failure.step());
         assertEquals(ConversionFailure.Reason.TIMEOUT, failure.reason());
         assertNull(failure.getCause());
         assertFalse(Files.exists(directory.resolve("source-av1.mkv")));
@@ -153,7 +153,7 @@ class Av1ConversionIntegrationTest {
         assertEquals(sourceBytes.length, analysis.sourceBytes());
         assertTrue(analysis.reachesSampleTarget());
         assertTrue(analysis.estimatedVideoBytes().orElseThrow() > 0);
-        assertEquals(List.of(Step.VALIDATING, Step.SAMPLING), analysis.costs().stream().map(StageCost::step).toList());
+        assertEquals(List.of(ConversionStage.VALIDATING, ConversionStage.SAMPLING), analysis.costs().stream().map(StageCost::step).toList());
         assertTrue(analysis.costs().stream().allMatch(cost -> !cost.elapsed().isZero()
                 && cost.observedTemporaryBytes().orElseThrow() > 0));
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
@@ -240,11 +240,11 @@ class Av1ConversionIntegrationTest {
         assertTrue(report.published());
         assertTrue(report.candidateBytes() < sourceBytes.length);
         assertTrue(report.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
-        assertEquals(List.of(Step.VALIDATING, Step.SAMPLING, Step.ENCODING, Step.VERIFYING, Step.PUBLISHING),
+        assertEquals(List.of(ConversionStage.VALIDATING, ConversionStage.SAMPLING, ConversionStage.ENCODING, ConversionStage.VERIFYING, ConversionStage.PUBLISHING),
                 report.costs().stream().map(StageCost::step).toList());
         assertTrue(report.costs().stream().allMatch(cost -> !cost.elapsed().isZero()
                 && cost.observedTemporaryBytes().orElseThrow() >= 0));
-        for (Step step : List.of(Step.ENCODING, Step.VERIFYING)) {
+        for (ConversionStage step : List.of(ConversionStage.ENCODING, ConversionStage.VERIFYING)) {
             var measured = updates.stream().filter(update -> update.step().orElse(null) == step
                     && update.progress().isPresent()).toList();
             assertFalse(measured.isEmpty());
@@ -308,7 +308,7 @@ class Av1ConversionIntegrationTest {
         new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files).run(plan, 97, update -> {
             Path source = plan.entries().get(update.index()).source();
             if (source.equals(collisionSource)
-                    && update.step().filter(step -> step == ConvertAv1.Step.PUBLISHING).isPresent()) {
+                    && update.step().filter(step -> step == ConversionStage.PUBLISHING).isPresent()) {
                 try {
                     Files.write(conflictingOutput, existingBytes, StandardOpenOption.CREATE_NEW);
                 } catch (IOException error) {
@@ -387,7 +387,7 @@ class Av1ConversionIntegrationTest {
 
         assertThrows(FileAlreadyExistsException.class,
                 () -> conversion(new FfmpegAv1Encoder()).convert(source, destination, target, step -> {
-                    if (step == ConvertAv1.Step.PUBLISHING) {
+                    if (step == ConversionStage.PUBLISHING) {
                         try {
                             Files.write(destination, existingBytes, StandardOpenOption.CREATE_NEW);
                         } catch (IOException error) {

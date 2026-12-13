@@ -31,14 +31,15 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.BatchFiles;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.BatchRequest.RowOptions;
-import cernunos.slimdeo.application.RowOptionsEdit;
-import cernunos.slimdeo.application.RowOptionsEdit.FieldEdit;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRequest.RowOptions;
+import cernunos.slimdeo.application.batch.RowOptionsEdit;
+import cernunos.slimdeo.application.batch.RowOptionsEdit.FieldEdit;
+import cernunos.slimdeo.application.conversion.SelectLut;
+import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 final class RowOptionsDialog {
     private final Stage owner;
@@ -215,7 +216,7 @@ final class RowOptionsDialog {
             var task = new Task<VideoTreatment>() {
                 @Override
                 protected VideoTreatment call() throws Exception {
-                    return VideoTreatment.applyLut(path, files);
+                    return SelectLut.fromFile(path, files);
                 }
             };
             problem.setText("");

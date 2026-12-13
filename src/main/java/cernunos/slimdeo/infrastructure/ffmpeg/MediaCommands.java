@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
-import cernunos.slimdeo.application.ConversionFailure;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.infrastructure.files.WorkspaceMediaCommand;
 
 /** Runs the native media tools directly, with cancellation and bounded diagnostics. */

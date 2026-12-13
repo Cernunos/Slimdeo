@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import cernunos.slimdeo.application.BatchFiles.ScanProgress;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue.Reason;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue.Reason;
+import cernunos.slimdeo.application.files.BatchFiles.ScanProgress;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;

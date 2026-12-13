@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
 

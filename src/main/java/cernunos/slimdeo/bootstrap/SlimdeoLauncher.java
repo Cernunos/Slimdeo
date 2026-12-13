@@ -8,11 +8,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.SelectLut;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.DesktopReports;
 
@@ -49,7 +50,7 @@ public final class SlimdeoLauncher {
         }
         Path report = DesktopReports.requireNew(request.report(), options.stateDirectory());
         var app = DesktopComponents.create(options.stateDirectory());
-        var treatment = request.lut().isPresent() ? VideoTreatment.applyLut(request.lut().orElseThrow(), app.files())
+        var treatment = request.lut().isPresent() ? SelectLut.fromFile(request.lut().orElseThrow(), app.files())
                 : VideoTreatment.PRESERVE;
         var source = app.files().sourceIdentity(request.input())
                 .orElseThrow(() -> new IOException("Qualification source is unavailable"));

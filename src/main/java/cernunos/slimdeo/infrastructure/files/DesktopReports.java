@@ -25,7 +25,7 @@ public final class DesktopReports {
             throw new IOException("Report folder does not exist: " + report.getParent());
         }
         Path parent = report.getParent().toRealPath();
-        Path state = stateDirectory.orElseGet(LocalBatchStore::defaultDirectory).toAbsolutePath().normalize();
+        Path state = stateDirectory.orElseGet(LocalStateFiles::defaultDirectory).toAbsolutePath().normalize();
         if (parent.startsWith(state) || (Files.isDirectory(state) && parent.startsWith(state.toRealPath()))) {
             throw new IOException("Choose a report path outside the Slimdeo state directory");
         }

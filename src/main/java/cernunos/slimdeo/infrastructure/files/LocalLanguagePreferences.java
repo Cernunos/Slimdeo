@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
-import cernunos.slimdeo.application.LanguagePreferences;
+import cernunos.slimdeo.application.desktop.LanguagePreferences;
 
 /** Stores the language with Slimdeo's other local data under the state-directory lock. */
 public final class LocalLanguagePreferences implements LanguagePreferences {
@@ -18,7 +18,7 @@ public final class LocalLanguagePreferences implements LanguagePreferences {
     private final Path directory;
 
     public LocalLanguagePreferences(Optional<Path> stateDirectory) {
-        directory = stateDirectory.orElseGet(LocalBatchStore::defaultDirectory);
+        directory = stateDirectory.orElseGet(LocalStateFiles::defaultDirectory);
     }
 
     @Override

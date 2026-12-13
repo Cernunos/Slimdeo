@@ -7,8 +7,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 
 /** Validates the normalized 3D CUBE dialect and emits the same RGB table in FFmpeg's syntax. */
 final class CubeLut {

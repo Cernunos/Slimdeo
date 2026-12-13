@@ -2,10 +2,8 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,17 +11,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import cernunos.slimdeo.application.AttemptHistory.Journal;
-import cernunos.slimdeo.application.BatchHistory;
-import cernunos.slimdeo.application.BatchStore;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.BatchStoreException.Reason;
-import cernunos.slimdeo.application.PublishedOutputs;
-import cernunos.slimdeo.application.PublishedOutputs.Proof;
-import cernunos.slimdeo.application.StoredAttempt;
-import cernunos.slimdeo.application.StoredBatch;
-import cernunos.slimdeo.application.StoredRow;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.BatchHistory;
+import cernunos.slimdeo.application.batch.BatchStore;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
+import cernunos.slimdeo.application.batch.PublishedOutputs;
+import cernunos.slimdeo.application.batch.PublishedOutputs.Proof;
+import cernunos.slimdeo.application.batch.StoredBatch;
+import cernunos.slimdeo.application.batch.StoredRow;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.history.AttemptHistory.Journal;
+import cernunos.slimdeo.application.history.StoredAttempt;
 
 import static cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_ROW_BYTES;
 import static cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_SNAPSHOT_BYTES;
@@ -35,7 +33,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
     private final Path directory;
 
     public LocalBatchStore() {
-        this(defaultDirectory());
+        this(LocalStateFiles.defaultDirectory());
     }
 
     public LocalBatchStore(Path directory) {
@@ -71,24 +69,6 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
     private static void checkInterrupted() throws InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException("Reading published output proofs was interrupted");
-        }
-    }
-
-    static Path defaultDirectory() {
-        Path home = Path.of(System.getProperty("user.home"));
-        if (File.separatorChar == '\\') {
-            Path local = directoryFromEnvironment("LOCALAPPDATA").orElse(home.resolve("AppData").resolve("Local"));
-            return local.resolve("Slimdeo");
-        }
-        Path state = directoryFromEnvironment("XDG_STATE_HOME").orElse(home.resolve(".local").resolve("state"));
-        return state.resolve("slimdeo");
-    }
-
-    private static Optional<Path> directoryFromEnvironment(String name) {
-        try {
-            return Optional.ofNullable(System.getenv(name)).map(Path::of).filter(Path::isAbsolute);
-        } catch (InvalidPathException invalid) {
-            return Optional.empty();
         }
     }
 
@@ -133,7 +113,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
             var stored = files.read(rowName(snapshot, index), MAX_ROW_BYTES);
             var row = stored.isPresent() ? BatchStateCodec.decodeRow(stored.orElseThrow(), batch.id(), index,
                     batch.rowIds().get(index)) : batch.rows().get(index);
-            requireMatchingRow(batch, index, row);
+            batch.requireCompatibleRow(index, row);
             return row;
         }
 
@@ -202,9 +182,6 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
         public void replace(StoredBatch batch) throws IOException {
             var previous = snapshot();
             var next = new BatchStateCodec.Snapshot(UUID.randomUUID(), batch);
-            for (int index = 0; index < batch.rows().size(); index++) {
-                requireMatchingRow(batch, index, batch.rows().get(index));
-            }
             persist(() -> {
                 boolean keepPrevious = previous.isPresent() && archive.keepsRows(previous.orElseThrow());
                 files.replace(ACTIVE, BatchStateCodec.encodeSnapshot(next), MAX_SNAPSHOT_BYTES);
@@ -229,7 +206,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
         @Override
         public void saveRow(UUID batchId, int index, StoredRow row) throws IOException {
             var snapshot = currentBatch(batchId, index);
-            requireMatchingRow(snapshot.batch(), index, row);
+            snapshot.batch().requireCompatibleRow(index, row);
             persist(() -> files.replace(rowName(snapshot, index),
                     BatchStateCodec.encodeRow(batchId, index, snapshot.batch().rowIds().get(index), row), MAX_ROW_BYTES));
         }
@@ -356,17 +333,6 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
             return snapshot().filter(active -> active.batch().id().equals(id)
                             && index >= 0 && index < active.batch().rows().size())
                     .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
-        }
-
-        private static void requireMatchingRow(StoredBatch batch, int index, StoredRow row) {
-            var entry = batch.plan().entries().get(index);
-            if ((row.phase() == Phase.BLOCKED) == entry.ready()) {
-                throw new IllegalArgumentException("Saved row eligibility differs from the plan");
-            }
-            if (row.result().filter(result -> result.targetVmaf() != batch.recipeFor(index).targetVmaf()
-                    || entry.destination().filter(result.destination()::equals).isEmpty()).isPresent()) {
-                throw new IllegalArgumentException("Saved row result differs from the plan");
-            }
         }
 
         private static String rowName(BatchStateCodec.Snapshot snapshot, int index) {

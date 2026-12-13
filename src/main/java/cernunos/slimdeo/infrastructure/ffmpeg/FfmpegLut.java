@@ -15,9 +15,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.UnsupportedSourceException.Reason;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Holds the private table shared by reference rendering and candidate encoding in one workspace. */

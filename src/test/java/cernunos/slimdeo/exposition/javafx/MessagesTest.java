@@ -15,35 +15,35 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
-import cernunos.slimdeo.application.AttemptHistory.ProofPolicy;
-import cernunos.slimdeo.application.AttemptHistory.RecipeGroup;
-import cernunos.slimdeo.application.AttemptHistory.Report;
-import cernunos.slimdeo.application.AttemptHistory.VideoProfile;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1Analysis;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchPlan.Problem;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.ChromaReport;
-import cernunos.slimdeo.application.ConversionFailure;
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConvertAv1.Step;
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.EncodingToolStatus;
-import cernunos.slimdeo.application.MkvSizeEstimate;
-import cernunos.slimdeo.application.PassageReport;
-import cernunos.slimdeo.application.StageCost;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.VideoInfo;
-import cernunos.slimdeo.application.VideoInspectionException;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.domain.PublicationDecision;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.conversion.Av1Analysis;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.ChromaReport;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
+import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
+import cernunos.slimdeo.application.history.AttemptHistory.ProofPolicy;
+import cernunos.slimdeo.application.history.AttemptHistory.RecipeGroup;
+import cernunos.slimdeo.application.history.AttemptHistory.Report;
+import cernunos.slimdeo.application.history.AttemptHistory.VideoProfile;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.inspection.VideoInspectionException;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.quality.PublicationDecision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -140,8 +140,8 @@ class MessagesTest {
     void reportsEstimatedVideoSizeAndObservedCostsWithTheRightScopeInBothLanguages() {
         var estimate = new Estimate(0, 95, Optional.of(new Av1Analysis(26, new BigDecimal("96.123"),
                 OptionalLong.of(1536 * 1024), 16 * 1024 * 1024, true, List.of(
-                        new StageCost(Step.VALIDATING, Duration.ofMillis(120), OptionalLong.empty()),
-                        new StageCost(Step.SAMPLING, Duration.ofMillis(2700), OptionalLong.of(2048))))),
+                        new StageCost(ConversionStage.VALIDATING, Duration.ofMillis(120), OptionalLong.empty()),
+                        new StageCost(ConversionStage.SAMPLING, Duration.ofMillis(2700), OptionalLong.of(2048))))),
                 Optional.empty());
         var french = new Messages(Locale.FRENCH);
         var english = new Messages(Locale.ROOT);
@@ -263,7 +263,7 @@ class MessagesTest {
     void showsTheActualCostsAlongsideFullVideoEvidenceWhenRecorded() {
         var result = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 32, Optional.of(new BigDecimal("96.1")),
                 20000, 10000, Optional.empty(), false, Optional.empty(), Optional.empty(),
-                List.of(new StageCost(Step.VERIFYING, Duration.ofSeconds(2), OptionalLong.of(16384))));
+                List.of(new StageCost(ConversionStage.VERIFYING, Duration.ofSeconds(2), OptionalLong.of(16384))));
 
         String report = new Messages(Locale.ROOT).conversionResult(result);
         assertTrue(report.contains("Full-video VMAF score  96.1 points"));
@@ -326,7 +326,7 @@ class MessagesTest {
     @Test
     void batchUpdatesShowThePhaseAndTheReasonForAFailedRow() {
         var french = new Messages(Locale.FRENCH);
-        var running = new Update(0, State.RUNNING, Optional.of(Step.VERIFYING), Optional.empty(), Optional.empty());
+        var running = new Update(0, State.RUNNING, Optional.of(ConversionStage.VERIFYING), Optional.empty(), Optional.empty());
         var conflict = new Update(1, State.CONFLICT, Optional.empty(), Optional.empty(),
                 Optional.of(new FileAlreadyExistsException("sortie.mkv")));
         var pending = new Update(2, State.NOT_RUN, Optional.empty(), Optional.empty(), Optional.empty());
@@ -412,9 +412,9 @@ class MessagesTest {
     @Test
     void showsTheMeasuredFractionAndAttemptOnlyWhenAvailable() {
         var french = new Messages(Locale.FRENCH);
-        var measured = new Update(0, State.RUNNING, Optional.of(Step.ENCODING), Optional.empty(),
+        var measured = new Update(0, State.RUNNING, Optional.of(ConversionStage.ENCODING), Optional.empty(),
                 Optional.empty(), OptionalDouble.of(0.479), OptionalInt.of(2));
-        var unmeasured = new Update(0, State.RUNNING, Optional.of(Step.VERIFYING), Optional.empty(), Optional.empty());
+        var unmeasured = new Update(0, State.RUNNING, Optional.of(ConversionStage.VERIFYING), Optional.empty(), Optional.empty());
 
         assertTrue(french.phaseProgress(measured).contains("Tentative 2"));
         assertTrue(french.phaseProgress(measured).contains("47"));

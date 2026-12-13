@@ -2,9 +2,10 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConversionPreflightException.Reason;
-import cernunos.slimdeo.application.ConversionWorkspace;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace;
+import cernunos.slimdeo.domain.batch.FileIdentity;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -39,7 +40,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
     }
 
     public LocalConversionWorkspace(Optional<Path> stateDirectory) {
-        recovery = Optional.of(new WorkspaceRecovery(stateDirectory.orElseGet(LocalBatchStore::defaultDirectory)));
+        recovery = Optional.of(new WorkspaceRecovery(stateDirectory.orElseGet(LocalStateFiles::defaultDirectory)));
     }
 
     @Override

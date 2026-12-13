@@ -18,24 +18,30 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.LongConsumer;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1Encoder;
-import cernunos.slimdeo.application.Av1Verifier;
-import cernunos.slimdeo.application.ConversionFailure;
-import cernunos.slimdeo.application.MkvSizeEstimate;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.UnsupportedSourceException.Reason;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.domain.LegacyVideoProfile;
-import cernunos.slimdeo.domain.PublicationEvidence;
-import cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
-import cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.application.conversion.Av1Encoder;
+import cernunos.slimdeo.application.conversion.Av1Verifier;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.media.LegacyVideoProfile;
+import cernunos.slimdeo.domain.quality.PublicationEvidence;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
+
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.positiveDuration;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.ratio;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.time;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.timeBase;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
 
 /** Proves alignment, signal preservation and quality before a staged AV1 file can be published. */
 public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final Duration MEDIA_TIMEOUT = Duration.ofHours(6);
-    private static final BigDecimal MAX_TICK = new BigDecimal("0.001");
     private static final Set<String> SDR_TRANSFERS = Set.of("", "bt709", "gamma22", "gamma28", "smpte170m",
             "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
     private static final Set<String> LOG_TRANSFERS = Set.of("log", "log100", "log316", "log_sqrt");
@@ -47,10 +53,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name,start_time:format_tags";
     private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=side_data_type";
-    private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
-            + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
-    private static final Set<String> AAC_COPY_SAMPLE_RATES = Set.of("32000", "44100", "48000");
-
     public static boolean supportsSourceTransfer(String transfer) {
         return SDR_TRANSFERS.contains(transfer) || LOG_TRANSFERS.contains(transfer);
     }
@@ -129,7 +131,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         BigDecimal period = framePeriod(video);
         BigDecimal timeBase = timeBase(video);
-        BigDecimal tolerance = timeBase.min(MAX_TICK);
+        BigDecimal tolerance = tolerance(timeBase);
         var legacyTiming = LegacyVideoTiming.read(tracks, timeBase, period);
         var fallbackFrameDuration = legacyTiming.flatMap(LegacyVideoTiming::fallbackFrameDuration);
         decodeFrameReport(source, workDirectory, frameReport);
@@ -238,7 +240,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             Row audio = original.audio().orElseThrow();
             Row outputAudio = converted.audio().orElseThrow();
             boolean verifyAacCopy = requestedAudio == AudioMode.COPY && (original.matroska() || original.mp4())
-                    && isStereoAac(audio);
+                    && FfmpegCopiedAudio.isStereoAac(audio);
             if (!compareAudio(source, candidate, workDirectory, alignment, audio, outputAudio,
                     requestedAudio, verifyAacCopy)) {
                 return rejected(sourceBytes, candidateBytes, verifyAacCopy ? MediaCheck.AUDIO_COPY : MediaCheck.TRACKS);
@@ -433,115 +435,11 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 return FfmpegAudio.compareTranscoded(source, candidate, directory, original, converted, mode,
                         video.sourceOrigin(), video.candidateOrigin(), MEDIA_TIMEOUT);
             }
-            return compareCopiedAudio(source, candidate, directory, video, original, converted, verifyAacCopy);
+            return FfmpegCopiedAudio.matches(source, candidate, directory, original, converted,
+                    video.sourceOrigin(), video.candidateOrigin(), verifyAacCopy, MEDIA_TIMEOUT);
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
-    }
-
-    private static boolean compareCopiedAudio(Path source, Path candidate, Path directory, Alignment video,
-                                              Row original, Row converted, boolean verifyAacCopy)
-            throws IOException, InterruptedException {
-        if (!audioProperties(original).equals(audioProperties(converted))
-                || !original.disposition().equals(converted.disposition())
-                || !original.sideData().equals(converted.sideData())) {
-            return false;
-        }
-        Path originalReport = audioPacketReport(source, directory, "source-audio.xml");
-        Path convertedReport = audioPacketReport(candidate, directory, "candidate-audio.xml");
-        BigDecimal originalTimeBase = timeBase(original);
-        BigDecimal candidateTimeBase = timeBase(converted);
-        BigDecimal tolerance = tolerance(originalTimeBase, candidateTimeBase);
-        boolean needsDecodedProof;
-        try (var originals = new ProbeRows(originalReport, "packet");
-             var conversions = new ProbeRows(convertedReport, "packet")) {
-            Row before = originals.next();
-            Row after = conversions.next();
-            if (!samePacket(before, after, video, originalTimeBase, candidateTimeBase, tolerance)) {
-                return false;
-            }
-            needsDecodedProof = verifyAacCopy && (durationMissing(before) || durationMissing(after));
-            if (needsDecodedProof) {
-                if (!isStereoAac(converted) || !original.field("extradata_hash").matches("SHA256:[0-9a-f]{64}")) {
-                    return false;
-                }
-                Row nextBefore = originals.next();
-                Row nextAfter = conversions.next();
-                if (!firstPacketBoundaryMatches(before, nextBefore, originalTimeBase, tolerance)
-                        || !firstPacketBoundaryMatches(after, nextAfter, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = nextBefore;
-                after = nextAfter;
-            } else {
-                if (!samePacketDuration(before, after, originalTimeBase, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = originals.next();
-                after = conversions.next();
-            }
-            while (true) {
-                if (before == null || after == null) {
-                    if (before != null || after != null) {
-                        return false;
-                    }
-                    break;
-                }
-                if (!samePacket(before, after, video, originalTimeBase, candidateTimeBase, tolerance)
-                        || (verifyAacCopy && (durationMissing(before) || durationMissing(after)))
-                        || !samePacketDuration(before, after, originalTimeBase, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = originals.next();
-                after = conversions.next();
-            }
-        }
-        if (needsDecodedProof) {
-            return AacDecodedProof.matches(source, candidate, directory, video.sourceOrigin(), video.candidateOrigin(),
-                    originalTimeBase, candidateTimeBase, tolerance, Math.toIntExact(original.number("sample_rate")),
-                    MEDIA_TIMEOUT);
-        }
-        MediaCommands.run(directory, List.of("ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror",
-                "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-i", candidate.toAbsolutePath().toString(), "-map", "0:a:0",
-                "-f", "null", "-"), MEDIA_TIMEOUT);
-        return true;
-    }
-
-    private static boolean samePacket(Row before, Row after, Alignment video,
-                                      BigDecimal originalTimeBase, BigDecimal candidateTimeBase, BigDecimal tolerance)
-            throws IOException {
-        if (before == null || after == null) {
-            return false;
-        }
-        String originalHash = before.field("data_hash");
-        return originalHash.startsWith("SHA256:") && originalHash.length() == 71
-                && originalHash.equals(after.field("data_hash")) && before.field("flags").equals(after.field("flags"))
-                && before.sideData().equals(after.sideData())
-                && close(time(before.number("pts"), originalTimeBase).subtract(video.sourceOrigin()),
-                        time(after.number("pts"), candidateTimeBase).subtract(video.candidateOrigin()), tolerance);
-    }
-
-    private static boolean samePacketDuration(Row before, Row after, BigDecimal originalTimeBase,
-                                              BigDecimal candidateTimeBase, BigDecimal tolerance) throws IOException {
-        return close(time(positiveDuration(before), originalTimeBase), time(positiveDuration(after), candidateTimeBase),
-                tolerance);
-    }
-
-    private static boolean durationMissing(Row packet) {
-        // The packet report requests duration. Zero, negative and malformed values are explicit reports.
-        String duration = packet.fields().get("duration");
-        return duration == null || "N/A".equals(duration);
-    }
-
-    static boolean firstPacketBoundaryMatches(Row first, Row next, BigDecimal timeBase, BigDecimal tolerance)
-            throws IOException {
-        if (next == null) {
-            return false;
-        }
-        BigDecimal span = time(next.number("pts"), timeBase).subtract(time(first.number("pts"), timeBase));
-        return span.signum() > 0 && (durationMissing(first)
-                || close(time(positiveDuration(first), timeBase), span, tolerance));
     }
 
     private static Path decodeFrameReport(Path input, Path directory, Path report)
@@ -552,14 +450,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
         }
-        return report;
-    }
-
-    private static Path audioPacketReport(Path input, Path directory, String fileName)
-            throws IOException, InterruptedException {
-        Path report = directory.resolve(fileName);
-        MediaCommands.runToFile(directory, probe(input, "-select_streams", "a:0", "-show_data_hash", "SHA256",
-                "-show_entries", PACKET_FIELDS), MEDIA_TIMEOUT, report);
         return report;
     }
 
@@ -601,17 +491,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return color(original, implicitLimitedRange);
     }
 
-    private static List<String> audioProperties(Row row) throws IOException {
-        return List.of(row.field("codec_name"), row.field("sample_rate"), row.field("channels"),
-                FfmpegAudio.layout(row, Math.toIntExact(row.number("channels"))), row.field("extradata_hash"));
-    }
-
-    private static boolean isStereoAac(Row audio) {
-        return "aac".equals(audio.field("codec_name")) && "LC".equals(audio.field("profile"))
-                && "2".equals(audio.field("channels")) && "stereo".equals(audio.field("channel_layout"))
-                && AAC_COPY_SAMPLE_RATES.contains(audio.field("sample_rate"));
-    }
-
     private static boolean progressive(String fieldOrder) {
         return fieldOrder.isEmpty() || "progressive".equals(fieldOrder);
     }
@@ -626,14 +505,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 .equals(data.get("side_data_type")));
     }
 
-    private static long positiveDuration(Row row) throws IOException {
-        long duration = row.duration();
-        if (duration <= 0) {
-            throw new IOException("ffprobe did not report a positive media duration");
-        }
-        return duration;
-    }
-
     private static BigDecimal frameDuration(Row frame, BigDecimal timeBase, Optional<BigDecimal> fallback)
             throws IOException {
         if (fallback.isPresent() && frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty()) {
@@ -644,40 +515,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
 
     private static BigDecimal framePeriod(Row stream) throws IOException {
         return BigDecimal.ONE.divide(ratio(stream.field("r_frame_rate"), "source frame rate"), MathContext.DECIMAL128);
-    }
-
-    private static BigDecimal ratio(String value, String name) throws IOException {
-        String[] parts = value.split("/", -1);
-        try {
-            if (parts.length != 2) {
-                throw new NumberFormatException("Missing rational denominator");
-            }
-            BigDecimal numerator = BigDecimal.valueOf(Long.parseLong(parts[0]));
-            BigDecimal denominator = BigDecimal.valueOf(Long.parseLong(parts[1]));
-            if (numerator.signum() <= 0 || denominator.signum() <= 0) {
-                throw new NumberFormatException("Time scale components must be positive");
-            }
-            return numerator.divide(denominator, MathContext.DECIMAL128);
-        } catch (NumberFormatException failure) {
-            throw new IOException("ffprobe did not report a valid " + name, failure);
-        }
-    }
-
-    private static BigDecimal timeBase(Row stream) throws IOException {
-        return ratio(stream.field("time_base"), "stream time base");
-    }
-
-    private static BigDecimal time(long ticks, BigDecimal timeBase) {
-        return timeBase.multiply(BigDecimal.valueOf(ticks));
-    }
-
-    private static BigDecimal tolerance(BigDecimal original, BigDecimal converted) {
-        // Matroska and the input muxer may use different clocks. Allow at most a millisecond of quantization.
-        return original.max(converted).min(MAX_TICK);
-    }
-
-    private static boolean close(BigDecimal first, BigDecimal second, BigDecimal tolerance) {
-        return first.subtract(second).abs().compareTo(tolerance) <= 0;
     }
 
     private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }
@@ -730,7 +567,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     && "bt709".equals(video.field("color_primaries"));
             if (!supportedPicture || treatment.lut().isPresent() || tracks.camera().needsArchive(false)
                     || !(tracks.matroska() || tracks.mp4())
-                    || tracks.audio().filter(audio -> audioMode != AudioMode.COPY || !isStereoAac(audio)).isPresent()) {
+                    || tracks.audio().filter(audio -> audioMode != AudioMode.COPY
+                            || !FfmpegCopiedAudio.isStereoAac(audio)).isPresent()) {
                 return MkvSizeEstimate.Unavailable.OUTSIDE_PROFILE;
             }
             if (sample.videoMkvSample().isEmpty()) {

@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import cernunos.slimdeo.application.BatchHistory;
+import cernunos.slimdeo.application.batch.BatchHistory;
 import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalLanguagePreferences;
 import cernunos.slimdeo.infrastructure.files.LocalSleepPreference;

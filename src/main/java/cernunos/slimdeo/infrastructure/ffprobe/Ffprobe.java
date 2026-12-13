@@ -23,12 +23,12 @@ import javax.xml.parsers.ParserConfigurationException;
 import org.w3c.dom.Element;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
-import cernunos.slimdeo.application.VideoInfo;
-import cernunos.slimdeo.application.VideoInfo.Details;
-import cernunos.slimdeo.application.VideoInfo.Track;
-import cernunos.slimdeo.application.VideoInspectionException;
-import cernunos.slimdeo.application.VideoInspectionException.Reason;
-import cernunos.slimdeo.application.VideoInspector;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.inspection.VideoInfo.Details;
+import cernunos.slimdeo.application.inspection.VideoInfo.Track;
+import cernunos.slimdeo.application.inspection.VideoInspectionException;
+import cernunos.slimdeo.application.inspection.VideoInspectionException.Reason;
+import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 
 /** Lit les caractéristiques d'une vidéo locale en utilisant ffprobe. */

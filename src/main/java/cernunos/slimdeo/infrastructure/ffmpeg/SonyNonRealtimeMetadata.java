@@ -16,8 +16,8 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 
 /** Preserves Sony's self-contained non-real-time MP4 metadata, including binary LUTs, byte for byte. */
 final class SonyNonRealtimeMetadata {

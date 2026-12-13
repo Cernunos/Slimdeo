@@ -13,12 +13,12 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import cernunos.slimdeo.application.PassagePreview.Position;
-import cernunos.slimdeo.application.PassageReport;
-import cernunos.slimdeo.domain.PublicationDecision;
-import cernunos.slimdeo.domain.PublicationPolicy;
-import cernunos.slimdeo.domain.QualityTarget;
-import cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import cernunos.slimdeo.application.conversion.PassagePreview.Position;
+import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.domain.quality.PublicationDecision;
+import cernunos.slimdeo.domain.quality.PublicationPolicy;
+import cernunos.slimdeo.domain.quality.QualityTarget;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

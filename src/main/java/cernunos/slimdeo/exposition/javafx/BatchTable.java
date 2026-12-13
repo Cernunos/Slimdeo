@@ -33,16 +33,16 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
-import cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchRunControl.Move;
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.PassageReport;
-import cernunos.slimdeo.application.PlanAv1Batch.ContentDiscovery;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
+import cernunos.slimdeo.application.batch.ContentDiscovery;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchQueue.Move;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
 import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
 /** Présente le plan affiché et les résultats des mêmes lignes pendant son exécution. */

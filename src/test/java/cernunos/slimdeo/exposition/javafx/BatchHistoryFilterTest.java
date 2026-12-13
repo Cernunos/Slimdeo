@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import cernunos.slimdeo.application.BatchHistory.Entry;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.BatchHistory.Entry;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

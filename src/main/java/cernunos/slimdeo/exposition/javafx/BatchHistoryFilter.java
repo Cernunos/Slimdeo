@@ -5,8 +5,8 @@ package cernunos.slimdeo.exposition.javafx;
 import java.text.Normalizer;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import cernunos.slimdeo.application.BatchHistory.Entry;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.BatchHistory.Entry;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
 
 /** Filters historical decisions. Current file availability is evaluated when a report is opened. */
 enum BatchHistoryFilter {

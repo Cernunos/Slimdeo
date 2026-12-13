@@ -29,8 +29,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Window;
-import cernunos.slimdeo.application.FolderCollection;
-import cernunos.slimdeo.application.FolderCollections;
+import cernunos.slimdeo.application.collections.FolderCollection;
+import cernunos.slimdeo.application.collections.FolderCollections;
 
 /** Manages saved folder definitions and returns the collection chosen for a new preview. */
 final class FolderCollectionsDialog {
@@ -73,7 +73,7 @@ final class FolderCollectionsDialog {
         pane.setId("batch-collections-dialog");
         pane.setPrefSize(620, 420);
         pane.getStyleClass().add("slimdeo");
-        pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
+        pane.getStylesheets().add(FolderCollectionsDialog.class.getResource("/slimdeo.css").toExternalForm());
 
         create = action("create", this::createCollection);
         create.setAccessibleHelp(messages.text("batch.collections.createHelp"));

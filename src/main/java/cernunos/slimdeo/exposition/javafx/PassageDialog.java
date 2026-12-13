@@ -19,8 +19,8 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Window;
-import cernunos.slimdeo.application.PassagePreview.Comparison;
-import cernunos.slimdeo.application.PassageReport;
+import cernunos.slimdeo.application.conversion.PassagePreview.Comparison;
+import cernunos.slimdeo.application.conversion.PassageReport;
 
 final class PassageDialog {
     private final Window owner;
@@ -60,7 +60,7 @@ final class PassageDialog {
         guidance.managedProperty().bind(guidance.visibleProperty());
         var pane = dialog.getDialogPane();
         pane.setId("passage-comparison");
-        pane.getStylesheets().add(SlimdeoView.class.getResource("/slimdeo.css").toExternalForm());
+        pane.getStylesheets().add(PassageDialog.class.getResource("/slimdeo.css").toExternalForm());
         pane.setPrefWidth(Math.clamp(owner.getWidth() - 60, 660, 880));
         pane.setContent(new VBox(12, images, statusRow, guidance));
         pane.getButtonTypes().add(new ButtonType(messages.text("passage.close"), ButtonBar.ButtonData.CANCEL_CLOSE));

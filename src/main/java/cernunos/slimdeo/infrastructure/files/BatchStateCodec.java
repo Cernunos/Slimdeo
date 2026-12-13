@@ -17,21 +17,21 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1ConversionResult;
-import cernunos.slimdeo.application.BatchFiles.FileIdentity;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchPlan.Entry;
-import cernunos.slimdeo.application.BatchPlan.Problem;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.ChromaReport;
-import cernunos.slimdeo.application.ConvertAv1.Step;
-import cernunos.slimdeo.application.PassageReport;
-import cernunos.slimdeo.application.StageCost;
-import cernunos.slimdeo.application.StoredBatch;
-import cernunos.slimdeo.application.StoredRow;
-import cernunos.slimdeo.application.StoredRow.Phase;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.batch.StoredBatch;
+import cernunos.slimdeo.application.batch.StoredRow;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.ChromaReport;
+import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
+import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
+import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 /** Explicit, versioned encoding of the approved paths and their durable states. */
 final class BatchStateCodec {
@@ -289,7 +289,7 @@ final class BatchStateCodec {
 
     private static List<StageCost> readCosts(Properties data, String prefix) {
         var costs = new ArrayList<StageCost>();
-        for (Step step : Step.values()) {
+        for (ConversionStage step : ConversionStage.values()) {
             String key = prefix + step.name();
             optional(data, key + ".elapsed", Duration::parse).ifPresent(elapsed -> {
                 var size = optional(data, key + ".temporaryBytes", Long::parseLong);

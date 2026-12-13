@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import cernunos.slimdeo.application.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.ConvertAv1;
-import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;

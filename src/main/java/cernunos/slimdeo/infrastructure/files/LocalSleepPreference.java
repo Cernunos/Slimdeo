@@ -6,7 +6,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Properties;
-import cernunos.slimdeo.application.SleepPreference;
+import cernunos.slimdeo.application.power.SleepPreference;
 
 public final class LocalSleepPreference implements SleepPreference {
     private static final String FILE_NAME = "keep-awake.properties";
@@ -16,7 +16,7 @@ public final class LocalSleepPreference implements SleepPreference {
     private final Path directory;
 
     public LocalSleepPreference(Optional<Path> stateDirectory) {
-        directory = stateDirectory.orElseGet(LocalBatchStore::defaultDirectory);
+        directory = stateDirectory.orElseGet(LocalStateFiles::defaultDirectory);
     }
 
     @Override

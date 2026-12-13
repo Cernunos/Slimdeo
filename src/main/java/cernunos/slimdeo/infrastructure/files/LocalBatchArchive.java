@@ -13,11 +13,11 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import cernunos.slimdeo.application.BatchHistory;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.BatchStoreException.Reason;
-import cernunos.slimdeo.application.StoredBatch;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.BatchHistory;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
+import cernunos.slimdeo.application.batch.StoredBatch;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.infrastructure.files.BatchStateCodec.Snapshot;
 
 import static cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_ROW_BYTES;

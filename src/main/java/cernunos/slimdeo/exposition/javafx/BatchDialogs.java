@@ -17,7 +17,7 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
 
 final class BatchDialogs {
     enum CloseDuringBatch { KEEP_OPEN, FINISH_CURRENT, INTERRUPT }

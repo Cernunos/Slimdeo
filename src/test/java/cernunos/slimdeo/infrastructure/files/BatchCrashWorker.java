@@ -2,23 +2,23 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
-import cernunos.slimdeo.application.Av1Encoder;
-import cernunos.slimdeo.application.Av1Verifier;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.ConversionWorkspace;
-import cernunos.slimdeo.application.ConvertAv1;
-import cernunos.slimdeo.application.ConvertAv1Batch;
-import cernunos.slimdeo.application.DurableAv1Batch;
-import cernunos.slimdeo.application.EncodingToolStatus;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.VideoInfo;
-import cernunos.slimdeo.domain.ChromaMeasurement;
-import cernunos.slimdeo.domain.PublicationEvidence;
-import cernunos.slimdeo.domain.PublicationEvidence.CheckResult;
-import cernunos.slimdeo.domain.PublicationEvidence.MediaCheck;
-import cernunos.slimdeo.domain.VmafMeasurement;
-import cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.conversion.Av1Encoder;
+import cernunos.slimdeo.application.conversion.Av1Verifier;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace;
+import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.quality.ChromaMeasurement;
+import cernunos.slimdeo.domain.quality.PublicationEvidence;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.domain.quality.VmafMeasurement;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 import java.io.IOException;
 import java.math.BigDecimal;

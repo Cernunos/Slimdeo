@@ -10,9 +10,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import cernunos.slimdeo.application.Av1Encoder.VideoMkvSample;
-import cernunos.slimdeo.application.MkvSizeEstimate;
-import cernunos.slimdeo.application.MkvSizeEstimate.Unavailable;
+import cernunos.slimdeo.application.conversion.Av1Encoder.VideoMkvSample;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
+import cernunos.slimdeo.application.conversion.MkvSizeEstimate.Unavailable;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Projects the muxed excerpts to one MKV header and includes the size of the copied track. */

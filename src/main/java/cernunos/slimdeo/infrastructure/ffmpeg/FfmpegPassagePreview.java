@@ -11,8 +11,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.List;
-import cernunos.slimdeo.application.PassagePreview;
-import cernunos.slimdeo.application.PassageReport;
+import cernunos.slimdeo.application.conversion.PassagePreview;
+import cernunos.slimdeo.application.conversion.PassageReport;
 
 /** Extracts a single bounded PNG per file without writing a thumbnail to disk. */
 public final class FfmpegPassagePreview implements PassagePreview {

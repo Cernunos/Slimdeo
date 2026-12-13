@@ -42,33 +42,34 @@ import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
-import cernunos.slimdeo.application.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.AnalyzeAv1Batch.Estimate;
-import cernunos.slimdeo.application.BatchActionException;
-import cernunos.slimdeo.application.BatchFiles;
-import cernunos.slimdeo.application.BatchFiles.ScanIssue;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.BatchRequest.InputOccurrence;
-import cernunos.slimdeo.application.BatchRunControl.Move;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.ConvertAv1Batch.Update;
-import cernunos.slimdeo.application.DurableAv1Batch;
-import cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
-import cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.EncodingToolsProbe;
-import cernunos.slimdeo.application.FolderCollection;
-import cernunos.slimdeo.application.FolderCollections;
-import cernunos.slimdeo.application.KeepAwake;
-import cernunos.slimdeo.application.LanguagePreferences;
-import cernunos.slimdeo.application.PassagePreview;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.PlanAv1Batch.ContentDiscovery;
-import cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
-import cernunos.slimdeo.application.SleepPreference;
-import cernunos.slimdeo.application.VideoInspector;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
+import cernunos.slimdeo.application.batch.BatchActionException;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRequest.InputOccurrence;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.ContentDiscovery;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.RetryDraft;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.collections.FolderCollection;
+import cernunos.slimdeo.application.collections.FolderCollections;
+import cernunos.slimdeo.application.conversion.EncodingToolsProbe;
+import cernunos.slimdeo.application.conversion.PassagePreview;
+import cernunos.slimdeo.application.conversion.SelectLut;
+import cernunos.slimdeo.application.desktop.LanguagePreferences;
+import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
+import cernunos.slimdeo.application.inspection.VideoInspector;
+import cernunos.slimdeo.application.power.KeepAwake;
+import cernunos.slimdeo.application.power.SleepPreference;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchQueue.Move;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 public final class SlimdeoView {
     private final VideoInspector inspector;
@@ -690,7 +691,7 @@ public final class SlimdeoView {
     private void chooseLut() {
         dialogs.chooseLut().ifPresent(path -> {
             importProblem.setText("");
-            startOperation(background(() -> VideoTreatment.applyLut(path, batchFiles)), treatment -> {
+            startOperation(background(() -> SelectLut.fromFile(path, batchFiles)), treatment -> {
                 if (!settings.videoTreatment().equals(treatment)) {
                     settings.setVideoTreatment(treatment);
                     schedulePreview(true);

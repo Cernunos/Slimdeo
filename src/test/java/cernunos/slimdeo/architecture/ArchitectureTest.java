@@ -2,15 +2,19 @@
 
 package cernunos.slimdeo.architecture;
 
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
 
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
+import static com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ArchitectureTest {
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
@@ -30,15 +34,16 @@ class ArchitectureTest {
                 .whereLayer("Exposition").mayOnlyBeAccessedByLayers("Bootstrap")
                 .whereLayer("Application").mayOnlyBeAccessedByLayers("Bootstrap", "Exposition", "Infrastructure")
                 .whereLayer("Infrastructure").mayOnlyBeAccessedByLayers("Bootstrap")
-                .whereLayer("Domain").mayOnlyBeAccessedByLayers("Application", "Infrastructure")
+                .whereLayer("Domain").mayOnlyBeAccessedByLayers("Application", "Bootstrap", "Exposition", "Infrastructure")
                 .check(PRODUCTION_CLASSES);
     }
 
     @Test
     void domainDecisionsDependOnValueTypes() {
         classes().that().resideInAPackage("cernunos.slimdeo.domain..")
-                .should().onlyDependOnClassesThat().resideInAnyPackage("cernunos.slimdeo.domain..",
+                .should().onlyDependOnClassesThat(resideInAnyPackage("cernunos.slimdeo.domain..",
                         "java.lang..", "java.math..", "java.time..", "java.util..")
+                        .or(nameMatching("java\\.nio\\.file\\.Path|java\\.text\\.Normalizer(\\$.*)?")))
                 .check(PRODUCTION_CLASSES);
     }
 
@@ -51,6 +56,27 @@ class ArchitectureTest {
     }
 
     @Test
+    void desktopAndLauncherShareDomainValuesAndUseApplicationForDecisions() {
+        noClasses().that().resideInAnyPackage("cernunos.slimdeo.exposition..", "cernunos.slimdeo.bootstrap..")
+                .should().dependOnClassesThat(resideInAnyPackage("cernunos.slimdeo.domain..")
+                        .and(nameMatching(
+                                "cernunos\\.slimdeo\\.domain\\.batch\\.(BatchPlan(\\$.*)?|BatchQueue\\$Move)"
+                                        + "|cernunos\\.slimdeo\\.domain\\.conversion\\."
+                                        + "(AudioMode|BatchRecipe|VideoTreatment(\\$.*)?)").negate()))
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void coreClassesBelongToAnExplicitResponsibility() {
+        var misplaced = PRODUCTION_CLASSES.stream()
+                .filter(type -> type.getPackageName().equals("cernunos.slimdeo.application")
+                        || type.getPackageName().equals("cernunos.slimdeo.domain"))
+                .map(JavaClass::getName)
+                .toList();
+        assertTrue(misplaced.isEmpty(), () -> "Core classes without a responsibility package: " + misplaced);
+    }
+
+    @Test
     void fileDesktopProcessAndNativeOperationsBelongToInfrastructure() {
         noClasses().that().resideOutsideOfPackage("cernunos.slimdeo.infrastructure..")
                 .should().dependOnClassesThat()
@@ -60,6 +86,12 @@ class ArchitectureTest {
                         + "|java\\.lang\\.foreign\\..*"
                         + "|java\\.lang\\.(Process|ProcessBuilder|ProcessHandle|Runtime)(\\$.*)?")
                 .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void applicationAndDomainPackagesHaveNoDependencyCycles() {
+        slices().matching("cernunos.slimdeo.application.(*)..").should().beFreeOfCycles().check(PRODUCTION_CLASSES);
+        slices().matching("cernunos.slimdeo.domain.(*)..").should().beFreeOfCycles().check(PRODUCTION_CLASSES);
     }
 
     @Test

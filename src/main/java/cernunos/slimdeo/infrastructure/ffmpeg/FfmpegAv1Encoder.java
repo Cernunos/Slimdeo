@@ -16,11 +16,11 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.LongConsumer;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.Av1Encoder;
-import cernunos.slimdeo.application.UnsupportedSourceException;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import cernunos.slimdeo.application.conversion.Av1Encoder;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 /** Encodes Matroska candidates and checks settings on short excerpts. */
 public final class FfmpegAv1Encoder implements Av1Encoder {

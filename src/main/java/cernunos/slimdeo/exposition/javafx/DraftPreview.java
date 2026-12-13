@@ -7,10 +7,10 @@ import java.util.function.Consumer;
 import javafx.animation.PauseTransition;
 import javafx.concurrent.Task;
 import javafx.util.Duration;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.PlanAv1Batch.DraftInventory;
-import cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.DraftInventory;
+import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 
 /** Debounces edits and delivers updates only from the current draft. Methods are called on the JavaFX thread. */
 final class DraftPreview {

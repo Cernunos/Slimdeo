@@ -10,8 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import cernunos.slimdeo.application.BatchFiles;
-import cernunos.slimdeo.application.DesktopFiles;
+import cernunos.slimdeo.application.desktop.DesktopFiles;
+import cernunos.slimdeo.application.files.BatchFiles;
 
 /** Hands direct, existing paths to the system file association. */
 public final class LocalDesktopFiles implements DesktopFiles {

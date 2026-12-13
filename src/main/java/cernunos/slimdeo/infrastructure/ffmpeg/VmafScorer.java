@@ -15,8 +15,8 @@ import java.util.function.LongConsumer;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
-import cernunos.slimdeo.domain.ChromaMeasurement;
-import cernunos.slimdeo.domain.VmafMeasurement;
+import cernunos.slimdeo.domain.quality.ChromaMeasurement;
+import cernunos.slimdeo.domain.quality.VmafMeasurement;
 
 /** Runs the same VMAF model for excerpts and full verification. */
 final class VmafScorer {

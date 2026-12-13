@@ -4,6 +4,7 @@ package cernunos.slimdeo.infrastructure.files;
 
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Serial;
@@ -16,6 +17,7 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -31,10 +33,10 @@ import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Predicate;
-import cernunos.slimdeo.application.BatchStoreException;
-import cernunos.slimdeo.application.BatchStoreException.Reason;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
 
-/** I/O confined to Slimdeo's state directory while its exclusive lock is held. */
+/** Resolves Slimdeo's state directory and confines state I/O to it under an exclusive lock. */
 final class LocalStateFiles implements AutoCloseable {
     private static final String TEMPORARY = ".state-write.tmp";
     private static final ConcurrentMap<Path, Object> JVM_LOCKS = new ConcurrentHashMap<>();
@@ -54,6 +56,24 @@ final class LocalStateFiles implements AutoCloseable {
         this.lockChannel = lockChannel;
         this.lock = lock;
         this.lockOwner = lockOwner;
+    }
+
+    static Path defaultDirectory() {
+        Path home = Path.of(System.getProperty("user.home"));
+        if (File.separatorChar == '\\') {
+            Path local = directoryFromEnvironment("LOCALAPPDATA").orElse(home.resolve("AppData").resolve("Local"));
+            return local.resolve("Slimdeo");
+        }
+        Path state = directoryFromEnvironment("XDG_STATE_HOME").orElse(home.resolve(".local").resolve("state"));
+        return state.resolve("slimdeo");
+    }
+
+    private static Optional<Path> directoryFromEnvironment(String name) {
+        try {
+            return Optional.ofNullable(System.getenv(name)).map(Path::of).filter(Path::isAbsolute);
+        } catch (InvalidPathException invalid) {
+            return Optional.empty();
+        }
     }
 
     static LocalStateFiles open(Path path) throws IOException {

@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
-import cernunos.slimdeo.application.SleepInhibitor;
+import cernunos.slimdeo.application.power.SleepInhibitor;
 import cernunos.slimdeo.infrastructure.power.WindowsPowerNotifications.Subscription;
 
 import static java.lang.foreign.MemoryLayout.PathElement.groupElement;

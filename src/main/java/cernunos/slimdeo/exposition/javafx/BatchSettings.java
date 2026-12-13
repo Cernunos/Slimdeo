@@ -22,9 +22,9 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 /** Commandes de destination et de qualité, lues ensemble au moment de préparer le plan. */
 final class BatchSettings {

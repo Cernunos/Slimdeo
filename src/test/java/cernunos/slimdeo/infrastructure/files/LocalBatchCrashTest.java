@@ -2,8 +2,8 @@
 
 package cernunos.slimdeo.infrastructure.files;
 
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Cut;
 import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Fixture;
 import org.junit.jupiter.api.BeforeEach;

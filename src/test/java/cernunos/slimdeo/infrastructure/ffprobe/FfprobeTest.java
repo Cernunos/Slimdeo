@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
-import cernunos.slimdeo.application.VideoInfo;
-import cernunos.slimdeo.application.VideoInspectionException;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.inspection.VideoInspectionException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

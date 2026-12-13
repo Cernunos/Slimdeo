@@ -20,9 +20,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import cernunos.slimdeo.application.BatchFiles;
-import cernunos.slimdeo.application.ConversionPreflightException;
-import cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.domain.batch.FileIdentity;
 
 /** Discovers local sources and checks output paths without following directory redirections. */
 public final class LocalBatchFiles implements BatchFiles {

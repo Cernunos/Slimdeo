@@ -14,21 +14,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import cernunos.slimdeo.application.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.AudioMode;
-import cernunos.slimdeo.application.BatchPlan;
-import cernunos.slimdeo.application.BatchRecipe;
-import cernunos.slimdeo.application.BatchRequest;
-import cernunos.slimdeo.application.BatchRunControl;
-import cernunos.slimdeo.application.ConvertAv1;
-import cernunos.slimdeo.application.ConvertAv1Batch;
-import cernunos.slimdeo.application.ConvertAv1Batch.State;
-import cernunos.slimdeo.application.DurableAv1Batch;
-import cernunos.slimdeo.application.PlanAv1Batch;
-import cernunos.slimdeo.application.RowOptionsEdit;
-import cernunos.slimdeo.application.RowOptionsEdit.FieldEdit;
-import cernunos.slimdeo.application.VideoTreatment;
-import cernunos.slimdeo.domain.VmafMeasurement.Coverage;
+import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchRunControl;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.RowOptionsEdit;
+import cernunos.slimdeo.application.batch.RowOptionsEdit.FieldEdit;
+import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.SelectLut;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
@@ -175,7 +177,7 @@ class SonyAv1WorkflowIntegrationTest {
         new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, new Ffprobe(), new LocalBatchStore(state))
                 .start(plan, approvedDefaults.targetVmaf(), approvedDefaults.audioMode(), approvedDefaults.videoTreatment(),
                         update -> {
-                            if (update.step().orElse(null) == ConvertAv1.Step.VERIFYING) {
+                            if (update.step().orElse(null) == ConversionStage.VERIFYING) {
                                 control.finishAfterCurrent();
                             }
                             if (update.state() != State.RUNNING) {
@@ -278,7 +280,7 @@ class SonyAv1WorkflowIntegrationTest {
                 1 1 1
                 0 1 1
                 """);
-        return VideoTreatment.applyLut(cube, files);
+        return SelectLut.fromFile(cube, files);
     }
 
     private Path cameraLikeRecording(String dimensions, int fps, String duration) throws Exception {

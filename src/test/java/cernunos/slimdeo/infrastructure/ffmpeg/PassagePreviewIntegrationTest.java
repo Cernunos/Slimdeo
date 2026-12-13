@@ -14,8 +14,8 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
-import cernunos.slimdeo.application.PassagePreview.Position;
-import cernunos.slimdeo.application.PassageReport;
+import cernunos.slimdeo.application.conversion.PassagePreview.Position;
+import cernunos.slimdeo.application.conversion.PassageReport;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

@@ -18,7 +18,7 @@ L’estimation repose sur le premier réglage qui atteint la cible sur extraits.
 
 ## Banc reproductible
 
-Rejouer les commandes sur le commit `ef132be` de la #34, avec Java 25 et les outils vidéo qualifiés de [la recette commune](qualification.md). Le générateur utilise un FFmpeg complet avec les sources synthétiques `lavfi` et libx264. Les analyses et conversions utilisent le FFmpeg et le ffprobe du DEB de la PR #33. Le corpus contient 12 sources de calibration, 18 sources réservées par famille et des cas limites séparés. Les thèmes et graines de la réserve sont distincts de ceux utilisés en calibration. Les enregistrements `sources.tsv` permettent de vérifier chemins, paramètres et empreintes des entrées.
+Les valeurs publiées proviennent du commit `ef132be` de la #34. Les commandes ci-dessous utilisent le namespace actuel. Pour rejouer à la révision mesurée, utiliser les commandes de [la recette à `ef132be`](https://github.com/Cernunos/Slimdeo/blob/ef132be/docs/qualification-estimation-mkv.md). Utiliser Java 25 et les outils vidéo qualifiés de [la recette commune](qualification.md). Le générateur utilise un FFmpeg complet avec les sources synthétiques `lavfi` et libx264. Les analyses et conversions utilisent le FFmpeg et le ffprobe du DEB de la PR #33. Le corpus contient 12 sources de calibration, 18 sources réservées par famille et des cas limites séparés. Les thèmes et graines de la réserve sont distincts de ceux utilisés en calibration. Les enregistrements `sources.tsv` permettent de vérifier chemins, paramètres et empreintes des entrées.
 
 ```bash
 ./mvnw --batch-mode -Dmedia.integration=true -Dav1.integration=true verify

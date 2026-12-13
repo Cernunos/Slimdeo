@@ -9,8 +9,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
-import cernunos.slimdeo.application.EncodingToolStatus;
-import cernunos.slimdeo.application.EncodingToolsProbe;
+import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.conversion.EncodingToolsProbe;
 
 /** Identifies the media tools and checks FFmpeg's encoder and filter lists. */
 public final class FfmpegToolsProbe implements EncodingToolsProbe {
