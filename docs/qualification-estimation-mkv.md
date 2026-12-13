@@ -33,7 +33,7 @@ done
 
 Le paramètre du banc `aac-candidat` mesure aussi la formule de taille AAC avant activation dans l’interface. Pour recetter le comportement utilisateur, rejouer la commande dans un nouveau dossier de résultats avec le même corpus et les mêmes outils, en terminant les arguments par `2`. Le résultat `mesures.tsv` indique l’estimation vidéo initiale, les bornes, le centre, les octets audio, la taille et la qualité vérifiées quand disponibles, le verdict et les durées. Le banc compte à part les refus de publication, les plages indisponibles et les prévisions de gain sur les cas refusés. Les métriques d’erreur et de couverture utilisent les sources publiées dont la grandeur comparée est disponible.
 
-La marge de la vidéo est fixée à 22 %. Lors de la calibration, les extraits encodés séparément ont surestimé plusieurs sources partiellement échantillonnées. Le facteur 0,92 corrige la projection de la portion vidéo dans ces cas. Les calculs incluent un en-tête vidéo MKV de 640 octets et, dans le banc AAC, 128 octets fixes et une marge de 2 % pour la piste. Le facteur et la marge ont été fixés avant l’exécution sur la réserve.
+La marge de la vidéo est fixée à 22 %. Lors de la calibration, les extraits encodés séparément ont surestimé plusieurs sources partiellement échantillonnées. Le facteur 0,92 corrige la projection de la portion vidéo dans ces cas. Les calculs incluent un en-tête vidéo MKV de 640 octets et, dans le banc AAC, 128 octets fixes et une marge de 2 % pour la piste. Le facteur et la marge ont été fixés avant l’exécution sur la réserve. Le rejeu de reproductibilité a fixé les palettes des huit clips à dégradé et a exercé ces huit sources à nouveau avec le modèle gelé. Les 52 autres sources de calibration et de réserve ont conservé leurs empreintes. Une génération indépendante confirme les empreintes des huit sources corrigées et des huit cas limites.
 
 ## Résultats mesurés
 
@@ -42,11 +42,11 @@ Debian 13 x64, AMD EPYC 9V74, Temurin 25.0.5.1+2 et outils du DEB #33, FFmpeg et
 | Jeu et famille | Publications / sources | Erreur vidéo seule médiane / P90 | Erreur du centre médiane / P90 | Couverture | Largeur médiane | Biais médian |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Calibration, muette | 10/12 | 2,735 % / 45,553 % | 5,211 % / 23,338 % | 10/10 | 44,008 % | 0,000 % |
-| Réserve, muette | 16/18 | 0,318 % / 12,123 % | 0,899 % / 8,355 % | 16/16 | 43,816 % | −0,425 % |
+| Réserve, muette | 18/18 | 0,117 % / 12,123 % | 0,425 % / 8,355 % | 18/18 | 44,002 % | 0,000 % |
 | Calibration, AAC candidat | 1/12 | 85,372 % / 85,372 % | 2,034 % / 2,034 % | 1/1 | 8,828 % | +2,034 % |
 | Réserve, AAC candidat | 2/18 | 76,419 % / 78,910 % | 0,796 % / 1,363 % | 2/2 | 12,228 % | −0,796 % |
 
-Sur la réserve muette, l’erreur absolue maximale du centre atteint 9,079 %. Les deux abstentions correspondent à des refus sous la cible VMAF. Aucun faux gain de taille n’a été observé lorsque la taille finale était mesurable. La médiane de l’erreur augmente légèrement et le P90 baisse. Le jeu comprend notamment des publications à 320 × 180 et 1 280 × 720. Les mires à 640 × 360 de la calibration et de la réserve ont donné des refus VMAF. Les mesures caractérisent ce corpus synthétique, avec une part importante de petites images et de clips courts.
+Sur la réserve muette, l’erreur absolue maximale du centre atteint 9,079 %. Les 18 conversions publient au-dessus de la cible VMAF. Les compteurs d’abstention, de refus et de faux gain de taille sont à zéro sur cette réserve. La médiane de l’erreur augmente légèrement et le P90 baisse. Le jeu comprend notamment des publications à 320 × 180, 640 × 360 et 1 280 × 720. Les mesures caractérisent ce corpus synthétique, avec une part importante de petites images et de clips courts.
 
 La réserve AAC fournit deux publications de 151 243 et 191 110 octets. Les seize refus butent sur la durée du premier paquet du candidat MKV. Quinze avaient une plage expérimentale qui prévoyait un gain de taille, et le seizième reste sous la cible sur extraits. Deux tailles admissibles laissent la famille en dessous du minimum de douze. Les mesures de deux cas restent exploratoires et la copie AAC LC stéréo reste indisponible pour la taille dans le produit.
 

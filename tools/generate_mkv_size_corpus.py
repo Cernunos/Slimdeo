@@ -7,6 +7,7 @@ import argparse
 import csv
 import hashlib
 import json
+import random
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,7 +81,7 @@ def filtergraph(scene, seed):
         case "miroir":
             return f"testsrc2={dimensions},hflip,hue=h='{seed % 30}*sin(t)'"
         case "radial":
-            return f"gradients={dimensions}:seed={seed}:n=3:type=radial:speed=0.06"
+            return gradient(dimensions, seed, 3, "radial", 0.06)
         case "ombre":
             return f"testsrc2={dimensions},eq=brightness=-0.26:contrast=0.58:saturation={0.45 + seed % 9 * 0.06:.2f}"
         case "cellules":
@@ -101,7 +102,7 @@ def filtergraph(scene, seed):
         case "rotation":
             return f"rgbtestsrc={dimensions},rotate='{seed % 7 + 4}*sin(t/2)/10':fillcolor=black,hue=h='26*sin(t/3)'"
         case "diagonale":
-            return f"gradients={dimensions}:seed={seed}:n=4:type=spiral:speed=0.08,drawgrid=w=16:h=16:t=1:c=white@0.2"
+            return gradient(dimensions, seed, 4, "spiral", 0.08) + ",drawgrid=w=16:h=16:t=1:c=white@0.2"
         case "mosaïque":
             return f"testsrc={dimensions},negate,crop={scene.width - 16}:{scene.height - 16}:x='8+6*sin(3*t)':y='8+6*cos(2*t)',scale={scene.size}"
         case "grain-fort":
@@ -110,6 +111,13 @@ def filtergraph(scene, seed):
             return cut_graph(scene, seed, dimensions)
         case _:
             raise ValueError(f"Unknown scene {scene.name}")
+
+
+def gradient(dimensions, seed, colors, kind, speed):
+    # FFmpeg's filter seed does not seed the option parser's default "random" colors.
+    palette = random.Random(seed)
+    explicit_colors = "".join(f":c{index}=0x{palette.getrandbits(24):06x}" for index in range(8))
+    return f"gradients={dimensions}:seed={seed}:n={colors}:type={kind}:speed={speed}{explicit_colors}"
 
 
 def cut_graph(scene, seed, dimensions):
