@@ -85,3 +85,34 @@ done
 | --- | --- |
 | Texte brut | `adf3998bb7b7e194747c60002b122b1f9a09c855603b198a987fea0652358ee8` |
 | Premier sous-titre en gras | `6ea06d5da3e3d657db96bfd839722ef9d821da5c77a8443b9b3f581a897d1bd3` |
+
+## Fixture QuickTime avec recadrage et rotation
+
+La mire contient 24 images H.264 progressives à 20 images/s. Le raster de 1 440 × 1 080 est recadré à 1 308 × 980 puis tourné de −90°. Deux pistes `mebx` contiennent six échantillons synthétiques. La piste AAC LC mono à 44,1 kHz est silencieuse. Les images sont codées en intra pour que la conversion dispose d’une marge de taille avec un contenu déterministe. La compression gzip limite la place du MOV dans le dépôt. La réserve de qualification indépendante est produite par `tools/generate_quicktime_display_corpus.py`.
+
+Reproduire la ressource depuis la racine du dépôt avec FFmpeg 7.1.6 `libx264` et AAC. La recette Maven utilise ensuite FFmpeg 8.1.4 et le vérificateur de Slimdeo.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'smptebars=size=1440x1080:rate=20' -f lavfi -i 'anullsrc=r=44100:cl=mono' -t 1.20 \
+  -c:v libx264 -preset veryfast -profile:v high -crf 20 -pix_fmt yuv420p -g 1 -bf 0 -threads:v 1 \
+  -vf 'scale=1440:1080:flags=bicubic:out_range=full,setparams=range=full:color_primaries=smpte432:color_trc=bt709:colorspace=smpte170m' \
+  -x264-params colorprim=smpte432:transfer=bt709:colormatrix=smpte170m:fullrange=on:chromaloc=0 -color_range pc \
+  -video_track_timescale 600 -c:a aac -profile:a aac_low -b:a 64k \
+  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact fixture-display-base.mov
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+from generate_quicktime_display_corpus import append_display_metadata
+
+fixture = Path('fixture-displayed.mov')
+append_display_metadata(Path('fixture-display-base.mov'), fixture, sequence=0)
+encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+Path('src/test/resources/media/quicktime-cropped-rotated.mov.gz.b64').write_text(
+    '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+Le MOV décompressé fait 39 928 octets. Son SHA-256 est `05afa1e6784c875986ea898307a3b19747d119eebd7fe50aba431854fcb9ac44`. Les mires voisines sont construites par les tests en modifiant la matrice, l’ouverture propre ou deux durées d’image, tout en préservant la durée totale de la piste.

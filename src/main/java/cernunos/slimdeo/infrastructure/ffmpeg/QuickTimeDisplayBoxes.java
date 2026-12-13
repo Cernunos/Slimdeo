@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
+
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
+
+/** Checks original aperture fractions before ffprobe can round them to integer margins. */
+final class QuickTimeDisplayBoxes {
+    private static final int MAX_BOXES = 4096;
+    private static final int VISUAL_SAMPLE_FIELDS = 78;
+
+    private QuickTimeDisplayBoxes() { }
+
+    static void verify(Path source, QuickTimeDisplay display) throws IOException, InterruptedException {
+        try (var file = new RandomAccessFile(source.toFile(), "r")) {
+            var movie = required(boxes(file, 0, file.length()), "moov");
+            var video = videoTrack(file, movie);
+            var sample = visualSample(file, video);
+            verifyCleanAperture(file, sample, display);
+            verifyTrackApertures(file, video, display);
+        } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
+            var invalid = invalid("The QuickTime aperture box is truncated or invalid.");
+            invalid.initCause(failure);
+            throw invalid;
+        }
+    }
+
+    private static List<Box> videoTrack(RandomAccessFile file, Box movie) throws IOException, InterruptedException {
+        List<Box> video = List.of();
+        for (var track : ofType(children(file, movie), "trak")) {
+            var trackBoxes = children(file, track);
+            var media = children(file, required(trackBoxes, "mdia"));
+            var handler = required(media, "hdlr");
+            if (readInt(file, handler, 8) == type("vide")) {
+                if (!video.isEmpty()) {
+                    throw invalid("The QuickTime aperture requires exactly one video track.");
+                }
+                video = trackBoxes;
+            }
+        }
+        if (video.isEmpty()) {
+            throw invalid("The QuickTime aperture has no corresponding video track.");
+        }
+        return video;
+    }
+
+    private static Box visualSample(RandomAccessFile file, List<Box> video) throws IOException, InterruptedException {
+        var media = children(file, required(video, "mdia"));
+        var information = children(file, required(media, "minf"));
+        var table = children(file, required(information, "stbl"));
+        var description = required(table, "stsd");
+        if (readInt(file, description, 0) != 0 || readInt(file, description, 4) != 1) {
+            throw invalid("The QuickTime aperture requires exactly one video sample description.");
+        }
+        var samples = boxes(file, description.payload() + 8, description.end());
+        if (samples.size() != 1) {
+            throw invalid("The QuickTime aperture video sample description is incomplete.");
+        }
+        return required(samples, "avc1");
+    }
+
+    private static void verifyCleanAperture(RandomAccessFile file, Box sample, QuickTimeDisplay display)
+            throws IOException, InterruptedException {
+        if (sample.payloadLength() < VISUAL_SAMPLE_FIELDS) {
+            throw invalid("The QuickTime video sample description is truncated.");
+        }
+        var clap = required(boxes(file, sample.payload() + VISUAL_SAMPLE_FIELDS, sample.end(), true), "clap");
+        if (clap.payloadLength() != 8L * Integer.BYTES) {
+            throw invalid("The QuickTime clean aperture description has an unsupported structure.");
+        }
+        file.seek(clap.payload());
+        verifyRationals(file, display.cleanWidth(), display.cleanHeight(), 0, 0);
+    }
+
+    private static void verifyTrackApertures(RandomAccessFile file, List<Box> video, QuickTimeDisplay display)
+            throws IOException, InterruptedException {
+        var descriptions = ofType(video, "tapt");
+        if (descriptions.isEmpty()) {
+            return;
+        }
+        if (descriptions.size() != 1) {
+            throw invalid("The QuickTime track has more than one aperture description.");
+        }
+        var apertures = children(file, descriptions.getFirst());
+        if (apertures.size() != 3) {
+            throw invalid("The QuickTime track aperture description is incomplete or unsupported.");
+        }
+        verifyIntegers(file, required(apertures, "clef"), 0, display.cleanWidth() << 16, display.cleanHeight() << 16);
+        verifyIntegers(file, required(apertures, "prof"), 0, display.rasterWidth() << 16, display.rasterHeight() << 16);
+        verifyIntegers(file, required(apertures, "enof"), 0, display.rasterWidth() << 16, display.rasterHeight() << 16);
+    }
+
+    private static void verifyIntegers(RandomAccessFile file, Box box, int... values) throws IOException {
+        if (box.payloadLength() != (long) values.length * Integer.BYTES) {
+            throw invalid("The QuickTime aperture description has an unsupported structure.");
+        }
+        file.seek(box.payload());
+        for (int value : values) {
+            if (file.readInt() != value) {
+                throw invalid("The QuickTime aperture contains fractional or unsupported dimensions or offsets.");
+            }
+        }
+    }
+
+    private static void verifyRationals(RandomAccessFile file, int... values) throws IOException {
+        for (int value : values) {
+            int numerator = file.readInt();
+            int denominator = file.readInt();
+            if (denominator <= 0 || numerator != (long) value * denominator) {
+                throw invalid("The QuickTime clean aperture has fractional or unsupported dimensions or offsets.");
+            }
+        }
+    }
+
+    private static int readInt(RandomAccessFile file, Box box, int position) throws IOException {
+        if (box.payloadLength() < position + Integer.BYTES) {
+            throw invalid("The QuickTime aperture description is truncated.");
+        }
+        file.seek(box.payload() + position);
+        return file.readInt();
+    }
+
+    private static List<Box> children(RandomAccessFile file, Box container) throws IOException, InterruptedException {
+        return boxes(file, container.payload(), container.end());
+    }
+
+    private static List<Box> boxes(RandomAccessFile file, long start, long end) throws IOException, InterruptedException {
+        return boxes(file, start, end, false);
+    }
+
+    private static List<Box> boxes(RandomAccessFile file, long start, long end, boolean visualExtensions)
+            throws IOException, InterruptedException {
+        var result = new ArrayList<Box>();
+        for (long offset = start; offset < end; ) {
+            if (Thread.interrupted()) {
+                throw new InterruptedException("QuickTime aperture inspection interrupted");
+            }
+            if (visualExtensions && end - offset == Integer.BYTES) {
+                // Legacy QuickTime visual sample descriptions may end with a four-byte zero terminator.
+                file.seek(offset);
+                if (file.readInt() == 0) {
+                    break;
+                }
+            }
+            if (result.size() == MAX_BOXES) {
+                throw invalid("The QuickTime aperture has too many enclosing metadata boxes.");
+            }
+            var box = IsoMediaBoxes.header(file, offset, end);
+            result.add(box);
+            offset = box.end();
+        }
+        return result;
+    }
+
+    private static Box required(List<Box> boxes, String fourcc) throws UnsupportedSourceException {
+        var matches = ofType(boxes, fourcc);
+        if (matches.size() != 1) {
+            throw invalid("The QuickTime aperture requires exactly one " + fourcc + " box.");
+        }
+        return matches.getFirst();
+    }
+
+    private static List<Box> ofType(List<Box> boxes, String fourcc) {
+        int expected = type(fourcc);
+        return boxes.stream().filter(box -> box.type() == expected).toList();
+    }
+
+    private static UnsupportedSourceException invalid(String explanation) {
+        return new UnsupportedSourceException(Reason.QUICKTIME_DISPLAY_CROP, explanation);
+    }
+}

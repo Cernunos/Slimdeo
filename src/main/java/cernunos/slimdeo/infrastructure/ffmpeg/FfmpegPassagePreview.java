@@ -66,7 +66,7 @@ public final class FfmpegPassagePreview implements PassagePreview {
         return MediaCommands.runBytes(input.getParent(), List.of(
                 "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-noautorotate", "-threads", "2", "-i", input.toString(),
+                "-threads", "2", "-i", input.toString(),
                 "-map", "0:V:0", "-vf", filter, "-fps_mode", "passthrough", "-frames:v", "1",
                 "-pix_fmt", "rgb24", "-threads:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"),
                 FRAME_TIMEOUT);
