@@ -21,7 +21,7 @@ PENDING = []
 
 def handle_method(_bus, sender, _path, _interface, _method, parameters, invocation):
     app_id, window, reason, flags = parameters.unpack()
-    if (app_id, window, flags) != ("io.github.cernunos.slimdeo", 0, 8):
+    if (app_id, window, flags) != ("cernunos.slimdeo", 0, 8):
         EVENTS.put(("unexpected", parameters.unpack()))
         invocation.return_dbus_error(MANAGER + ".InvalidArguments", "Expected an idle-only request")
     elif reason == "denied":

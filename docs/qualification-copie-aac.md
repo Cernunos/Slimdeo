@@ -25,7 +25,7 @@ for split in calibration reserve edge; do
   python3 tools/generate_aac_copy_corpus.py target/aac-corpus "$split" \
     --ffmpeg /chemin/vers/ffmpeg-complet --ffprobe /chemin/vers/ffprobe
   java -Dslimdeo.media.dir=/chemin/vers/media -cp target/classes:target/benchmark-tools \
-    io.github.cernunos.slimdeo.infrastructure.ffmpeg.MeasureMkvSize \
+    cernunos.slimdeo.infrastructure.ffmpeg.MeasureMkvSize \
     target/aac-corpus "$split" "target/aac-$split" 2
 done
 python3 tools/audit_aac_copy_audio.py --ffmpeg /chemin/vers/media/ffmpeg \
@@ -34,7 +34,7 @@ python3 tools/audit_aac_copy_audio.py --ffmpeg /chemin/vers/media/ffmpeg \
 
 Le jeu de mise au point et la réserve ont des graines distinctes. La réserve contient 18 sources par couple conteneur et fréquence. Matroska alterne un encodage AAC natif et un remuxage depuis ADTS. Les variantes MP4 admissibles du banc sont remuxées d’ADTS sans liste d’édition. Le jeu de limites contient les MP4 natifs avec amorçage aux trois fréquences. Le banc de taille compare la formule du lot #34 à la taille effectivement publiée par la recette normale. L’audit indépendant vérifie les dates des paquets, les comptes et les empreintes sur les sorties publiées.
 
-Pour mesurer le surcoût, lancer `io.github.cernunos.slimdeo.infrastructure.ffmpeg.MeasureAacDecodedProof <source> <sortie>` avec le même classpath et les mêmes outils sur un couple déjà publié. Le programme échauffe les deux voies puis alterne entre le décodage audio du candidat seul et la comparaison intégrale des deux médias sur cinq paires.
+Pour mesurer le surcoût, lancer `cernunos.slimdeo.infrastructure.ffmpeg.MeasureAacDecodedProof <source> <sortie>` avec le même classpath et les mêmes outils sur un couple déjà publié. Le programme échauffe les deux voies puis alterne entre le décodage audio du candidat seul et la comparaison intégrale des deux médias sur cinq paires.
 
 ## Résultats
 

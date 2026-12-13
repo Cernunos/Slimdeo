@@ -28,7 +28,7 @@ for split in calibration reserve edge; do
   python3 tools/generate_mkv_size_corpus.py target/corpus-mkv "$split" \
     --ffmpeg /chemin/vers/ffmpeg-complet --ffprobe /chemin/vers/media/ffprobe
   java -Dslimdeo.media.dir=/chemin/vers/media -cp target/classes:target/benchmark-tools \
-    io.github.cernunos.slimdeo.infrastructure.ffmpeg.MeasureMkvSize \
+    cernunos.slimdeo.infrastructure.ffmpeg.MeasureMkvSize \
     target/corpus-mkv "$split" "target/mkv-$split" 2 aac-candidat
 done
 ```

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
-import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue.Reason;
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
-import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.application.BatchFiles.ScanProgress;
+import cernunos.slimdeo.application.BatchFiles.ScanIssue.Reason;
+import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

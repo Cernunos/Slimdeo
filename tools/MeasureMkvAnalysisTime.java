@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
-import io.github.cernunos.slimdeo.application.AudioMode;
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.application.ConvertAv1;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import cernunos.slimdeo.application.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.AudioMode;
+import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.application.ConvertAv1;
+import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

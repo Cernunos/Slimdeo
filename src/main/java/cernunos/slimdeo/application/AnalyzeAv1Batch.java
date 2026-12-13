@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import cernunos.slimdeo.application.BatchPlan.Entry;
+import cernunos.slimdeo.application.BatchPlan.Problem;
+import cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import cernunos.slimdeo.domain.QualityTarget;
+
+/** Estimates each distinct source in a draft without preparing or writing its destination. */
+public final class AnalyzeAv1Batch {
+    public record Estimate(int index, int targetVmaf, Optional<Av1Analysis> analysis, Optional<IOException> error) {
+    }
+
+    private final ConvertAv1 converter;
+    private final BatchFiles files;
+
+    public AnalyzeAv1Batch(ConvertAv1 converter, BatchFiles files) {
+        this.converter = converter;
+        this.files = files;
+    }
+
+    public static boolean canAnalyze(Entry entry) {
+        return entry.sourceIdentity().isPresent() && entry.problem().filter(Problem::preventsSourceAnalysis).isEmpty();
+    }
+
+    public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, Consumer<Integer> progress)
+            throws IOException, InterruptedException {
+        return analyze(plan, vmafTarget, audioMode, VideoTreatment.PRESERVE, progress);
+    }
+
+    public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
+                                  Consumer<Integer> progress) throws IOException, InterruptedException {
+        QualityTarget.forPoints(vmafTarget);
+        if (plan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze)) {
+            return List.of();
+        }
+        var tools = converter.validateTools();
+        var defaults = new BatchRecipe(vmafTarget, audioMode, treatment);
+        var estimates = new ArrayList<Estimate>();
+        for (int index = 0; index < plan.entries().size(); index++) {
+            Entry entry = plan.entries().get(index);
+            if (canAnalyze(entry)) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException("Batch analysis interrupted");
+                }
+                progress.accept(index);
+                estimates.add(analyze(index, entry, entry.recipeOr(defaults), tools));
+            }
+        }
+        return List.copyOf(estimates);
+    }
+
+    private Estimate analyze(int index, Entry entry, BatchRecipe recipe, EncodingToolStatus tools)
+            throws InterruptedException {
+        try {
+            checkSource(entry);
+            var source = entry.sourceIdentity().orElseThrow();
+            var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), recipe.targetVmaf(),
+                    recipe.audioMode(), recipe.videoTreatment(), tools);
+            checkSource(entry);
+            return new Estimate(index, recipe.targetVmaf(), Optional.of(analysis), Optional.empty());
+        } catch (IOException failure) {
+            return new Estimate(index, recipe.targetVmaf(), Optional.empty(), Optional.of(failure));
+        }
+    }
+
+    private void checkSource(Entry entry) throws IOException {
+        if (!files.sourceIdentity(entry.source()).equals(entry.sourceIdentity())) {
+            throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        }
+    }
+}

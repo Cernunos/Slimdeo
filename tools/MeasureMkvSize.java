@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package io.github.cernunos.slimdeo.infrastructure.ffmpeg;
+package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,16 +16,16 @@ import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.ToDoubleFunction;
-import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
-import io.github.cernunos.slimdeo.application.AudioMode;
-import io.github.cernunos.slimdeo.application.Av1Analysis;
-import io.github.cernunos.slimdeo.application.Av1ConversionResult;
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.application.ConvertAv1;
-import io.github.cernunos.slimdeo.application.MkvSizeEstimate;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import cernunos.slimdeo.application.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.AudioMode;
+import cernunos.slimdeo.application.Av1Analysis;
+import cernunos.slimdeo.application.Av1ConversionResult;
+import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.application.ConvertAv1;
+import cernunos.slimdeo.application.MkvSizeEstimate;
+import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
 /** Compares draft estimates and real, unmodified AV1 publications on one corpus split. */
 public final class MeasureMkvSize {

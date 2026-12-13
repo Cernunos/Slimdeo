@@ -22,7 +22,7 @@ from icon import write_icons
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "target"
 NAME = "Slimdeo"
-MAIN_CLASS = "io.github.cernunos.slimdeo.bootstrap.SlimdeoLauncher"
+MAIN_CLASS = "cernunos.slimdeo.bootstrap.SlimdeoLauncher"
 UPGRADE_UUID = "e8c0f451-93f6-4e98-99d7-413c64bb4171"
 APP_DESCRIPTION = "Desktop video compression with quality verification"
 RUNTIME_MODULES = "java.desktop,java.logging,java.xml,jdk.localedata,jdk.unsupported"

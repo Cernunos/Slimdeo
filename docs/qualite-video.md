@@ -25,7 +25,7 @@ Le rapport affiche trois lectures complémentaires.
 - **Le 5e centile par image** indique le niveau dans le bas de la distribution. Un défaut concentré sur moins de 5 % des images peut laisser cet indicateur élevé.
 - **La fenêtre glissante la plus faible d’environ une seconde** situe un passage pour l’examen. Le comparatif montre une même image décodée des deux côtés. L’examen du mouvement et des variations dans le temps demande de visionner la séquence.
 
-Le test natif encode une mire `testsrc2` de 30 secondes en SDR 4:2:0 8 bits, à 256 × 144 et 25 images/s. Le filtre `boxblur` agit de 11 s incluses à 12 s exclues. Reproduction du lot 11C sous Linux avec FFmpeg et ffprobe `n8.1.4-18-g22b33bc196-20261210`, SVT-AV1 `v4.3.0-152-g5fdf6b2f3`, libvmaf `cf677ba` et le modèle `vmaf_v0.6.1`. La source FFV1 fait 4 340 274 octets. Les 750 images sont comparées. [Test d’intégration de fidélité AV1](../src/test/java/io/github/cernunos/slimdeo/infrastructure/ffmpeg/Av1FidelityIntegrationTest.java)
+Le test natif encode une mire `testsrc2` de 30 secondes en SDR 4:2:0 8 bits, à 256 × 144 et 25 images/s. Le filtre `boxblur` agit de 11 s incluses à 12 s exclues. Reproduction du lot 11C sous Linux avec FFmpeg et ffprobe `n8.1.4-18-g22b33bc196-20261210`, SVT-AV1 `v4.3.0-152-g5fdf6b2f3`, libvmaf `cf677ba` et le modèle `vmaf_v0.6.1`. La source FFV1 fait 4 340 274 octets. Les 750 images sont comparées. [Test d’intégration de fidélité AV1](../src/test/java/cernunos/slimdeo/infrastructure/ffmpeg/Av1FidelityIntegrationTest.java)
 
 | Variante | Moyenne | 5e centile | Pire fenêtre à 11–12 s | Octets du candidat | Décision à 97 |
 | --- | ---: | ---: | ---: | ---: | --- |

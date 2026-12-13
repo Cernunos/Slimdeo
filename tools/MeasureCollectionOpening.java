@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
+import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

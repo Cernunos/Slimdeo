@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.application;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.OptionalLong;
+
+public interface ConversionWorkspace {
+    Staging open(Path source, Path destination) throws IOException, InterruptedException;
+
+    /** Reclaims only conversion scratch space that the adapter can prove is abandoned. */
+    default void recover() throws IOException, InterruptedException {
+    }
+
+    /** Opens private scratch space for analysis without preparing or creating a destination. */
+    default SourceStaging openAnalysis(Path source) throws IOException, InterruptedException {
+        throw new IOException("This workspace does not support analysis without a destination");
+    }
+
+    interface SourceStaging extends AutoCloseable {
+        Path directory();
+
+        default Optional<String> sourceSha256() {
+            return Optional.empty();
+        }
+
+        void checkSource() throws IOException, InterruptedException;
+
+        /** Checks for identity changes without reading the full source again, when supported. */
+        default void checkSourceIdentity() throws IOException, InterruptedException {
+        }
+
+        /** A best-effort snapshot of logical file sizes in the private work directory. */
+        default OptionalLong temporaryBytes() {
+            return OptionalLong.empty();
+        }
+
+        @Override
+        void close() throws IOException;
+    }
+
+    interface Staging extends SourceStaging {
+        void publish(Path candidate) throws IOException;
+
+        void discard(Path candidate) throws IOException;
+    }
+}

@@ -113,7 +113,7 @@ Build the [private media payload](packaging/media/README.md) for your target. Wi
 
 ## Project structure
 
-The Java sources share the `io.github.cernunos.slimdeo` namespace.
+The Java sources share the `cernunos.slimdeo` namespace.
 
 | Package | Responsibility |
 | --- | --- |

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import io.github.cernunos.slimdeo.application.AudioMode;
-import io.github.cernunos.slimdeo.application.BatchFiles;
-import io.github.cernunos.slimdeo.application.BatchRecipe;
-import io.github.cernunos.slimdeo.application.BatchRequest;
-import io.github.cernunos.slimdeo.application.BatchRequest.RowOptions;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch.DraftInventory;
-import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
-import io.github.cernunos.slimdeo.application.VideoContentProbe;
-import io.github.cernunos.slimdeo.application.VideoTreatment;
-import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
-import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
-import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.application.AudioMode;
+import cernunos.slimdeo.application.BatchFiles;
+import cernunos.slimdeo.application.BatchRecipe;
+import cernunos.slimdeo.application.BatchRequest;
+import cernunos.slimdeo.application.BatchRequest.RowOptions;
+import cernunos.slimdeo.application.PlanAv1Batch;
+import cernunos.slimdeo.application.PlanAv1Batch.DraftInventory;
+import cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.VideoContentProbe;
+import cernunos.slimdeo.application.VideoTreatment;
+import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 
 import java.io.IOException;
 import java.nio.file.Files;
