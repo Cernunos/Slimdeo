@@ -191,7 +191,7 @@ public final class ConvertAv1 {
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(source, staging.directory()));
                 costs.begin(ConversionStage.SAMPLING);
                 Selection selection = chooseSetting(source, inspected.duration(), staging, target, NO_OBSERVER,
-                        canReuse(staging, status), recipe, true);
+                        true, recipe, true); // The references belong to this analysis workspace.
                 var sample = selection.sample();
                 boolean reachesTarget = sample.score().compareTo(target.minimumScore()) >= 0;
                 MkvSizeEstimate mkv = reachesTarget ? inspected.estimateMkvSize(sample)
@@ -239,10 +239,10 @@ public final class ConvertAv1 {
     }
 
     private Selection chooseSetting(Path source, Duration duration, SourceStaging staging, QualityTarget target,
-                                    Observer observer, boolean reuse, MediaRecipe recipe, boolean measurePreparation)
+                                    Observer observer, boolean prepareReferences, MediaRecipe recipe, boolean measurePreparation)
             throws IOException, InterruptedException {
         long firstStarted = System.nanoTime();
-        try (var prepared = prepareSamples(source, duration, staging, observer, reuse, firstStarted, recipe)) {
+        try (var prepared = prepareSamples(source, duration, staging, observer, prepareReferences, firstStarted, recipe)) {
             for (int index = 0; index < CRF_SETTINGS.size(); index++) {
                 checkCancelled();
                 int crf = CRF_SETTINGS.get(index);
@@ -262,7 +262,7 @@ public final class ConvertAv1 {
                         Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                         Map.of(), recipe.encoding().id()));
                 if (passes || index == CRF_SETTINGS.size() - 1) {
-                    return new Selection(index, sample, measurePreparation && reuse ? staging.temporaryBytes() : OptionalLong.empty());
+                    return new Selection(index, sample, measurePreparation ? staging.temporaryBytes() : OptionalLong.empty());
                 }
             }
             throw new IllegalStateException("The CRF search must contain at least one setting");
@@ -270,9 +270,9 @@ public final class ConvertAv1 {
     }
 
     private Av1Encoder.PreparedSamples prepareSamples(Path source, Duration duration, SourceStaging staging,
-                                                       Observer observer, boolean reuse, long started, MediaRecipe recipe)
+                                                       Observer observer, boolean prepareReferences, long started, MediaRecipe recipe)
             throws IOException, InterruptedException {
-        if (!reuse && recipe.treatment().lut().isEmpty()) {
+        if (!prepareReferences && recipe.treatment().lut().isEmpty()) {
             return crf -> encoder.sample(source, duration, staging.directory(), crf);
         }
         try {

@@ -8,7 +8,7 @@ import java.util.Objects;
 /** A bounded inspection of a single, local candidate. Full media verification belongs to conversion. */
 @FunctionalInterface
 public interface VideoContentProbe {
-    enum Result { VIDEO, UNQUALIFIED, UNREADABLE, NOT_VIDEO, UNRECOGNIZED, INCONCLUSIVE, UNAVAILABLE }
+    enum Result { VIDEO, UNQUALIFIED, UNREADABLE, NOT_VIDEO, UNRECOGNIZED, INCONCLUSIVE, UNAVAILABLE, SOURCE_DOWNLOAD_REQUIRED }
 
     record Observation(Result result, boolean processStarted) {
         public Observation {

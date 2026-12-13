@@ -21,6 +21,7 @@ import java.util.function.LongConsumer;
 import cernunos.slimdeo.application.conversion.Av1Encoder;
 import cernunos.slimdeo.application.conversion.Av1Verifier;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
@@ -362,8 +363,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     "The input has a dedicated timecode track.");
             case "rtmd" -> new UnsupportedSourceException(Reason.CAMERA_METADATA_TRACK,
                     "The input has a dedicated camera metadata track.");
-            default -> new UnsupportedSourceException(Reason.ADDITIONAL_TRACK,
-                    "The input has a track outside the qualified video and audio layout.");
+            default -> UnsupportedSourceException.forAdditionalTrack(
+                    new DetectedTrack(row.field("codec_type"), row.field("codec_name"), row.field("codec_tag_string")));
         };
     }
 

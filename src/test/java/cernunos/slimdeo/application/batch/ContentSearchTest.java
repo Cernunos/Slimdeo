@@ -95,6 +95,23 @@ class ContentSearchTest {
     }
 
     @Test
+    void reportsDownloadRequiredWithoutLaunchingAProbeOrTreatingAnUnknownFileAsVideo() throws Exception {
+        var expected = file("scan/known.mp4");
+        file("scan/unknown.dat");
+        var content = new PlanAv1Batch(new LocalBatchFiles(), path -> new Observation(Result.SOURCE_DOWNLOAD_REQUIRED, false));
+        var result = content.plan(folderRequest().withContentSearch(true), ignored -> { });
+
+        assertEquals(0, result.discovery().probesStarted());
+        assertFalse(result.discovery().unavailable());
+        assertFalse(result.discovery().limited());
+        assertEquals(List.of(expected), result.plan().entries().stream().map(Entry::source).toList());
+        var entry = result.plan().entries().getFirst();
+        assertEquals(Problem.SOURCE_DOWNLOAD_REQUIRED, entry.problem().orElseThrow());
+        assertFalse(AnalyzeAv1Batch.canAnalyze(entry));
+        assertFalse(entry.ready());
+    }
+
+    @Test
     void limitsNativeProbesAndRetainsSafePreviewsForStandardNames() throws Exception {
         for (int index = 0; index < ContentSearch.MAX_PROCESSES + 2; index++) {
             file("scan/unknown-" + index + ".dat");

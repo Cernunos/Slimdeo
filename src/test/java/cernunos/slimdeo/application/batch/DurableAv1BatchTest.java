@@ -33,6 +33,7 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.EncodingToolsProbe;
 import cernunos.slimdeo.application.conversion.PassagePreview;
@@ -641,15 +642,17 @@ class DurableAv1BatchTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"TIMECODE_TRACK,", "UNSUPPORTED_PIXEL_FORMAT,", "UNSUPPORTED_PIXEL_FORMAT,yuvj420p"})
+    @CsvSource({"TIMECODE_TRACK,,", "UNSUPPORTED_PIXEL_FORMAT,,", "UNSUPPORTED_PIXEL_FORMAT,yuvj420p,",
+            "ADDITIONAL_TRACK,,", "ADDITIONAL_TRACK,,'raw '"})
     void restoresTheSpecificSourceRefusalAfterReopeningTheLot(UnsupportedSourceException.Reason reason,
-                                                             String pixelFormat) throws Exception {
+                                                             String pixelFormat, String trackTag) throws Exception {
         var fixture = new Fixture();
+        var track = Optional.ofNullable(trackTag).map(tag -> new DetectedTrack("data", "bin_data", tag));
+        var refusal = UnsupportedSourceException.restored(reason, Optional.ofNullable(pixelFormat), track);
         var verifier = new Av1Verifier() {
             @Override
             public Duration validateSource(Path source, Path directory) throws IOException {
-                throw pixelFormat == null ? new UnsupportedSourceException(reason, null)
-                        : UnsupportedSourceException.forPixelFormat(pixelFormat);
+                throw refusal;
             }
 
             @Override
@@ -665,6 +668,7 @@ class DurableAv1BatchTest {
         var error = assertInstanceOf(UnsupportedSourceException.class, restored.error().orElseThrow());
         assertEquals(reason, error.reason());
         assertEquals(Optional.ofNullable(pixelFormat), error.detectedPixelFormat());
+        assertEquals(track, error.detectedTrack());
         assertEquals(0, fixture.encoder.encodes);
         assertFalse(Files.exists(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));

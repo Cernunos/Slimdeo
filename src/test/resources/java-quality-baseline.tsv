@@ -36,14 +36,13 @@ METHOD_LINES	63	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#readTra
 METHOD_LINES	73	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
 METHOD_LINES	70	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio#matches(Path,Path,Path,Row,Row,BigDecimal,BigDecimal,boolean,Duration)
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
-TYPE_LINES	554	cernunos.slimdeo.application.batch.DurableAv1Batch
+TYPE_LINES	553	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_LINES	408	cernunos.slimdeo.application.conversion.ConvertAv1
 TYPE_LINES	439	cernunos.slimdeo.exposition.javafx.BatchTable
 TYPE_LINES	701	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_LINES	1253	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_LINES	561	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier
 TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
-TYPE_LINES	464	cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace
 TYPE_METHODS	43	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_METHODS	71	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_METHODS	77	cernunos.slimdeo.exposition.javafx.SlimdeoView

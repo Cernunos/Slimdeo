@@ -32,6 +32,7 @@ import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCameraTracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegPictureFormat;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.LocalPaths;
+import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
 
 /** Probes a bounded sample without exposing the source path or other files to ffprobe. */
 public final class FfprobeDiscovery implements VideoContentProbe {
@@ -59,7 +60,11 @@ public final class FfprobeDiscovery implements VideoContentProbe {
         }
         try {
             Path path = source.toAbsolutePath().normalize();
-            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            var status = WindowsCloudFiles.status(path);
+            if (status == WindowsCloudFiles.Status.DOWNLOAD_REQUIRED) {
+                return new Observation(Result.SOURCE_DOWNLOAD_REQUIRED, false);
+            }
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && status != WindowsCloudFiles.Status.LOCAL_CLOUD_FILE) {
                 return new Observation(Result.UNREADABLE, false);
             }
             Path realPath = path.toRealPath();

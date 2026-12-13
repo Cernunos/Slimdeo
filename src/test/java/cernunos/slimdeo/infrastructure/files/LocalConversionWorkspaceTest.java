@@ -17,6 +17,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -69,7 +72,7 @@ class LocalConversionWorkspaceTest {
         try (var staging = workspace.openAnalysis(source)) {
             stage = staging.directory();
             assertFalse(stage.toRealPath().startsWith(files.toRealPath()));
-            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            assertTrue(staging.sourceSha256().isEmpty());
             assertEquals(OptionalLong.of(0), staging.temporaryBytes());
             Path excerpts = Files.createDirectory(stage.resolve("excerpts"));
             Files.write(excerpts.resolve("reference.mkv"), new byte[7]);
@@ -92,7 +95,7 @@ class LocalConversionWorkspaceTest {
     @Test
     void rejectsASourceChangedAfterAnalysisBegan() throws Exception {
         Path source = Files.writeString(files.resolve("source.mkv"), "original");
-        var modificationTime = Files.getLastModifiedTime(source);
+        Files.setLastModifiedTime(source, FileTime.from(Instant.parse("2026-01-01T00:00:00Z")));
 
         try (var staging = workspace.openAnalysis(source)) {
             Files.writeString(source, "different size");
@@ -100,7 +103,35 @@ class LocalConversionWorkspaceTest {
                     assertThrows(ConversionPreflightException.class, staging::checkSourceIdentity).reason());
 
             Files.writeString(source, "modified");
+            Files.setLastModifiedTime(source, FileTime.from(Instant.parse("2026-01-02T00:00:00Z")));
+            assertEquals(Reason.SOURCE_CHANGED,
+                    assertThrows(ConversionPreflightException.class, staging::checkSource).reason());
+        }
+    }
+
+    @Test
+    void rejectsASourceReplacedAfterAnalysisBegan() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "original");
+        Path replacement = Files.writeString(files.resolve("replacement.mkv"), "another");
+
+        try (var staging = workspace.openAnalysis(source)) {
+            Files.move(replacement, source, StandardCopyOption.REPLACE_EXISTING);
+            assertEquals(Reason.SOURCE_CHANGED,
+                    assertThrows(ConversionPreflightException.class, staging::checkSource).reason());
+        }
+    }
+
+    @Test
+    void conversionStillRejectsAContentChangeAtTheSameSizeAndModifiedTime() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "original");
+        Path destination = files.resolve("output.mkv");
+        var modificationTime = Files.getLastModifiedTime(source);
+
+        try (var staging = workspace.open(source, destination)) {
+            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            Files.writeString(source, "modified");
             Files.setLastModifiedTime(source, modificationTime);
+            staging.checkSourceIdentity();
             assertEquals(Reason.SOURCE_CHANGED,
                     assertThrows(ConversionPreflightException.class, staging::checkSource).reason());
         }

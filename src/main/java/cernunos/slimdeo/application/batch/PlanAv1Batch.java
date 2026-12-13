@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
 import cernunos.slimdeo.application.files.BatchFiles.ScanProgress;
@@ -65,7 +66,7 @@ public final class PlanAv1Batch {
         var inventory = reusable.isPresent() ? reusable.orElseThrow() : discover(scope, onProgress);
         var plan = planDestinations(request, outputRoot, inventory, reusable.isPresent());
         Set<Path> confirmed = plan.entries().stream()
-                .filter(entry -> entry.problem().filter(problem -> problem == Problem.SOURCE_CHANGED).isEmpty())
+                .filter(entry -> entry.problem().filter(PlanAv1Batch::takesPrecedenceOverMissingIdentity).isEmpty())
                 .map(Entry::source).filter(inventory.verified.paths()::contains).collect(Collectors.toUnmodifiableSet());
         return new ImportResult(plan, inventory.issues, request.defaultRecipe(), inventory.discovery, inventory,
                 confirmed, inventory.verified.historyPartial());
@@ -119,13 +120,14 @@ public final class PlanAv1Batch {
                 sources.add(new Source(source, Optional.of(directory.relativize(source.getParent()))));
             }
         }
-        var identities = new HashMap<Path, Optional<FileIdentity>>();
+        var identities = new HashMap<Path, SourceReading>();
         var observed = new ArrayList<ObservedSource>();
         for (Source source : sources) {
             checkCancelled();
             if (!scope.excludedSources().contains(source.path())) {
-                var identity = identities.computeIfAbsent(source.path(), this::readIdentity);
-                observed.add(new ObservedSource(source, identity, content.flatMap(search -> search.problem(source.path()))));
+                var reading = identities.computeIfAbsent(source.path(), this::readSource);
+                var problem = reading.problem().or(() -> content.flatMap(search -> search.problem(source.path())));
+                observed.add(new ObservedSource(source, reading.identity(), problem));
             }
         }
         var verified = verifyPublishedOutputs(identities);
@@ -133,13 +135,13 @@ public final class PlanAv1Batch {
                 verified);
     }
 
-    private VerifiedOutputs verifyPublishedOutputs(Map<Path, Optional<FileIdentity>> identities) throws InterruptedException {
+    private VerifiedOutputs verifyPublishedOutputs(Map<Path, SourceReading> identities) throws InterruptedException {
         var candidates = new HashMap<Path, List<Path>>();
         for (var entry : identities.entrySet()) {
             checkCancelled();
-            if (entry.getValue().isPresent()) {
+            if (entry.getValue().identity().isPresent()) {
                 Path path = entry.getKey();
-                Path canonical = entry.getValue().orElseThrow().canonicalPath();
+                Path canonical = entry.getValue().identity().orElseThrow().canonicalPath();
                 candidates.computeIfAbsent(path, ignored -> new ArrayList<>()).add(path);
                 if (!canonical.equals(path)) {
                     // A publication beside its source records the canonical path, including on Windows.
@@ -161,7 +163,7 @@ public final class PlanAv1Batch {
         for (var proof : history.proofs()) {
             checkCancelled();
             for (Path path : candidates.getOrDefault(proof.destination(), List.of())) {
-                if (identities.get(path).orElseThrow().sizeBytes() == proof.sizeBytes()) {
+                if (identities.get(path).identity().orElseThrow().sizeBytes() == proof.sizeBytes()) {
                     expectedDigests.computeIfAbsent(path, ignored -> new HashSet<>()).add(proof.sha256());
                 }
             }
@@ -172,7 +174,7 @@ public final class PlanAv1Batch {
             checkCancelled();
             Path path = candidate.getKey();
             try {
-                if (files.sourceFingerprint(path, identities.get(path).orElseThrow())
+                if (files.sourceFingerprint(path, identities.get(path).identity().orElseThrow())
                         .filter(candidate.getValue()::contains).isPresent()) {
                     confirmed.add(path);
                 }
@@ -189,7 +191,7 @@ public final class PlanAv1Batch {
         var distinctPaths = new HashSet<Path>();
         var distinctKeys = new HashSet<String>();
         var occurrences = new HashMap<Path, Integer>();
-        var currentIdentities = new HashMap<Path, Optional<FileIdentity>>();
+        var currentIdentities = new HashMap<Path, SourceReading>();
         boolean validSuffix = Av1OutputNaming.validSuffix(request.suffix());
         var template = request.nameTemplate().flatMap(Av1OutputNaming::template);
         for (ObservedSource observed : inventory.sources) {
@@ -202,12 +204,10 @@ public final class PlanAv1Batch {
                 }
             }
             var options = request.rowOptions().getOrDefault(source.path(), BatchRequest.RowOptions.INHERITED);
-            var problem = observed.contentProblem();
             boolean verified = inventory.verified.paths().contains(source.path());
-            if ((recheckSources || verified)
-                    && !observed.identity().equals(currentIdentities.computeIfAbsent(source.path(), this::readIdentity))) {
-                problem = Optional.of(Problem.SOURCE_CHANGED);
-            }
+            var problem = recheckSources || verified
+                    ? currentIdentities.computeIfAbsent(source.path(), this::readSource).problemFor(observed)
+                    : observed.contentProblem();
             Entry entry = preview(source, observed.identity(), request, outputRoot, validSuffix, template, options,
                     entries.size() + 1, problem);
             if (!options.isInherited()) {
@@ -234,8 +234,9 @@ public final class PlanAv1Batch {
     private Entry preview(Source source, Optional<FileIdentity> sourceIdentity, BatchRequest request,
                           Optional<Path> outputRoot, boolean validSuffix, Optional<Av1OutputNaming.Template> batchTemplate,
                           BatchRequest.RowOptions options, int index, Optional<Problem> contentProblem) {
-        if (contentProblem.filter(problem -> problem == Problem.SOURCE_CHANGED).isPresent()) {
-            return blocked(source, sourceIdentity, Problem.SOURCE_CHANGED);
+        var sourceProblem = contentProblem.filter(PlanAv1Batch::takesPrecedenceOverMissingIdentity);
+        if (sourceProblem.isPresent()) {
+            return blocked(source, sourceIdentity, sourceProblem.orElseThrow());
         }
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
@@ -274,11 +275,17 @@ public final class PlanAv1Batch {
         return new Entry(source.path(), identity, Optional.empty(), Optional.empty(), Optional.of(problem));
     }
 
-    private Optional<FileIdentity> readIdentity(Path source) {
+    private static boolean takesPrecedenceOverMissingIdentity(Problem problem) {
+        return problem == Problem.SOURCE_CHANGED || problem == Problem.SOURCE_DOWNLOAD_REQUIRED;
+    }
+
+    private SourceReading readSource(Path source) {
         try {
-            return files.sourceIdentity(source);
-        } catch (IOException unavailable) {
-            return Optional.empty();
+            return new SourceReading(files.sourceIdentity(source), Optional.empty());
+        } catch (IOException failure) {
+            return failure instanceof ConversionPreflightException preflight
+                    && preflight.reason() == ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED
+                    ? SourceReading.DOWNLOAD_REQUIRED : SourceReading.UNAVAILABLE;
         }
     }
 
@@ -308,6 +315,16 @@ public final class PlanAv1Batch {
     }
 
     private record ObservedSource(Source source, Optional<FileIdentity> identity, Optional<Problem> contentProblem) {
+    }
+
+    private record SourceReading(Optional<FileIdentity> identity, Optional<Problem> problem) {
+        private static final SourceReading UNAVAILABLE = new SourceReading(Optional.empty(), Optional.empty());
+        private static final SourceReading DOWNLOAD_REQUIRED =
+                new SourceReading(Optional.empty(), Optional.of(Problem.SOURCE_DOWNLOAD_REQUIRED));
+
+        private Optional<Problem> problemFor(ObservedSource observed) {
+            return problem.or(() -> observed.identity().equals(identity) ? observed.contentProblem() : Optional.of(Problem.SOURCE_CHANGED));
+        }
     }
 
     private record VerifiedOutputs(Set<Path> paths, boolean historyPartial) {

@@ -53,9 +53,7 @@ import cernunos.slimdeo.domain.conversion.BatchRecipe;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
 final class Messages {
-    private enum AnalysisStatus {
-        TARGET_MET, BELOW_TARGET, UNSUPPORTED, FAILED
-    }
+    private enum AnalysisStatus { TARGET_MET, BELOW_TARGET, UNSUPPORTED, DOWNLOAD_REQUIRED, FAILED }
 
     private final Locale locale;
     private final boolean bundledTools;
@@ -265,12 +263,13 @@ final class Messages {
     }
 
     private static AnalysisStatus analysisOutcome(Estimate estimate) {
-        if (estimate.error().isPresent()) {
-            return estimate.error().orElseThrow() instanceof UnsupportedSourceException
-                    ? AnalysisStatus.UNSUPPORTED : AnalysisStatus.FAILED;
-        }
-        return estimate.analysis().orElseThrow().reachesSampleTarget()
-                ? AnalysisStatus.TARGET_MET : AnalysisStatus.BELOW_TARGET;
+        return switch (estimate.error().orElse(null)) {
+            case ConversionPreflightException failure when failure.reason() == ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED ->
+                    AnalysisStatus.DOWNLOAD_REQUIRED;
+            case UnsupportedSourceException _ -> AnalysisStatus.UNSUPPORTED;
+            case null -> estimate.analysis().orElseThrow().reachesSampleTarget() ? AnalysisStatus.TARGET_MET : AnalysisStatus.BELOW_TARGET;
+            default -> AnalysisStatus.FAILED;
+        };
     }
 
     String analysisDetails(Estimate estimate) {
@@ -734,9 +733,7 @@ final class Messages {
             return text("preflight." + failure.reason().name());
         }
         if (error instanceof UnsupportedSourceException unsupported) {
-            return unsupported.detectedPixelFormat()
-                    .map(pixels -> format("unsupported.pixelFormatDetected", pixels))
-                    .orElseGet(() -> text("unsupported." + unsupported.reason().name()));
+            return UnsupportedSourceMessages.describe(this, unsupported);
         }
         return withDiagnostic(text("conversion.error.unexpected"), error);
     }

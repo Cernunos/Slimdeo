@@ -30,6 +30,7 @@ import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.application.inspection.VideoInspectionException.Reason;
 import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
 
 /** Lit les caractéristiques d'une vidéo locale en utilisant ffprobe. */
 public final class Ffprobe implements VideoInspector {
@@ -43,7 +44,11 @@ public final class Ffprobe implements VideoInspector {
     @Override
     public VideoInfo inspect(Path input) throws IOException, InterruptedException {
         Path source = input.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(source)) {
+        var status = WindowsCloudFiles.status(source);
+        if (status == WindowsCloudFiles.Status.DOWNLOAD_REQUIRED) {
+            throw new VideoInspectionException(Reason.SOURCE_DOWNLOAD_REQUIRED);
+        }
+        if (!Files.isRegularFile(source) && status != WindowsCloudFiles.Status.LOCAL_CLOUD_FILE) {
             throw new VideoInspectionException(Reason.INPUT_UNAVAILABLE);
         }
         long fileSize = Files.size(source);

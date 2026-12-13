@@ -12,6 +12,7 @@ public final class VideoInspectionException extends IOException {
 
     public enum Reason {
         INPUT_UNAVAILABLE,
+        SOURCE_DOWNLOAD_REQUIRED,
         PROBE_UNAVAILABLE,
         PROBE_TIMEOUT,
         PROBE_REJECTED_INPUT,

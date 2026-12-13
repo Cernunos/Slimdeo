@@ -50,7 +50,7 @@ final class ContentSearch {
         }
         return switch (observation.result()) {
             case VIDEO, UNQUALIFIED, UNREADABLE, INCONCLUSIVE -> retain(path, observation.result());
-            case NOT_VIDEO, UNRECOGNIZED -> expectedVideo && retain(path, observation.result());
+            case NOT_VIDEO, UNRECOGNIZED, SOURCE_DOWNLOAD_REQUIRED -> expectedVideo && retain(path, observation.result());
             case UNAVAILABLE -> {
                 unavailable = true;
                 yield expectedVideo;
@@ -69,6 +69,7 @@ final class ContentSearch {
             case UNREADABLE, UNRECOGNIZED -> Optional.of(Problem.SOURCE_CONTENT_UNREADABLE);
             case INCONCLUSIVE -> Optional.of(Problem.SOURCE_CONTENT_UNCONFIRMED);
             case NOT_VIDEO -> Optional.of(Problem.SOURCE_NO_VIDEO);
+            case SOURCE_DOWNLOAD_REQUIRED -> Optional.of(Problem.SOURCE_DOWNLOAD_REQUIRED);
             case null, default -> Optional.empty();
         };
     }

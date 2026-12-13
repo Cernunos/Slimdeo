@@ -114,6 +114,22 @@ class ConvertAv1Test {
     }
 
     @Test
+    void preparesReferencesOnceForAnalysisEvenWithoutAContentFingerprint() throws Exception {
+        var fixture = new Fixture();
+        fixture.sampleScores.put(38, new BigDecimal("94.99"));
+
+        var analysis = fixture.converter().analyze(SOURCE, 1_000, 95, AudioMode.COPY, fixture.toolStatus);
+
+        assertTrue(analysis.reachesSampleTarget());
+        assertEquals(32, analysis.crf());
+        assertEquals(List.of(38, 32), fixture.sampledCrfs);
+        assertEquals(1, fixture.samplePreparations);
+        assertEquals(1, fixture.sourceChecks);
+        assertFalse(fixture.opened);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
     void retriesExcessiveChromaDifferencesWithoutPublishingEitherRefusedCandidate() throws Exception {
         var fixture = new Fixture();
         fixture.sampleScores.put(38, BigDecimal.valueOf(90));
@@ -490,6 +506,7 @@ class ConvertAv1Test {
                 new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         private IOException toolCheckFailure;
         private int toolChecks;
+        private int samplePreparations;
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
@@ -528,6 +545,13 @@ class ConvertAv1Test {
         }
 
         @Override
+        public PreparedSamples prepareSamples(Path source, Duration duration, Path directory)
+                throws IOException, InterruptedException {
+            samplePreparations++;
+            return Av1Encoder.super.prepareSamples(source, duration, directory);
+        }
+
+        @Override
         public OptionalInt preset() {
             return OptionalInt.of(8);
         }
@@ -562,6 +586,26 @@ class ConvertAv1Test {
         public Staging open(Path source, Path destination) {
             opened = true;
             return this;
+        }
+
+        @Override
+        public SourceStaging openAnalysis(Path source) {
+            return new SourceStaging() {
+                @Override
+                public Path directory() {
+                    return Fixture.this.directory();
+                }
+
+                @Override
+                public void checkSource() throws IOException {
+                    Fixture.this.checkSource();
+                }
+
+                @Override
+                public void close() throws IOException {
+                    Fixture.this.close();
+                }
+            };
         }
 
         @Override
