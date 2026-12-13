@@ -9,8 +9,10 @@ import javafx.concurrent.Task;
 import javafx.util.Duration;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
-import cernunos.slimdeo.application.batch.PlanAv1Batch.DraftInventory;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Analysis;
+import cernunos.slimdeo.exposition.javafx.DraftPreviewState.AnalysisOutcome;
+import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Discovery;
 
 /** Debounces edits and delivers updates only from the current draft. Methods are called on the JavaFX thread. */
 final class DraftPreview {
@@ -21,8 +23,8 @@ final class DraftPreview {
     private final Consumer<String> onProgress;
     private final Consumer<ImportResult> onFinished;
     private final Runnable onFailed;
+    private final DraftPreviewState state = new DraftPreviewState();
     private Task<ImportResult> runningTask;
-    private Optional<DraftInventory> inventory = Optional.empty();
 
     DraftPreview(PlanAv1Batch planner, Messages messages, Runnable onStarted, Consumer<String> onProgress,
                  Consumer<ImportResult> onFinished, Runnable onFailed) {
@@ -35,11 +37,9 @@ final class DraftPreview {
     }
 
     void schedule(BatchRequest request, boolean refreshInventory) {
-        cancel();
-        if (refreshInventory) {
-            inventory = Optional.empty();
-        }
-        editDelay.setOnFinished(event -> start(request));
+        var ticket = state.request(request, refreshInventory);
+        stopDiscovery();
+        editDelay.setOnFinished(event -> start(ticket));
         editDelay.playFromStart();
     }
 
@@ -47,7 +47,44 @@ final class DraftPreview {
         return runningTask != null;
     }
 
-    void cancel() {
+    void discard() {
+        state.discard();
+        stopDiscovery();
+    }
+
+    Optional<ImportResult> current() {
+        return state.current();
+    }
+
+    boolean canApprove() {
+        return state.canApprove();
+    }
+
+    Optional<ImportResult> approve() {
+        return state.approve();
+    }
+
+    boolean canAnalyze() {
+        return state.canAnalyze();
+    }
+
+    Optional<Analysis> beginAnalysis() {
+        return state.beginAnalysis();
+    }
+
+    boolean isAnalyzing(Analysis ticket) {
+        return state.isAnalyzing(ticket);
+    }
+
+    boolean cancelAnalysis() {
+        return state.cancelAnalysis();
+    }
+
+    AnalysisOutcome finishAnalysis(Analysis ticket) {
+        return state.finishAnalysis(ticket);
+    }
+
+    private void stopDiscovery() {
         editDelay.stop();
         editDelay.setOnFinished(null);
         var superseded = runningTask;
@@ -57,37 +94,33 @@ final class DraftPreview {
         }
     }
 
-    void discard() {
-        cancel();
-        inventory = Optional.empty();
-    }
-
-    private void start(BatchRequest request) {
+    private void start(Discovery ticket) {
+        if (!state.start(ticket)) {
+            return;
+        }
         editDelay.setOnFinished(null);
-        var previousInventory = inventory;
         var task = new Task<ImportResult>() {
             @Override
             protected ImportResult call() throws InterruptedException {
-                return planner.plan(request, previousInventory, progress ->
+                return planner.plan(ticket.request(), ticket.inventory(), progress ->
                         updateMessage(messages.format("batch.import.progress", progress.directoriesVisited(),
                                 progress.filesVisited(), progress.videosFound())));
             }
         };
         task.messageProperty().addListener((property, previous, message) -> {
-            if (runningTask == task && !message.isBlank()) {
+            if (state.isDiscovering(ticket) && !message.isBlank()) {
                 onProgress.accept(message);
             }
         });
         task.setOnSucceeded(event -> {
-            if (runningTask == task) {
+            var result = task.getValue();
+            if (state.complete(ticket, result)) {
                 runningTask = null;
-                var result = task.getValue();
-                inventory = Optional.of(result.inventory());
                 onFinished.accept(result);
             }
         });
         task.setOnFailed(event -> {
-            if (runningTask == task) {
+            if (state.fail(ticket)) {
                 runningTask = null;
                 onFailed.run();
             }

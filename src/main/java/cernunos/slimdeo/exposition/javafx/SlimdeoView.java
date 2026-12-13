@@ -8,8 +8,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -48,7 +48,6 @@ import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchRequest.InputOccurrence;
 import cernunos.slimdeo.application.batch.BatchStoreException;
-import cernunos.slimdeo.application.batch.ContentDiscovery;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.RetryDraft;
@@ -62,7 +61,6 @@ import cernunos.slimdeo.application.conversion.PassagePreview;
 import cernunos.slimdeo.application.conversion.SelectLut;
 import cernunos.slimdeo.application.desktop.LanguagePreferences;
 import cernunos.slimdeo.application.files.BatchFiles;
-import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
 import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.application.power.KeepAwake;
 import cernunos.slimdeo.application.power.SleepPreference;
@@ -70,6 +68,8 @@ import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchQueue.Move;
 import cernunos.slimdeo.domain.conversion.BatchRecipe;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Analysis;
+import cernunos.slimdeo.exposition.javafx.DraftPreviewState.AnalysisOutcome;
 
 public final class SlimdeoView {
     private final VideoInspector inspector;
@@ -136,17 +136,13 @@ public final class SlimdeoView {
     private Stage window;
     private BatchDialogs dialogs;
     private Optional<Locale> configuredLanguage;
-    private List<ScanIssue> importIssues = List.of();
-    private BatchPlan displayedPlan;
-    private BatchRecipe displayedRecipe;
-    private ContentDiscovery displayedDiscovery;
-    private Set<Path> verifiedOutputs = Set.of();
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
     private Thread operation;
     private BatchRun activeRun;
     private boolean runningBatch;
     private boolean runningAnalysis;
+    private boolean openingCollection;
     private boolean queueAvailable;
     private boolean savedBehindDraft;
     private boolean finishRequested;
@@ -267,7 +263,8 @@ public final class SlimdeoView {
         importDetails.setText(messages.text("batch.import.details"));
         importDetails.setId("batch-import-issues");
         importDetails.setMinWidth(Region.USE_PREF_SIZE);
-        importDetails.setOnAction(event -> dialogs.showImportIssues(importIssues));
+        importDetails.setOnAction(event ->
+                draftPreview.current().ifPresent(result -> dialogs.showImportIssues(result.issues())));
         importNotice.setId("batch-import-notice");
         importNotice.getStyleClass().add("import-notice");
         importNotice.setAlignment(Pos.CENTER_LEFT);
@@ -424,12 +421,16 @@ public final class SlimdeoView {
 
     private void openCollection(FolderCollection collection) {
         draftPreview.discard();
-        displayedPlan = null;
         rows.clear();
         clearDraftInputs();
         folders.addAll(collection.folders());
-        recursive.setSelected(collection.recursive());
-        searchByContent.setSelected(collection.contentSearch());
+        openingCollection = true;
+        try {
+            recursive.setSelected(collection.recursive());
+            searchByContent.setSelected(collection.contentSearch());
+        } finally {
+            openingCollection = false;
+        }
         schedulePreview(true, true);
     }
 
@@ -472,10 +473,10 @@ public final class SlimdeoView {
     }
 
     private void updateVerifiedExclusions(boolean exclude) {
-        if (!canEditDraft() || displayedPlan == null) {
+        if (!canEditDraft()) {
             return;
         }
-        var selected = selectedVerifiedOutputs();
+        var selected = draftPreview.current().map(this::selectedVerifiedOutputs).orElse(List.of());
         boolean changed = exclude ? excludedVerifiedOutputs.addAll(selected) : excludedVerifiedOutputs.removeAll(selected);
         if (changed) {
             schedulePreview(true);
@@ -483,21 +484,23 @@ public final class SlimdeoView {
         }
     }
 
-    private List<Path> selectedVerifiedOutputs() {
-        return rows.selectedPlanPositions().stream().map(displayedPlan.entries()::get)
+    private List<Path> selectedVerifiedOutputs(ImportResult preview) {
+        var entries = preview.plan().entries();
+        return rows.selectedPlanPositions().stream().filter(index -> index < entries.size()).map(entries::get)
                 .filter(row -> row.problem().filter(problem -> problem == BatchPlan.Problem.DUPLICATE_SOURCE).isEmpty())
-                .map(BatchPlan.Entry::source).filter(verifiedOutputs::contains).toList();
+                .map(BatchPlan.Entry::source).filter(preview.verifiedOutputs()::contains).toList();
     }
 
     private void editSelectedRows() {
         var selected = rows.selectedSources().stream().distinct().toList();
-        if (displayedPlan == null || selected.isEmpty()) {
+        var preview = draftPreview.current().orElse(null);
+        if (!canEditDraft() || preview == null || selected.isEmpty()) {
             return;
         }
         var options = selected.stream().map(source -> rowOptions.getOrDefault(source, BatchRequest.RowOptions.INHERITED))
                 .toList();
         var edit = new RowOptionsDialog(window, messages, batchFiles).show(options, batch.supportedTargets(),
-                displayedRecipe, settings.outputDirectory(), settings.nameTemplate(), settings.suffix());
+                preview.defaultRecipe(), settings.outputDirectory(), settings.nameTemplate(), settings.suffix());
         if (edit.isPresent() && edit.orElseThrow().applyTo(rowOptions, selected)) {
             schedulePreview(true);
         }
@@ -505,10 +508,11 @@ public final class SlimdeoView {
     }
 
     private void removeSelectedImports() {
-        BatchPlan plan = displayedPlan;
-        if (plan == null) {
+        var preview = draftPreview.current().orElse(null);
+        if (!canEditDraft() || preview == null) {
             return;
         }
+        BatchPlan plan = preview.plan();
         var selected = rows.selectedPlanPositions();
         var selectedCounts = new HashMap<Path, Integer>();
         var visibleCounts = new HashMap<Path, Integer>();
@@ -705,23 +709,24 @@ public final class SlimdeoView {
     }
 
     private void schedulePreview(boolean clearProblem, boolean refreshInventory) {
-        if (!canEditDraft()) {
+        if (openingCollection || (!canEditDraft() && !runningAnalysis)) {
             return;
         }
-        clearAnalysis();
-        displayedPlan = null;
-        importIssues = List.of();
+        var previous = draftPreview.current();
         importSummary.setText("");
         if (clearProblem) {
             importProblem.setText("");
         }
-        if (files.isEmpty() && folders.isEmpty()) {
+        if (!hasDraftInputs()) {
             draftPreview.discard();
             rows.clear();
             feedback.setText("");
         } else {
-            feedback.setText(messages.text("batch.planning"));
             draftPreview.schedule(previewRequest(), refreshInventory);
+            if (rows.hasEstimates()) {
+                previous.ifPresent(this::showDraftRows);
+            }
+            feedback.setText(messages.text("batch.planning"));
         }
         refreshActions();
     }
@@ -731,8 +736,8 @@ public final class SlimdeoView {
                 .map(directory -> new BatchRequest.Folder(directory, recursive.isSelected())).toList(),
                 settings.outputDirectory(), settings.preserveStructure(), settings.suffix(), excludedSources,
                 settings.nameTemplate(), new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()),
-                excludedOccurrences, rowOptions).withContentSearch(searchByContent.isSelected() && retryDraft == null)
-                .withExcludedVerifiedOutputs(excludedVerifiedOutputs);
+                excludedOccurrences, rowOptions, searchByContent.isSelected() && retryDraft == null,
+                excludedVerifiedOutputs);
     }
 
     private void previewStarted() {
@@ -741,19 +746,19 @@ public final class SlimdeoView {
     }
 
     private void showPreview(ImportResult result) {
-        displayedPlan = result.plan();
-        displayedRecipe = result.defaultRecipe();
-        displayedDiscovery = result.discovery();
-        verifiedOutputs = result.verifiedOutputs();
-        excludedVerifiedOutputs.retainAll(verifiedOutputs);
-        importIssues = result.issues();
+        excludedVerifiedOutputs.retainAll(result.verifiedOutputs());
         importSummary.setText(messages.importSummary(result));
-        rows.show(displayedPlan, displayedRecipe, displayedDiscovery, verifiedOutputs, excludedVerifiedOutputs);
+        showDraftRows(result);
         if (retryDraft != null && !rows.hasSelection()) {
             rows.focusResults();
         }
-        feedback.setText(messages.batchPreview(displayedPlan));
+        feedback.setText(messages.batchPreview(result.plan()));
         refreshActions();
+    }
+
+    private void showDraftRows(ImportResult preview) {
+        rows.show(preview.plan(), preview.defaultRecipe(), preview.discovery(), preview.verifiedOutputs(),
+                excludedVerifiedOutputs);
     }
 
     private void previewFailed() {
@@ -772,11 +777,16 @@ public final class SlimdeoView {
     }
 
     private void startBatch() {
-        BatchPlan plan = displayedPlan;
-        var recipe = displayedRecipe;
+        if (!canEditDraft()) {
+            return;
+        }
+        var approved = draftPreview.approve().orElse(null);
+        if (approved == null) {
+            return;
+        }
+        var plan = approved.plan();
+        var recipe = approved.defaultRecipe();
         var retry = retryDraft;
-        displayedPlan = null;
-        draftPreview.discard();
         rows.showSaved(plan, List.of(), List.of(), recipe);
         runBatch(plan, List.of(), (updates, control) -> {
             if (retry == null) {
@@ -788,11 +798,21 @@ public final class SlimdeoView {
     }
 
     private void analyzeBatch() {
-        BatchPlan plan = displayedPlan;
-        var recipe = displayedRecipe;
+        if (!canEditDraft()) {
+            return;
+        }
+        var analysis = draftPreview.beginAnalysis().orElse(null);
+        if (analysis == null) {
+            return;
+        }
+        var preview = analysis.preview();
+        var plan = preview.plan();
+        var recipe = preview.defaultRecipe();
         boolean stayAwake = awakeControls.preference().isSelected();
-        clearAnalysis();
         runningAnalysis = true;
+        if (rows.hasEstimates()) {
+            showDraftRows(preview);
+        }
         phaseProgress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         cancel.setDisable(false);
         feedback.setText(messages.text("analysis.starting"));
@@ -810,30 +830,43 @@ public final class SlimdeoView {
             }
         };
         task.messageProperty().addListener((property, previous, message) -> {
-            if (runningAnalysis && !cancel.isDisabled() && !message.isBlank()) {
+            if (draftPreview.isAnalyzing(analysis) && !message.isBlank()) {
                 feedback.setText(message);
             }
         });
         startOperation(task, estimates -> {
-            rows.showEstimates(estimates);
-            feedback.setText(messages.analysisSummary(estimates));
-            rows.focusResults();
+            if (acceptAnalysis(analysis)) {
+                rows.showEstimates(estimates);
+                feedback.setText(messages.analysisSummary(estimates));
+                rows.focusResults();
+            }
         }, failure -> {
-            if (failure instanceof InterruptedException) {
-                feedback.setText(messages.text("analysis.cancelled"));
-                analyze.requestFocus();
-            } else {
-                feedback.setText(messages.batchPreview(plan));
-                importProblem.setText(messages.analysisError(failure));
+            if (acceptAnalysis(analysis)) {
+                if (failure instanceof InterruptedException) {
+                    showAnalysisCancelled();
+                } else {
+                    feedback.setText(messages.batchPreview(plan));
+                    importProblem.setText(messages.analysisError(failure));
+                }
             }
         });
     }
 
-    private void clearAnalysis() {
-        if (rows.hasEstimates()) {
-            rows.show(displayedPlan, displayedRecipe, displayedDiscovery, verifiedOutputs, excludedVerifiedOutputs);
-            feedback.setText(messages.batchPreview(displayedPlan));
+    private boolean acceptAnalysis(Analysis analysis) {
+        var outcome = draftPreview.finishAnalysis(analysis);
+        if (outcome == AnalysisOutcome.OBSOLETE) {
+            return false;
         }
+        refreshActions();
+        if (outcome == AnalysisOutcome.CANCELLED) {
+            showAnalysisCancelled();
+        }
+        return outcome == AnalysisOutcome.CURRENT;
+    }
+
+    private void showAnalysisCancelled() {
+        feedback.setText(messages.text("analysis.cancelled"));
+        analyze.requestFocus();
     }
 
     private void resumeBatch() {
@@ -925,9 +958,13 @@ public final class SlimdeoView {
     private void interruptImmediately() {
         cancel.setDisable(true);
         finishCurrent.setDisable(true);
-        feedback.setText(messages.text(runningAnalysis ? "analysis.cancelling" : "batch.cancelling"));
+        if (!runningAnalysis) {
+            feedback.setText(messages.text("batch.cancelling"));
+        } else if (draftPreview.cancelAnalysis()) {
+            feedback.setText(messages.text("analysis.cancelling"));
+        }
         refreshQueueControls();
-        cancelOperation();
+        interruptOperation();
     }
 
     private void requestClose(WindowEvent event) {
@@ -1041,7 +1078,11 @@ public final class SlimdeoView {
     }
 
     private boolean hasUnsavedDraft() {
-        return savedBatch == null && (!files.isEmpty() || !folders.isEmpty());
+        return savedBatch == null && hasDraftInputs();
+    }
+
+    private boolean hasDraftInputs() {
+        return !files.isEmpty() || !folders.isEmpty();
     }
 
     private void showRetryDraft(RetryDraft retry) {
@@ -1050,7 +1091,6 @@ public final class SlimdeoView {
         savedBatch = null;
         retryDraft = retry;
         queueAvailable = true;
-        displayedPlan = null;
         rows.clear();
         clearDraftInputs();
         files.addAll(retry.sources());
@@ -1077,7 +1117,6 @@ public final class SlimdeoView {
         excludedSources.clear();
         excludedOccurrences.clear();
         excludedVerifiedOutputs.clear();
-        verifiedOutputs = Set.of();
         rowOptions.clear();
     }
 
@@ -1208,15 +1247,17 @@ public final class SlimdeoView {
 
     private void refreshActions() {
         boolean busy = operation != null;
-        boolean hasInputs = !files.isEmpty() || !folders.isEmpty();
+        boolean hasInputs = hasDraftInputs();
         boolean drafting = savedBatch == null && !runningBatch;
         boolean reviewing = queueAvailable && savedBatch != null && !runningBatch;
+        boolean editable = canEditDraft();
+        var preview = draftPreview.current();
         awakeControls.preference().setDisable(busy);
         editor.setDisable(busy);
         draftControls.setDisable(!queueAvailable);
         show(draftControls, drafting);
-        show(importNotice, drafting && !importSummary.getText().isEmpty());
-        show(importDetails, !importIssues.isEmpty());
+        show(importNotice, drafting && preview.isPresent() && !importSummary.getText().isEmpty());
+        show(importDetails, preview.filter(result -> !result.issues().isEmpty()).isPresent());
         show(imports, retryDraft == null);
         show(retryControls, retryDraft != null);
         leaveRetry.setText(messages.text(savedBehindDraft ? "batch.retry.back" : "batch.retry.cancel"));
@@ -1224,19 +1265,16 @@ public final class SlimdeoView {
         show(originBatch, savedBatch != null && savedBatch.retryOf().isPresent());
         show(batchResults.control(), reviewing);
         show(resultControls.control(), reviewing);
-        remove.setDisable(!canEditDraft() || displayedPlan == null || !rows.hasSelection());
-        var verifiedSelection = !canEditDraft() || displayedPlan == null ? List.<Path>of()
-                : selectedVerifiedOutputs();
+        remove.setDisable(!editable || preview.isEmpty() || !rows.hasSelection());
+        var verifiedSelection = editable ? preview.map(this::selectedVerifiedOutputs).orElse(List.of()) : List.<Path>of();
         excludeVerified.setDisable(verifiedSelection.stream().allMatch(excludedVerifiedOutputs::contains));
         includeVerified.setDisable(verifiedSelection.stream().noneMatch(excludedVerifiedOutputs::contains));
         verifiedActions.setDisable(excludeVerified.isDisable() && includeVerified.isDisable());
         clear.setDisable(!hasInputs);
         refresh.setDisable(!hasInputs);
-        start.setDisable(!canEditDraft() || displayedPlan == null
-                || displayedPlan.entries().stream().noneMatch(BatchPlan.Entry::ready));
+        start.setDisable(!editable || !draftPreview.canApprove());
         show(start, drafting && queueAvailable);
-        analyze.setDisable(!canEditDraft() || displayedPlan == null
-                || displayedPlan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze));
+        analyze.setDisable(!editable || !draftPreview.canAnalyze());
         show(analyze, drafting && queueAvailable && !runningAnalysis);
         cancel.setText(messages.text(runningAnalysis ? "analysis.cancel" : "batch.cancel"));
         show(cancel, runningBatch || runningAnalysis);
@@ -1268,7 +1306,7 @@ public final class SlimdeoView {
     }
 
     private boolean canEditDraft() {
-        return operation == null && queueAvailable && savedBatch == null && !runningBatch;
+        return operation == null && queueAvailable && savedBatch == null && !runningBatch && !runningAnalysis;
     }
 
     private boolean canImport() {
@@ -1281,7 +1319,11 @@ public final class SlimdeoView {
     }
 
     public void cancelOperation() {
-        draftPreview.cancel();
+        draftPreview.discard();
+        interruptOperation();
+    }
+
+    private void interruptOperation() {
         if (operation != null) {
             // Let the worker clean up and deliver any publication already completed.
             operation.interrupt();
