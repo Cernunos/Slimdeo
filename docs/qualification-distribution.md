@@ -38,3 +38,21 @@ La CI du lot 13B a observé la demande Win32 avec `powercfg` et exercé le trans
 Le candidat de ce lot augmente le numéro d’installation pour exercer une vraie mise à niveau depuis les fichiers `0.1.6` de GitHub Releases. La recette retélécharge les deux binaires publics et vérifie leur empreinte avant installation. Un environnement de test conserve les données produites par la bêta jusqu’au contrôle du nouveau paquet. La recette détaillée de la mise à niveau et le relevé des résultats se trouvent dans la [qualification des paquets](qualification.md#recette-avant-distribution) et dans la PR du lot 10A.
 
 Pour recommander le Microsoft Store, il reste à vérifier la disponibilité publique, l’identité et le parcours d’installation sur Windows 11 x64. Pour annoncer la mise à niveau et la veille sur poste avec le candidat, il faut joindre son empreinte, le parcours graphique Ubuntu réellement observé et les relevés de veille. Les guides [Windows](distribution-windows.md) et [Ubuntu](distribution-linux.md) pointent vers les fichiers publics disponibles.
+
+## Décision de diffusion après intégration du rapport d’espace disque
+
+Le 13 décembre 2026, l’API publique de GitHub Releases listait `v0.1.6-beta.1` comme seule version préliminaire et la fiche Store France renvoyait HTTP 410 avec `ProductNotFound`. Cette observation renseigne la disponibilité publique en France. Microsoft distingue la certification, la publication et la présence de la fiche en boutique. [Versions publiques](https://github.com/Cernunos/Slimdeo/releases) · [Fiche Store France](https://apps.microsoft.com/detail/9NVKMW8DTQ3N?hl=fr-FR&gl=FR) · [Processus Microsoft](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-certification-process)
+
+`main` à `f838133` a le même arbre que la PR #38. Ses paquets 0.1.7 ont été exercés à partir de la bêta publique 0.1.6 sous Ubuntu 24.04 et Windows Server 2025 x64. La recette couvre l’historique et les empreintes des fichiers protégés, les conversions vérifiées et la désinstallation. Le DEB a été installé par APT et ouvert sous Xvfb. Sous Windows 11 Arm, l’EXE x64 et un MSIX d’essai ont été installés, lancés et désinstallés. [CI de main](https://github.com/Cernunos/Slimdeo/actions/runs/49119740942) · [Paquets du même arbre](https://github.com/Cernunos/Slimdeo/actions/runs/49118006533)
+
+Les éléments disponibles permettent de préparer un candidat de diffusion directe et de l’essayer en pilote. Pour annoncer une version stable au public, le prochain contrôle porte sur les paquets exacts et le parcours réellement suivi par les utilisateurs. Les profils déjà qualifiés délimitent le support du candidat. Une estimation d’espace indisponible sur un média demeure compatible avec le parcours de conversion prévu pour ce profil.
+
+| Avant un feu vert de diffusion | Preuve attendue |
+| --- | --- |
+| Candidat figé | Commit, arbre Git, version, SHA-256 de chaque paquet et statut de signature. Relier la version visible dans À propos à la révision du reçu de construction. Versions et archives de sources des outils embarqués. Si la signature change les octets, identifier et exercer le paquet signé. |
+| Téléchargement et installation | Parcours du canal prévu sur Windows 11 x64 et Ubuntu Desktop 24.04. Relever les messages du système, le lanceur et une première conversion hors ligne. |
+| Mise à niveau et récupération | Mise à niveau depuis la 0.1.6 publique avec historique et lot en attente. Interrompre, reprendre, vérifier les empreintes, une destination occupée et le nettoyage. Sur une copie de l’état récent, qualifier aussi la tentative de retour vers la bêta avant d’annoncer un retour sûr. Exercer ensuite la désinstallation et la purge explicite. |
+| Veille sur poste | Si le maintien éveillé est annoncé, relever les états pendant un traitement et après une veille et un réveil physiques. [Recette sur poste](recette-veille-poste.md) |
+| Microsoft Store | Après certification et publication, vérifier la fiche, l’identité, la signature et l’installation du paquet distribué sur le marché visé. [Recette de distribution](qualification.md#recette-avant-distribution) |
+
+Alexandre décide de la publication, une fois les preuves rattachées au candidat retenu.

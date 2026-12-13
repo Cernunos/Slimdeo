@@ -4,6 +4,7 @@ package cernunos.slimdeo.domain.conversion;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import cernunos.slimdeo.domain.conversion.WorkspaceForecast.Profile;
 import cernunos.slimdeo.domain.conversion.WorkspaceForecast.Sample;
 
@@ -16,8 +17,12 @@ public final class WorkspaceForecastModel {
     private static final long AAC_REPORT_BYTES_PER_SECOND = 20 * 1024;
     private static final long EXCERPT_OVERHEAD = 4 * 1024;
     private static final long ALLOCATION_MARGIN = 32 * 1024;
-    private static final Duration MIN_DURATION = Duration.ofMillis(1200);
-    private static final Duration MAX_DURATION = Duration.ofSeconds(14);
+    private static final Duration MIN_SHORT_DURATION = Duration.ofMillis(1200);
+    private static final Duration MAX_SHORT_DURATION = Duration.ofSeconds(14);
+    private static final Duration MIN_LONG_DURATION = Duration.ofSeconds(30);
+    private static final Duration MAX_LONG_DURATION = Duration.ofMinutes(3);
+    private static final Set<Profile> QUALIFIED_LONG_PROFILES =
+            Set.of(Profile.H264_MP4_SILENT, Profile.H264_MATROSKA_AAC_32_KHZ);
 
     private WorkspaceForecastModel() { }
 
@@ -39,9 +44,21 @@ public final class WorkspaceForecastModel {
     }
 
     private static boolean withinEnvelope(Sample sample) {
+        return (withinShortEnvelope(sample) || withinLongEnvelope(sample)) && withinCadence(sample);
+    }
+
+    private static boolean withinShortEnvelope(Sample sample) {
         return sample.width() >= 128 && sample.width() <= 1280 && sample.height() >= 96 && sample.height() <= 720
-                && sample.frameCount() <= 140 && sample.duration().compareTo(MIN_DURATION) >= 0
-                && sample.duration().compareTo(MAX_DURATION) <= 0 && withinCadence(sample);
+                && sample.frameCount() <= 140 && sample.duration().compareTo(MIN_SHORT_DURATION) >= 0
+                && sample.duration().compareTo(MAX_SHORT_DURATION) <= 0;
+    }
+
+    private static boolean withinLongEnvelope(Sample sample) {
+        boolean qualifiedResolution = (sample.width() == 1280 && sample.height() == 720)
+                || (sample.width() == 1920 && sample.height() == 1080);
+        return QUALIFIED_LONG_PROFILES.contains(sample.profile()) && qualifiedResolution && sample.frameCount() <= 1800
+                && sample.duration().compareTo(MIN_LONG_DURATION) >= 0
+                && sample.duration().compareTo(MAX_LONG_DURATION) <= 0;
     }
 
     private static boolean withinCadence(Sample sample) {

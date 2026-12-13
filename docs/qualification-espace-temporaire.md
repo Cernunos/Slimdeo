@@ -2,6 +2,8 @@
 
 Base `c240c37`, après intégration du cycle de vie de l’aperçu. **Analyser** donne accès à **Espace disque…**. Le rapport affiche le pic estimé, le libre relevé et le nombre de lignes couvertes sur chaque volume observable. Une destination indisponible est dénombrée à part. Le libre est un instantané de l’espace utilisable par le processus. Un pic partiel porte uniquement sur les lignes couvertes.
 
+Ce document décrit la qualification initiale sur clips courts. La [qualification des vidéos SDR longues](qualification-espace-temporaire-videos-longues.md) consigne les profils, les mesures et les limites de l’extension.
+
 ## Grandeurs et règles
 
 - L’analyse utilise le répertoire temporaire privé du système. Une observation des références préparées est prise pendant qu’elles existent encore. Elle sert à prévoir le travail qui se déroulera près de la destination lors de la conversion.
