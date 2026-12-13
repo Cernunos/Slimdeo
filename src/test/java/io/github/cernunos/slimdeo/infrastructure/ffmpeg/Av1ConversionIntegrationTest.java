@@ -497,7 +497,8 @@ class Av1ConversionIntegrationTest {
         assertEquals(1, entries.size());
         var entry = entries.getFirst();
         assertEquals(source, entry.source());
-        assertEquals(destination, entry.destination().orElseThrow());
+        assertEquals(destination.getParent().toRealPath().resolve(destination.getFileName()),
+                entry.destination().orElseThrow());
         assertTrue(entry.ready());
         var result = runPreview(files, preview, encoder).getFirst().result().orElseThrow();
         assertEquals(target, result.targetVmaf());
