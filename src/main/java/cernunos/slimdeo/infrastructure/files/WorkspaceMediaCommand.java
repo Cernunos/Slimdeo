@@ -28,13 +28,31 @@ public final class WorkspaceMediaCommand implements AutoCloseable {
         if (claim != null) {
             claim.requireOwned();
             WorkspaceRecovery.DirectoryStamp.read(workingDirectory.toAbsolutePath().normalize());
-            Path marker = marker(claim.directory());
-            try (var channel = FileChannel.open(marker, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
-                    LinkOption.NOFOLLOW_LINKS)) {
-                WorkspaceRecovery.write(channel, STARTING);
-            }
+            markStarting(claim);
         }
         return new WorkspaceMediaCommand(claim);
+    }
+
+    private static void markStarting(WorkspaceRecovery.Claim claim) throws IOException {
+        Path marker = marker(claim.directory());
+        var channel = FileChannel.open(marker, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS);
+        try (channel) {
+            try {
+                WorkspaceRecovery.write(channel, STARTING);
+            } catch (IOException failure) {
+                throw WorkspaceWriteFailure.classify(marker, failure);
+            }
+        } catch (IOException failure) {
+            // The caller can launch the child only after open returns. Undo this attempt's marker.
+            try {
+                claim.requireOwned();
+                Files.delete(marker);
+            } catch (IOException | SecurityException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
     }
 
     public void started(Process process) throws IOException {

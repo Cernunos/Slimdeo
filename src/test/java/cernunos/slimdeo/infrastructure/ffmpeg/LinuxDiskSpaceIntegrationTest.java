@@ -10,16 +10,26 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.DurableAv1Batch;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.files.DestinationSpace.Target;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import cernunos.slimdeo.infrastructure.files.LocalDestinationSpace;
+import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -29,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -152,6 +163,62 @@ class LinuxDiskSpaceIntegrationTest {
         System.out.printf("Free bytes %d, then %d, then 0, then %d; publication %d/%d bytes, VMAF %s, SHA-256 %s%n",
                 free, block, free, report.candidateBytes(), report.sourceBytes(), score.measurement().score(),
                 files.sha256(destination));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
+    void aFullRegisteredWorkspaceLeavesNoCommandMarkerAndAllowsAnExplicitRetry() throws Exception {
+        Path source = source();
+        Path outputDirectory = Files.createTempDirectory(volume("a"), "registered-pressure-");
+        Path occupied = Files.writeString(outputDirectory.resolve("ancienne sortie.mkv"), "export antérieur à conserver");
+        Path state = directory.resolve("state");
+        var files = new LocalBatchFiles();
+        String sourceHash = files.sha256(source);
+        String occupiedHash = files.sha256(occupied);
+        var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(),
+                new LocalConversionWorkspace(Optional.of(state)), new FfmpegToolsProbe());
+        var runner = new ConvertAv1Batch(converter, files);
+        var plan = new PlanAv1Batch(files).plan(new BatchRequest(List.of(source), List.of(),
+                Optional.of(outputDirectory), false, "-av1"));
+        Path destination = plan.entries().getFirst().destination().orElseThrow();
+        var store = Files.getFileStore(outputDirectory);
+        long free = store.getUsableSpace();
+        long block = store.getBlockSize();
+        Path pressure = allocate(outputDirectory.resolve("pressure.bin"), free - block);
+        var restarted = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state));
+        DurableAv1Batch.Snapshot failed;
+        try {
+            assertEquals(block, store.getUsableSpace());
+            new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state))
+                    .start(plan, 95, ignored -> { });
+            failed = restarted.restore().orElseThrow();
+            var update = failed.updates().getFirst();
+            assertEquals(State.FAILED, update.state());
+            var failure = assertInstanceOf(ConversionPreflightException.class, update.error().orElseThrow());
+            assertEquals(Reason.INSUFFICIENT_SPACE, failure.reason());
+            assertEntries(outputDirectory, occupied, pressure);
+            assertEquals(block, store.getUsableSpace());
+            try (var registrations = Files.list(state.resolve("workspaces"))) {
+                assertTrue(registrations.noneMatch(path -> path.getFileName().toString().startsWith("workspace-")));
+            }
+        } finally {
+            Files.delete(pressure);
+        }
+
+        var retry = restarted.prepareRetry(failed.id(), failed.rowIds());
+        restarted.startRetry(retry, plan, 95, AudioMode.COPY, VideoTreatment.PRESERVE, ignored -> { });
+        var completed = restarted.restore().orElseThrow();
+        assertEquals(Optional.of(failed.id()), completed.retryOf());
+        assertEquals(State.PUBLISHED, completed.updates().getFirst().state());
+        assertTrue(Files.size(destination) < Files.size(source));
+        var score = VmafScorer.measure(source, destination, directory, Coverage.FULL_FILE, Duration.ofMinutes(1));
+        assertEquals(100L, score.frameCount());
+        assertTrue(score.measurement().score().compareTo(BigDecimal.valueOf(95)) >= 0);
+        assertEquals(sourceHash, files.sha256(source));
+        assertEquals(occupiedHash, files.sha256(occupied));
+        assertEntries(outputDirectory, occupied, destination);
+        System.out.printf("Registered conversion with %d bytes free: %s, explicit retry published %d/%d bytes, VMAF %s%n",
+                block, Reason.INSUFFICIENT_SPACE, Files.size(destination), Files.size(source), score.measurement().score());
     }
 
     private Path source() throws IOException, InterruptedException {
