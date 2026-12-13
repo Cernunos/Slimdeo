@@ -54,6 +54,7 @@ final class BatchTable {
     private final FilteredList<Row> filteredRows = new FilteredList<>(planRows);
     private final TextArea details = new TextArea();
     private final TableColumn<Row, String> status;
+    private final TableColumn<Row, String> verifiedOutput;
     private final TableColumn<Row, String> analysisStatus;
     private final TableColumn<Row, Integer> executionRank = new TableColumn<>();
     private Optional<Outcome> activeFilter = Optional.empty();
@@ -76,6 +77,11 @@ final class BatchTable {
         status = column("batch.destinationStatus", 150, row -> row.status);
         status.setMinWidth(130);
         status.setMaxWidth(165);
+        verifiedOutput = column("batch.verified.column", 125,
+                row -> new ReadOnlyStringWrapper(row.verifiedOutputLabel()));
+        verifiedOutput.setId("batch-verified-output");
+        verifiedOutput.setSortable(false);
+        verifiedOutput.setVisible(false);
         analysisStatus = column("analysis.column", 208, row -> row.analysisStatus);
         analysisStatus.setMinWidth(150);
         analysisStatus.setVisible(false);
@@ -87,7 +93,7 @@ final class BatchTable {
         executionRank.setReorderable(false);
         executionRank.setVisible(false);
         executionRank.setCellValueFactory(cell -> cell.getValue().executionRank);
-        table.getColumns().setAll(List.of(executionRank, source, destination, status, analysisStatus));
+        table.getColumns().setAll(List.of(executionRank, source, destination, status, verifiedOutput, analysisStatus));
         table.setPlaceholder(new Label(messages.text("batch.empty")));
         table.getSelectionModel().selectedItemProperty().addListener((property, previous, selected) -> {
             details.textProperty().unbind();
@@ -239,18 +245,19 @@ final class BatchTable {
 
     void clear() {
         filter(Optional.empty());
-        show(new BatchPlan(List.of()), List.of(), List.of(), Optional.empty(), false, Optional.empty());
+        show(new BatchPlan(List.of()), List.of(), List.of(), Optional.empty(), false, Optional.empty(), Set.of(), Set.of());
     }
 
-    void show(BatchPlan plan, BatchRecipe defaultRecipe, ContentDiscovery discovery) {
+    void show(BatchPlan plan, BatchRecipe defaultRecipe, ContentDiscovery discovery, Set<Path> verified, Set<Path> excluded) {
         filter(Optional.empty());
-        show(plan, List.of(), List.of(), Optional.of(defaultRecipe), false, Optional.of(discovery));
+        show(plan, List.of(), List.of(), Optional.of(defaultRecipe), false, Optional.of(discovery), verified, excluded);
     }
 
     private void show(BatchPlan plan, List<Update> updates, List<UUID> ids, Optional<BatchRecipe> defaultRecipe,
-                      boolean saved, Optional<ContentDiscovery> discovery) {
+                      boolean saved, Optional<ContentDiscovery> discovery, Set<Path> verified, Set<Path> excluded) {
         showExecutionOrder(List.of());
         analysisStatus.setVisible(false);
+        verifiedOutput.setVisible(!verified.isEmpty());
         var contentSearch = discovery.filter(ContentDiscovery::enabled);
         status.setText(messages.text(saved || contentSearch.isPresent() ? "batch.status" : "batch.destinationStatus"));
         var selected = selectedRows();
@@ -268,7 +275,10 @@ final class BatchTable {
         for (int index = 0; index < plan.entries().size(); index++) {
             var id = ids.isEmpty() ? Optional.<UUID>empty() : Optional.of(ids.get(index));
             var entry = plan.entries().get(index);
-            newRows.add(plannedRow(entry, index, id, defaultRecipe, saved, contentSearch));
+            boolean excludedHere = excluded.contains(entry.source())
+                    && entry.problem().filter(problem -> problem == BatchPlan.Problem.DUPLICATE_SOURCE).isEmpty();
+            newRows.add(plannedRow(entry, index, id, defaultRecipe, saved, contentSearch,
+                    verified.contains(entry.source()), excludedHere));
         }
         updates.forEach(update -> update(newRows.get(update.index()), update));
         waitingCount = newRows.stream().filter(Row::waiting).count();
@@ -304,7 +314,7 @@ final class BatchTable {
     }
 
     void showSaved(BatchPlan plan, List<Update> updates, List<UUID> ids, BatchRecipe defaultRecipe) {
-        show(plan, updates, ids, Optional.of(defaultRecipe), true, Optional.empty());
+        show(plan, updates, ids, Optional.of(defaultRecipe), true, Optional.empty(), Set.of(), Set.of());
     }
 
     boolean hasEstimates() {
@@ -335,22 +345,28 @@ final class BatchTable {
     }
 
     private Row plannedRow(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> defaultRecipe,
-                           boolean saved, Optional<ContentDiscovery> contentSearch) {
-        var row = new Row(entry, index, id, entry.recipeOverride().or(() -> defaultRecipe));
+                           boolean saved, Optional<ContentDiscovery> contentSearch, boolean verified, boolean excluded) {
+        var row = new Row(entry, index, id, entry.recipeOverride().or(() -> defaultRecipe), verified, excluded);
+        boolean excludedAtApproval = entry.problem().filter(problem -> problem == BatchPlan.Problem.VERIFIED_OUTPUT_EXCLUDED)
+                .isPresent();
+        var ordinaryProblem = entry.problem().filter(problem -> problem != BatchPlan.Problem.VERIFIED_OUTPUT_EXCLUDED);
         if (saved && entry.ready()) {
             row.status.set(messages.text("batch.state.NOT_RUN"));
             row.describe("");
+        } else if (saved && excludedAtApproval) {
+            row.status.set(messages.text("batch.verified.excluded"));
+            row.describe(messages.batchProblem(BatchPlan.Problem.VERIFIED_OUTPUT_EXCLUDED));
         } else if (saved) {
             row.status.set(messages.text("batch.blockedAtPreview"));
             row.describe(messages.format("batch.detail.blocked", messages.batchProblem(entry.problem().orElseThrow())));
-        } else if (entry.ready() && contentSearch.isPresent()) {
+        } else if (ordinaryProblem.isEmpty() && contentSearch.isPresent()) {
             boolean recognized = contentSearch.orElseThrow().recognized().contains(entry.source());
             row.status.set(messages.text(recognized ? "batch.import.recognized" : "batch.import.notExamined"));
             row.describe(messages.text(recognized ? "batch.import.recognizedHelp" : "batch.import.notExaminedHelp"));
         } else {
-            row.status.set(entry.problem().map(this::plannedStatus)
+            row.status.set(ordinaryProblem.map(this::plannedStatus)
                     .orElseGet(() -> messages.text("batch.destinationReady")));
-            row.describe(entry.problem().map(messages::batchProblem).orElse(""));
+            row.describe(ordinaryProblem.map(messages::batchProblem).orElse(""));
         }
         return row;
     }
@@ -372,6 +388,8 @@ final class BatchTable {
         private final int index;
         private final Optional<UUID> id;
         private final Optional<BatchRecipe> recipe;
+        private final boolean verified;
+        private final boolean excluded;
         private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper description = new ReadOnlyStringWrapper("");
@@ -380,11 +398,14 @@ final class BatchTable {
         private State state = State.NOT_RUN;
         private Optional<PassageReport> passage = Optional.empty();
 
-        private Row(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> recipe) {
+        private Row(BatchPlan.Entry entry, int index, Optional<UUID> id, Optional<BatchRecipe> recipe,
+                    boolean verified, boolean excluded) {
             this.entry = entry;
             this.index = index;
             this.id = id;
             this.recipe = recipe;
+            this.verified = verified;
+            this.excluded = excluded;
             outcome = new ReadOnlyObjectWrapper<>(entry.ready() ? Outcome.INCOMPLETE : Outcome.BLOCKED);
         }
 
@@ -394,6 +415,10 @@ final class BatchTable {
 
         private String destination() {
             return entry.destination().map(Path::toString).orElse("");
+        }
+
+        private String verifiedOutputLabel() {
+            return verified ? messages.text(excluded ? "batch.verified.excluded" : "batch.verified.match") : "";
         }
 
         private boolean waiting() {
@@ -412,7 +437,18 @@ final class BatchTable {
             if (recipe.isPresent()) {
                 paths += "\n" + messages.rowRecipe(recipe.orElseThrow());
             }
-            return description.isEmpty() ? paths : description + "\n\n" + paths;
+            var details = new ArrayList<String>();
+            if (!description.isEmpty()) {
+                details.add(description);
+            }
+            if (verified) {
+                details.add(messages.text("batch.verified.matchDetail"));
+            }
+            if (excluded) {
+                details.add(messages.batchProblem(BatchPlan.Problem.VERIFIED_OUTPUT_EXCLUDED));
+            }
+            details.add(paths);
+            return String.join("\n\n", details);
         }
     }
 

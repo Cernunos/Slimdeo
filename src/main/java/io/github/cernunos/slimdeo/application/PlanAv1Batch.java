@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -25,14 +26,20 @@ import io.github.cernunos.slimdeo.domain.Av1OutputNaming;
 public final class PlanAv1Batch {
     private final BatchFiles files;
     private final VideoContentProbe contentProbe;
+    private final PublishedOutputs publishedOutputs;
 
     public PlanAv1Batch(BatchFiles files) {
         this(files, ignored -> new VideoContentProbe.Observation(VideoContentProbe.Result.UNAVAILABLE, false));
     }
 
     public PlanAv1Batch(BatchFiles files, VideoContentProbe contentProbe) {
+        this(files, contentProbe, ignored -> PublishedOutputs.EMPTY);
+    }
+
+    public PlanAv1Batch(BatchFiles files, VideoContentProbe contentProbe, PublishedOutputs publishedOutputs) {
         this.files = files;
         this.contentProbe = contentProbe;
+        this.publishedOutputs = publishedOutputs;
     }
 
     public boolean isImportDirectory(Path input) throws IOException {
@@ -56,7 +63,11 @@ public final class PlanAv1Batch {
         var reusable = previous.filter(inventory -> inventory.scope.equals(scope));
         var inventory = reusable.isPresent() ? reusable.orElseThrow() : discover(scope, onProgress);
         var plan = planDestinations(request, outputRoot, inventory, reusable.isPresent());
-        return new ImportResult(plan, inventory.issues, request.defaultRecipe(), inventory.discovery, inventory);
+        Set<Path> confirmed = plan.entries().stream()
+                .filter(entry -> entry.problem().filter(problem -> problem == Problem.SOURCE_CHANGED).isEmpty())
+                .map(Entry::source).filter(inventory.verified.paths()::contains).collect(Collectors.toUnmodifiableSet());
+        return new ImportResult(plan, inventory.issues, request.defaultRecipe(), inventory.discovery, inventory,
+                confirmed, inventory.verified.historyPartial());
     }
 
     private DiscoveryScope discoveryScope(BatchRequest request, Optional<Path> outputRoot) throws InterruptedException {
@@ -116,7 +127,59 @@ public final class PlanAv1Batch {
                 observed.add(new ObservedSource(source, identity, content.flatMap(search -> search.problem(source.path()))));
             }
         }
-        return new DraftInventory(scope, observed, issues, content.map(ContentSearch::report).orElse(ContentDiscovery.OFF));
+        var verified = verifyPublishedOutputs(identities);
+        return new DraftInventory(scope, observed, issues, content.map(ContentSearch::report).orElse(ContentDiscovery.OFF),
+                verified);
+    }
+
+    private VerifiedOutputs verifyPublishedOutputs(Map<Path, Optional<FileIdentity>> identities) throws InterruptedException {
+        var candidates = new HashMap<Path, List<Path>>();
+        for (var entry : identities.entrySet()) {
+            checkCancelled();
+            if (entry.getValue().isPresent()) {
+                Path path = entry.getKey();
+                Path canonical = entry.getValue().orElseThrow().canonicalPath();
+                candidates.computeIfAbsent(path, ignored -> new ArrayList<>()).add(path);
+                if (!canonical.equals(path)) {
+                    // A publication beside its source records the canonical path, including on Windows.
+                    candidates.computeIfAbsent(canonical, ignored -> new ArrayList<>()).add(path);
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return new VerifiedOutputs(Set.of(), false);
+        }
+        PublishedOutputs.Snapshot history;
+        try {
+            history = publishedOutputs.proofs(Set.copyOf(candidates.keySet()));
+        } catch (IOException | SecurityException unavailable) {
+            checkCancelled();
+            return new VerifiedOutputs(Set.of(), true);
+        }
+        var expectedDigests = new HashMap<Path, Set<String>>();
+        for (var proof : history.proofs()) {
+            checkCancelled();
+            for (Path path : candidates.getOrDefault(proof.destination(), List.of())) {
+                if (identities.get(path).orElseThrow().sizeBytes() == proof.sizeBytes()) {
+                    expectedDigests.computeIfAbsent(path, ignored -> new HashSet<>()).add(proof.sha256());
+                }
+            }
+        }
+
+        var confirmed = new HashSet<Path>();
+        for (var candidate : expectedDigests.entrySet()) {
+            checkCancelled();
+            Path path = candidate.getKey();
+            try {
+                if (files.sourceFingerprint(path, identities.get(path).orElseThrow())
+                        .filter(candidate.getValue()::contains).isPresent()) {
+                    confirmed.add(path);
+                }
+            } catch (IOException | SecurityException | UnsupportedOperationException unavailable) {
+                checkCancelled();
+            }
+        }
+        return new VerifiedOutputs(Set.copyOf(confirmed), history.partial());
     }
 
     private BatchPlan planDestinations(BatchRequest request, Optional<Path> outputRoot, DraftInventory inventory,
@@ -139,7 +202,9 @@ public final class PlanAv1Batch {
             }
             var options = request.rowOptions().getOrDefault(source.path(), BatchRequest.RowOptions.INHERITED);
             var problem = observed.contentProblem();
-            if (recheckSources && !observed.identity().equals(currentIdentities.computeIfAbsent(source.path(), this::readIdentity))) {
+            boolean verified = inventory.verified.paths().contains(source.path());
+            if ((recheckSources || verified)
+                    && !observed.identity().equals(currentIdentities.computeIfAbsent(source.path(), this::readIdentity))) {
                 problem = Optional.of(Problem.SOURCE_CHANGED);
             }
             Entry entry = preview(source, observed.identity(), request, outputRoot, validSuffix, template, options,
@@ -154,6 +219,9 @@ public final class PlanAv1Batch {
                 if ((!newPath || !newFile) && problem.isEmpty()) {
                     entry = entry.withProblem(Problem.DUPLICATE_SOURCE);
                 }
+            }
+            if (entry.ready() && verified && request.excludedVerifiedOutputs().contains(source.path())) {
+                entry = entry.withProblem(Problem.VERIFIED_OUTPUT_EXCLUDED);
             }
             entries.add(entry);
         }
@@ -278,6 +346,9 @@ public final class PlanAv1Batch {
     private record ObservedSource(Source source, Optional<FileIdentity> identity, Optional<Problem> contentProblem) {
     }
 
+    private record VerifiedOutputs(Set<Path> paths, boolean historyPartial) {
+    }
+
     private record ScannedFolder(Path directory, boolean recursive, Optional<Path> excludedOutput) {
     }
 
@@ -291,21 +362,25 @@ public final class PlanAv1Batch {
         private final List<ObservedSource> sources;
         private final List<ScanIssue> issues;
         private final ContentDiscovery discovery;
+        private final VerifiedOutputs verified;
 
         private DraftInventory(DiscoveryScope scope, List<ObservedSource> sources, List<ScanIssue> issues,
-                               ContentDiscovery discovery) {
+                               ContentDiscovery discovery, VerifiedOutputs verified) {
             this.scope = scope;
             this.sources = List.copyOf(sources);
             this.issues = List.copyOf(issues);
             this.discovery = discovery;
+            this.verified = verified;
         }
     }
 
     /** Keeps import diagnostics with the draft preview, outside the persisted conversion plan. */
     public record ImportResult(BatchPlan plan, List<ScanIssue> issues, BatchRecipe defaultRecipe,
-                               ContentDiscovery discovery, DraftInventory inventory) {
+                               ContentDiscovery discovery, DraftInventory inventory, Set<Path> verifiedOutputs,
+                               boolean publicationHistoryPartial) {
         public ImportResult {
             issues = List.copyOf(issues);
+            verifiedOutputs = Set.copyOf(verifiedOutputs);
         }
     }
 

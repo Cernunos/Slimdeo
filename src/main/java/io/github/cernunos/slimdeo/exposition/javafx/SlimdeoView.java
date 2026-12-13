@@ -93,6 +93,7 @@ public final class SlimdeoView {
     private final LinkedHashSet<Path> folders = new LinkedHashSet<>();
     private final LinkedHashSet<Path> excludedSources = new LinkedHashSet<>();
     private final Set<InputOccurrence> excludedOccurrences = new LinkedHashSet<>();
+    private final Set<Path> excludedVerifiedOutputs = new LinkedHashSet<>();
     private final Map<Path, BatchRequest.RowOptions> rowOptions = new HashMap<>();
     private final CheckBox recursive = new CheckBox();
     private final CheckBox searchByContent = new CheckBox();
@@ -109,6 +110,9 @@ public final class SlimdeoView {
     private final Button clear = new Button();
     private final Button refresh = new Button();
     private final Button editRows = new Button();
+    private final MenuButton verifiedActions = new MenuButton();
+    private final MenuItem excludeVerified = new MenuItem();
+    private final MenuItem includeVerified = new MenuItem();
     private final Button analyze = new Button();
     private final Button start = new Button();
     private final Button cancel = new Button();
@@ -135,6 +139,7 @@ public final class SlimdeoView {
     private BatchPlan displayedPlan;
     private BatchRecipe displayedRecipe;
     private ContentDiscovery displayedDiscovery;
+    private Set<Path> verifiedOutputs = Set.of();
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
     private Thread operation;
@@ -448,7 +453,39 @@ public final class SlimdeoView {
         editRows.setId("batch-selection-settings");
         editRows.disableProperty().bind(remove.disableProperty());
         editRows.setOnAction(event -> editSelectedRows());
-        return new FlowPane(8, 8, remove, editRows, clear, refresh);
+        verifiedActions.setId("batch-verified-actions");
+        String verifiedLabel = messages.text("batch.verified.actions");
+        verifiedActions.setText(verifiedLabel);
+        verifiedActions.setAccessibleText(verifiedLabel);
+        String verifiedHelp = messages.text("batch.verified.actionHelp");
+        verifiedActions.setAccessibleHelp(verifiedHelp);
+        verifiedActions.setTooltip(new Tooltip(verifiedHelp));
+        excludeVerified.setId("batch-exclude-verified");
+        excludeVerified.setText(messages.text("batch.verified.exclude"));
+        excludeVerified.setOnAction(event -> updateVerifiedExclusions(true));
+        includeVerified.setId("batch-include-verified");
+        includeVerified.setText(messages.text("batch.verified.include"));
+        includeVerified.setOnAction(event -> updateVerifiedExclusions(false));
+        verifiedActions.getItems().setAll(excludeVerified, includeVerified);
+        return new FlowPane(8, 8, remove, editRows, clear, refresh, verifiedActions);
+    }
+
+    private void updateVerifiedExclusions(boolean exclude) {
+        if (!canEditDraft() || displayedPlan == null) {
+            return;
+        }
+        var selected = selectedVerifiedOutputs();
+        boolean changed = exclude ? excludedVerifiedOutputs.addAll(selected) : excludedVerifiedOutputs.removeAll(selected);
+        if (changed) {
+            schedulePreview(true);
+            rows.control().requestFocus();
+        }
+    }
+
+    private List<Path> selectedVerifiedOutputs() {
+        return rows.selectedPlanPositions().stream().map(displayedPlan.entries()::get)
+                .filter(row -> row.problem().filter(problem -> problem == BatchPlan.Problem.DUPLICATE_SOURCE).isEmpty())
+                .map(BatchPlan.Entry::source).filter(verifiedOutputs::contains).toList();
     }
 
     private void editSelectedRows() {
@@ -693,7 +730,8 @@ public final class SlimdeoView {
                 .map(directory -> new BatchRequest.Folder(directory, recursive.isSelected())).toList(),
                 settings.outputDirectory(), settings.preserveStructure(), settings.suffix(), excludedSources,
                 settings.nameTemplate(), new BatchRecipe(settings.target(), settings.audioMode(), settings.videoTreatment()),
-                excludedOccurrences, rowOptions).withContentSearch(searchByContent.isSelected() && retryDraft == null);
+                excludedOccurrences, rowOptions).withContentSearch(searchByContent.isSelected() && retryDraft == null)
+                .withExcludedVerifiedOutputs(excludedVerifiedOutputs);
     }
 
     private void previewStarted() {
@@ -705,9 +743,11 @@ public final class SlimdeoView {
         displayedPlan = result.plan();
         displayedRecipe = result.defaultRecipe();
         displayedDiscovery = result.discovery();
+        verifiedOutputs = result.verifiedOutputs();
+        excludedVerifiedOutputs.retainAll(verifiedOutputs);
         importIssues = result.issues();
         importSummary.setText(messages.importSummary(result));
-        rows.show(displayedPlan, displayedRecipe, displayedDiscovery);
+        rows.show(displayedPlan, displayedRecipe, displayedDiscovery, verifiedOutputs, excludedVerifiedOutputs);
         if (retryDraft != null && !rows.hasSelection()) {
             rows.focusResults();
         }
@@ -790,7 +830,7 @@ public final class SlimdeoView {
 
     private void clearAnalysis() {
         if (rows.hasEstimates()) {
-            rows.show(displayedPlan, displayedRecipe, displayedDiscovery);
+            rows.show(displayedPlan, displayedRecipe, displayedDiscovery, verifiedOutputs, excludedVerifiedOutputs);
             feedback.setText(messages.batchPreview(displayedPlan));
         }
     }
@@ -1035,6 +1075,8 @@ public final class SlimdeoView {
         folders.clear();
         excludedSources.clear();
         excludedOccurrences.clear();
+        excludedVerifiedOutputs.clear();
+        verifiedOutputs = Set.of();
         rowOptions.clear();
     }
 
@@ -1182,6 +1224,11 @@ public final class SlimdeoView {
         show(batchResults.control(), reviewing);
         show(resultControls.control(), reviewing);
         remove.setDisable(!canEditDraft() || displayedPlan == null || !rows.hasSelection());
+        var verifiedSelection = !canEditDraft() || displayedPlan == null ? List.<Path>of()
+                : selectedVerifiedOutputs();
+        excludeVerified.setDisable(verifiedSelection.stream().allMatch(excludedVerifiedOutputs::contains));
+        includeVerified.setDisable(verifiedSelection.stream().noneMatch(excludedVerifiedOutputs::contains));
+        verifiedActions.setDisable(excludeVerified.isDisable() && includeVerified.isDisable());
         clear.setDisable(!hasInputs);
         refresh.setDisable(!hasInputs);
         start.setDisable(!canEditDraft() || displayedPlan == null

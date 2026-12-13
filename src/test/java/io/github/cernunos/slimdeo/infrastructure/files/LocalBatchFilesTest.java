@@ -27,6 +27,7 @@ import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
 import io.github.cernunos.slimdeo.application.FolderCollection;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.PublishedOutputs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -262,6 +263,11 @@ class LocalBatchFilesTest {
                 files.inspectPublishedOutput(root, output, fingerprint, expectedBytes));
         assertEquals(PublishedOutputStatus.UNAVAILABLE,
                 files.inspectPublishedOutput(root, redirectedOutput, fingerprint, expectedBytes));
+        var direct = files.sourceIdentity(reference).orElseThrow();
+        assertEquals(Optional.of(fingerprint), files.sourceFingerprint(reference, direct));
+        assertTrue(files.sourceIdentity(output).isEmpty());
+        var throughParentLink = files.sourceIdentity(redirectedOutput).orElseThrow();
+        assertTrue(files.sourceFingerprint(redirectedOutput, throughParentLink).isEmpty());
         assertTrue(Files.isSymbolicLink(output));
         assertTrue(Files.isSymbolicLink(redirected));
         assertEquals("reference", Files.readString(reference));
@@ -375,19 +381,28 @@ class LocalBatchFilesTest {
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
-    void deduplicatesACollectionsMediaAcrossWindowsShortAndCanonicalFolderNames() throws Exception {
+    void recognizesTheCanonicalPublicationAcrossWindowsShortAndCanonicalFolderNames() throws Exception {
         Path abbreviated = Files.createDirectory(directory.resolve("Vidéo caméra"));
         Path canonical = abbreviated.toRealPath();
         assumeTrue(!abbreviated.equals(canonical), "The test directory has no Windows short alias");
-        Path source = Files.createFile(abbreviated.resolve("source.mkv"));
+        Path source = Files.writeString(abbreviated.resolve("sortie-av1.mkv"), "previously verified output");
+        Path recorded = source.toRealPath();
+        var proof = new PublishedOutputs.Proof(recorded, Files.size(source), files.sha256(source));
         collections().create("Alias Windows", List.of(abbreviated, canonical), true, false);
+        var request = new BatchRequest(List.of(), collections().list().getFirst().imports(), Optional.empty(),
+                false, "-av1");
+        var planner = new PlanAv1Batch(files, ignored -> fail("Unexpected probe"), paths -> {
+            assertEquals(Set.of(source, recorded), paths);
+            return new PublishedOutputs.Snapshot(List.of(proof), false);
+        });
 
-        var opened = previewCollection(collections().list().getFirst());
+        var opened = planner.plan(request, ignored -> { });
 
         assertTrue(opened.issues().isEmpty());
         assertEquals(2, opened.plan().entries().size());
         assertEquals(1, opened.plan().readyCount());
-        assertEquals(source.toRealPath(), opened.plan().entries().getFirst().sourceIdentity().orElseThrow().canonicalPath());
+        assertEquals(recorded, opened.plan().entries().getFirst().sourceIdentity().orElseThrow().canonicalPath());
+        assertEquals(Set.of(source, recorded), opened.verifiedOutputs());
         assertEquals(Optional.of(BatchPlan.Problem.DUPLICATE_SOURCE), opened.plan().entries().getLast().problem());
     }
 

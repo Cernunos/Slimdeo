@@ -14,7 +14,7 @@ import io.github.cernunos.slimdeo.domain.QualityTarget;
 public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
                            boolean preserveStructure, String suffix, Set<Path> excludedSources,
                            Optional<String> nameTemplate, BatchRecipe defaultRecipe, Set<InputOccurrence> excludedOccurrences,
-                           Map<Path, RowOptions> rowOptions, boolean contentSearch) {
+                           Map<Path, RowOptions> rowOptions, boolean contentSearch, Set<Path> excludedVerifiedOutputs) {
     public static final String DEFAULT_SUFFIX = Av1OutputNaming.DEFAULT_SUFFIX;
     public static final List<String> NAME_TOKENS = Av1OutputNaming.NAME_TOKENS;
 
@@ -23,9 +23,18 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
         folders = List.copyOf(folders);
         excludedSources = Set.copyOf(excludedSources);
         excludedOccurrences = Set.copyOf(excludedOccurrences);
+        excludedVerifiedOutputs = Set.copyOf(excludedVerifiedOutputs);
         rowOptions = Map.copyOf(rowOptions);
         Objects.requireNonNull(nameTemplate);
         Objects.requireNonNull(defaultRecipe);
+    }
+
+    public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
+                        boolean preserveStructure, String suffix, Set<Path> excludedSources,
+                        Optional<String> nameTemplate, BatchRecipe defaultRecipe, Set<InputOccurrence> excludedOccurrences,
+                        Map<Path, RowOptions> rowOptions, boolean contentSearch) {
+        this(files, folders, outputDirectory, preserveStructure, suffix, excludedSources, nameTemplate,
+                defaultRecipe, excludedOccurrences, rowOptions, contentSearch, Set.of());
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,
@@ -38,7 +47,12 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
 
     public BatchRequest withContentSearch(boolean enabled) {
         return new BatchRequest(files, folders, outputDirectory, preserveStructure, suffix, excludedSources,
-                nameTemplate, defaultRecipe, excludedOccurrences, rowOptions, enabled);
+                nameTemplate, defaultRecipe, excludedOccurrences, rowOptions, enabled, excludedVerifiedOutputs);
+    }
+
+    public BatchRequest withExcludedVerifiedOutputs(Set<Path> paths) {
+        return new BatchRequest(files, folders, outputDirectory, preserveStructure, suffix, excludedSources,
+                nameTemplate, defaultRecipe, excludedOccurrences, rowOptions, contentSearch, paths);
     }
 
     public BatchRequest(List<Path> files, List<Folder> folders, Optional<Path> outputDirectory,

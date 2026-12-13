@@ -236,6 +236,26 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     @Override
+    public Optional<String> sourceFingerprint(Path source, FileIdentity observed)
+            throws IOException, InterruptedException {
+        checkInterrupted();
+        Path path = absolutePath(source);
+        Path parent = path.getParent();
+        if (parent == null || !LocalPaths.resolvesDirectly(path, observed.canonicalPath())) {
+            return Optional.empty();
+        }
+        requireDirectDirectory(parent);
+        var directory = DirectoryIdentity.read(parent);
+        if (sourceIdentity(path).filter(observed::equals).isEmpty()) {
+            return Optional.empty();
+        }
+        var fingerprint = fingerprintUnchanged(path, observed);
+        checkInterrupted();
+        requireDirectDirectory(parent);
+        return directory.equals(DirectoryIdentity.read(parent)) ? fingerprint : Optional.empty();
+    }
+
+    @Override
     public OutputStatus inspectOutput(Path root, Path destination) {
         Path output = absolutePath(destination);
         try {
@@ -309,11 +329,15 @@ public final class LocalBatchFiles implements BatchFiles {
         if (!LocalPaths.resolvesDirectly(output, before.canonicalPath())) {
             return PublishedOutputStatus.REPLACED;
         }
-        String actualSha256 = sha256(output);
-        if (sourceIdentity(output).filter(before::equals).isEmpty()) {
-            return PublishedOutputStatus.UNAVAILABLE;
-        }
-        return expectedSha256.equals(actualSha256) ? PublishedOutputStatus.MATCHES : PublishedOutputStatus.REPLACED;
+        return fingerprintUnchanged(output, before)
+                .map(actual -> expectedSha256.equals(actual) ? PublishedOutputStatus.MATCHES : PublishedOutputStatus.REPLACED)
+                .orElse(PublishedOutputStatus.UNAVAILABLE);
+    }
+
+    private Optional<String> fingerprintUnchanged(Path path, FileIdentity before)
+            throws IOException, InterruptedException {
+        String fingerprint = sha256(path);
+        return sourceIdentity(path).filter(before::equals).map(ignored -> fingerprint);
     }
 
     private static Path existingOutputParent(Path root, Path output) throws IOException {

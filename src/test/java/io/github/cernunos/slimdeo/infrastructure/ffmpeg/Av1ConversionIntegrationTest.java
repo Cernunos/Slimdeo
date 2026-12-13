@@ -526,6 +526,82 @@ class Av1ConversionIntegrationTest {
     }
 
     @Test
+    void excludesAReopenedCollectionsVerifiedOutputFromTheNextExecutionOrder() throws Exception {
+        Path imported = Files.createDirectory(directory.resolve("collection"));
+        Path state = directory.resolve("state");
+        Path original = fixture("collection/source.mkv", TEST_PATTERN, false, FULL_VIDEO_SECONDS);
+        new LocalFolderCollections(Optional.of(state)).create("Vidéos été", List.of(imported), true, true);
+        var files = new LocalBatchFiles();
+        String originalSha = files.sha256(original);
+        var store = new LocalBatchStore(state);
+        var planner = new PlanAv1Batch(files, new FfprobeDiscovery(), store);
+        var runner = new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files);
+        var batch = new DurableAv1Batch(runner, files, new Ffprobe(), store);
+        var collection = new LocalFolderCollections(Optional.of(state)).list().getFirst();
+        var request = new BatchRequest(List.of(), collection.imports(), Optional.empty(), false, "-av1",
+                Set.of(), Optional.empty(), 97).withContentSearch(collection.contentSearch());
+
+        var initial = planner.plan(request, ignored -> { });
+        assertEquals(1, initial.plan().readyCount());
+        assertTrue(initial.verifiedOutputs().isEmpty());
+        batch.start(initial.plan(), 97, ignored -> { });
+        var first = batch.restore().orElseThrow();
+        assertEquals(State.PUBLISHED, first.updates().getFirst().state());
+        var published = first.updates().getFirst().result().orElseThrow();
+        Path oldOutput = imported.resolve("source-av1.mkv");
+        assertEquals(oldOutput.toRealPath(), published.destination());
+        String outputSha = files.sha256(oldOutput);
+
+        var active = planner.plan(request, ignored -> { });
+        assertEquals(Set.of(oldOutput), active.verifiedOutputs());
+        var confirmed = active.plan().entries().stream().filter(entry -> entry.source().equals(oldOutput))
+                .findFirst().orElseThrow();
+        assertTrue(confirmed.ready());
+        assertEquals("source-av1-av1.mkv", confirmed.destination().orElseThrow().getFileName().toString());
+
+        batch.archive(first.id());
+        Path newSource = Files.copy(original, imported.resolve("arrivée.mkv"));
+        Path conflictSource = Files.copy(original, imported.resolve("conflit.mkv"));
+        assertEquals(collection, new LocalFolderCollections(Optional.of(state)).list().getFirst());
+        var reopened = planner.plan(request, ignored -> { });
+        assertEquals(Set.of(oldOutput), reopened.verifiedOutputs());
+        var selected = planner.plan(request.withExcludedVerifiedOutputs(reopened.verifiedOutputs()),
+                Optional.of(reopened.inventory()), ignored -> {
+                    throw new AssertionError("Excluding a verified output must reuse discovery");
+                });
+        var excluded = selected.plan().entries().stream().filter(entry -> entry.source().equals(oldOutput))
+                .findFirst().orElseThrow();
+        assertEquals(Optional.of(Problem.VERIFIED_OUTPUT_EXCLUDED), excluded.problem());
+        assertEquals(List.of(newSource, conflictSource), selected.plan().entries().stream()
+                .filter(entry -> entry.ready()).map(entry -> entry.source()).toList());
+
+        Path occupied = Files.writeString(imported.resolve("conflit-av1.mkv"), "previous export");
+        String occupiedSha = files.sha256(occupied);
+        batch.start(selected.plan(), 97, ignored -> { });
+        var approved = batch.restore().orElseThrow();
+        assertEquals(selected.plan(), approved.plan());
+        assertEquals(List.of(newSource, conflictSource), approved.executionOrder().stream()
+                .map(index -> approved.plan().entries().get(index).source()).toList());
+        assertEquals(List.of(State.PUBLISHED, State.CONFLICT), approved.updates().stream().map(Update::state).toList());
+        assertInstanceOf(FileAlreadyExistsException.class, approved.updates().getLast().error().orElseThrow());
+
+        var freshOutput = approved.updates().getFirst().result().orElseThrow();
+        var verified = VmafScorer.measure(newSource, freshOutput.destination(), directory, Coverage.FULL_FILE,
+                Duration.ofMinutes(1));
+        assertEquals(25L * FULL_VIDEO_SECONDS, verified.frameCount());
+        assertTrue(verified.measurement().score().compareTo(BigDecimal.valueOf(97)) >= 0);
+        assertEquals(0, verified.measurement().score().compareTo(freshOutput.vmafScore().orElseThrow()));
+        assertTrue(freshOutput.candidateBytes() < freshOutput.sourceBytes());
+        assertEquals(first, batch.restoreArchived(first.id()));
+        assertFalse(Files.exists(imported.resolve("source-av1-av1.mkv")));
+        assertEquals(originalSha, files.sha256(original));
+        assertEquals(originalSha, files.sha256(newSource));
+        assertEquals(originalSha, files.sha256(conflictSource));
+        assertEquals(outputSha, files.sha256(oldOutput));
+        assertEquals(occupiedSha, files.sha256(occupied));
+    }
+
+    @Test
     void refusesPlaylistInputWhoseVideoIsOutsideTheSelectedFile() throws Exception {
         Path video = fixture("clip.mkv", TEST_PATTERN, false);
         Path playlist = directory.resolve("playlist.ffconcat");
