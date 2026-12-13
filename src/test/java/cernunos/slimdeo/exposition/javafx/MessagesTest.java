@@ -67,6 +67,19 @@ class MessagesTest {
         assertTrue(messages.analysisDetails(estimate).startsWith(report + "\n"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void explainsTheSupportedProfileWhenBoxedQuickTimeMetadataIsRefused(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var refusal = UnsupportedSourceException.forAdditionalTrack(new DetectedTrack("data", "", "mebx"));
+        String report = messages.conversionError(refusal);
+
+        assertTrue(report.startsWith(messages.text("unsupported.quickTimeMebx") + "\n"));
+        assertTrue(report.contains("H.264") && report.contains("AAC") && report.contains("LC") && report.contains("mebx"));
+        assertTrue(messages.analysisDetails(new Estimate(0, 95, Optional.empty(), Optional.of(refusal)))
+                .startsWith(report + "\n"));
+    }
+
     @Test
     void reportsOnlyTechnicalTrackIdentifiers() {
         var messages = new Messages(Locale.FRENCH);
