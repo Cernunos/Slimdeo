@@ -5,11 +5,10 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
-import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.infrastructure.files.WorkspaceWriteFailure;
 
 /** Streams a native report to disk so the application observes any write error. */
 final class MediaReport {
@@ -23,7 +22,7 @@ final class MediaReport {
                 try {
                     output.write(buffer, 0, size);
                 } catch (IOException writeFailure) {
-                    var failure = classify(report, writeFailure);
+                    var failure = WorkspaceWriteFailure.classify(report, writeFailure);
                     // Finish reading stdout so a native error remains visible in the exit status.
                     try {
                         input.transferTo(OutputStream.nullOutputStream());
@@ -35,19 +34,5 @@ final class MediaReport {
             }
             return Optional.empty();
         }
-    }
-
-    private static IOException classify(Path report, IOException failure) {
-        if (failure instanceof ClosedByInterruptException) {
-            return failure;
-        }
-        try {
-            if (Files.getFileStore(report).getUsableSpace() == 0) {
-                return ConversionFailure.fullWorkspace(failure);
-            }
-        } catch (IOException | SecurityException unavailable) {
-            failure.addSuppressed(unavailable);
-        }
-        return failure;
     }
 }

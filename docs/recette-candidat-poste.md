@@ -2,6 +2,23 @@
 
 Exécuter la recette sur **Windows 11 x64** et **Ubuntu 24.04 Desktop x64 avec GNOME**, depuis un compte standard dédié. Employer les installateurs et les reçus de la même exécution du [workflow d’empaquetage](https://github.com/Cernunos/Slimdeo/actions/workflows/packaging.yml). Les opérations sur les données et le retour arrière s’effectuent dans un profil d’essai, avec des médias dédiés. Relever le modèle du poste ou le type de machine virtuelle, la version du système, la session graphique, la langue, le facteur d’échelle et la présence éventuelle d’autres outils vidéo. [Qualification des paquets](qualification-distribution.md)
 
+## Paquets 0.1.7 de la PR #40
+
+Le commit `a8bcd0067ed3f20077ae16a4306fc871d71aebee` intègre la PR #40 à `main`. Il a le même arbre Git (`da115dba1812d0c1f144f2e859f6e7cfb3fb7920`) que la révision de construction `50f37fa8f57a43cc184c1e7dba3a89bc44edad19`. Sur ces paquets, la révision de construction est celle attendue dans **À propos**, avec la version `0.1.7` et FFmpeg et ffprobe `8.1.4`. [PR #40](https://github.com/Cernunos/Slimdeo/pull/40) · [CI de main](https://github.com/Cernunos/Slimdeo/actions/runs/49130683579)
+
+| Installateur et reçu | SHA-256 recalculé | Signature observée |
+| --- | --- | --- |
+| [EXE 0.1.7 x64](https://github.com/Cernunos/Slimdeo/actions/runs/49127102202/artifacts/16681588523) | `58ace4e2f3a86bf8f16b5ceb367cd5018e6d700b9730f6e4e72070306c4e63d1` | Authenticode `NotSigned`. Répertoire de certificats PE vide. |
+| [DEB 0.1.7 amd64](https://github.com/Cernunos/Slimdeo/actions/runs/49127102202/artifacts/16682595391) | `41d191e605054d6f9482415390bf3961857e1988816303326f842840e2f55b88` | Archive locale sans membre de signature embarquée. |
+
+Les octets des installateurs et les membres figurant dans chaque manifeste `SHA256SUMS` ont été contrôlés après téléchargement. Le `Slimdeo.cfg` extrait du DEB et celui de l’image Windows du même artefact confirment la révision. La lecture d’**À propos** dans la session graphique de chacun des deux postes reste à relever. La recette automatisée a exercé l’état par défaut dans un profil isolé, le retour arrière sur copie de schéma 4 avec refus `CORRUPT`, la reprise après interruption et la purge. [Recettes des paquets exacts](https://github.com/Cernunos/Slimdeo/actions/runs/49127102202)
+
+Le rejeu du lanceur durable du DEB à 4 096 octets libres a révélé un défaut supplémentaire. Sur un tmpfs dédié de 8 Mio, deux sources valides (H.264 muet et FFV1 avec PCM) ont reçu `MEDIA_TRACKS`. Aucun MKV n’a été publié. Le marqueur de commande vide, le répertoire de travail, son témoin de propriété et sa fiche de récupération sont restés après libération du volume et nouvelle conversion. Les sources et la destination occupée ont gardé leurs empreintes. Les contrôles H.264 à zéro et 8 192 octets libres rendaient déjà `INSUFFICIENT_SPACE` et nettoyaient le volume.
+
+Le dernier bloc disponible est pris par le marqueur de propriété. L’écriture du marqueur de lancement échoue avant le démarrage de l’outil natif et la récupération considère ensuite le fichier vide comme incertain. Le correctif retire la tentative de marqueur dont il connaît l’origine. À 4 096 octets libres, le test avec état durable confirme `INSUFFICIENT_SPACE`, l’absence de registre orphelin et la restitution du bloc. Après libération, une tentative explicite liée à la ligne publie 101 197 octets à partir de 562 581, avec un VMAF intégral de 96,883469 sur 100 images et les empreintes protégées intactes. [Banc de capacité et reprise](../tools/qualify_disk_space_linux.sh)
+
+La paire du lot correctif doit être identifiée par son reçu, ses empreintes et sa signature. Vérifier la révision correspondante dans **À propos** et reprendre la recette des postes sur ces octets.
+
 ## Identifier les fichiers et préparer la recette
 
 1. Récupérer les binaires du candidat, leurs reçus, les archives sources des outils, ainsi que l’EXE ou le DEB de la bêta publique 0.1.6 et son manifeste `SHA256SUMS`. Comparer les empreintes des fichiers reçus à celles de leur reçu ou manifeste. Relever la version du paquet, le SHA Git complet, l’identifiant du build, la provenance et le statut de signature. Toute signature qui modifie les octets donne un fichier à qualifier avec son propre SHA-256. [Bêta publique 0.1.6](https://github.com/Cernunos/Slimdeo/releases/tag/v0.1.6-beta.1)
@@ -12,6 +29,17 @@ Exécuter la recette sur **Windows 11 x64** et **Ubuntu 24.04 Desktop x64 avec G
    python3 packaging/prepare-real-media.py /chemin/vers/filme.mkv --ffmpeg /chemin/vers/ffmpeg
    python3 packaging/qualification_verdicts.py /chemin/vers/refus --ffmpeg /chemin/vers/ffmpeg
    ```
+
+Générer le corpus une fois et transférer les mêmes octets. Les CI de la PR #40 ont généré leurs mires séparément. La mire compacte fait 17 277 octets sous Ubuntu et 17 226 sous Windows Server. Les empreintes de cette table identifient le corpus commun issu du rejeu du DEB exact, copié sans réencodage pour la recette sur les deux postes. La vidéo filmée est un extrait de `Elephant.webm`, par OJjnr, sous CC0 1.0. [Source du film](https://commons.wikimedia.org/wiki/File:Elephant.webm)
+
+| Fichier | Octets | SHA-256 | Verdict attendu à 95 VMAF |
+| --- | ---: | --- | --- |
+| `filme-qualification.mkv` | 20 044 787 | `aeeb1a661118ed751a4c49a244ed17788602bf29741bd01d37f27bb910317b1c` | Publication et gain strict. |
+| `ondes-qualification.mkv` | 15 211 838 | `01ccff2ed55cbef7f63ac4c1ef3b4948c981a30b9e4218ca09725b006f213be2` | Refus sous la cible. |
+| `compact-qualification.mkv` | 17 277 | `189cb475c068d5bc15ac56782ec73be59fa34bd7011b9be2057d44dce584b472` | Refus faute de gain malgré la qualité. |
+| `sortie-a-conserver.mkv` | 24 | `8f771fe5865faa77d8b1e3d6277f605720818430f3f35a7977aa262adb68a61d` | Conflit et empreinte inchangée. À placer à la destination prévue. |
+
+Le rejeu CLI du DEB exact avec ces quatre fichiers a utilisé un compte isolé sous Debian avec la seule interface de boucle locale. Il a produit 1 091 472 octets à VMAF intégral 95,966774. Les deux refus ont donné 92,437363 et 98,039001 en VMAF intégral. Pour la mire compacte, le candidat de 57 302 octets dépassait la source. Les empreintes des trois sources et du chemin occupé sont restées identiques.
 
 ## Installation, lancement et conversion hors réseau
 
@@ -56,4 +84,4 @@ Consigner la date et le fuseau, le système et le type de session, les SHA-256 d
 | Réinstallation, retour arrière sur copie et purge explicite | À observer | À observer |
 | Un bloc libre et veille réelle | À observer | À observer |
 
-La CI Windows Server 2025 x64, Windows 11 Arm et le banc Ubuntu sous Xvfb ont chacun leur périmètre et leur reçu. Les verdicts sur poste demandent une session graphique du système cible. Le calendrier du Microsoft Store ne change rien aux essais des installateurs autonomes. Alexandre garde la décision de publication et du canal.
+Lors du contrôle du 13 décembre 2026, les deux sessions graphiques cibles étaient indisponibles. La CI Windows Server 2025 x64, Windows 11 Arm et le banc Ubuntu sous Xvfb ont chacun leur périmètre et leur reçu. Un conteneur Docker Desktop peut compléter les essais Linux. Les verdicts ci-dessus demandent une session graphique du système cible et le relevé de veille demande le matériel concerné. La création de la release GitHub reste conditionnée à la réussite de la recette des deux postes sur les fichiers retenus. Le calendrier du Microsoft Store ne change rien aux essais des installateurs autonomes. Alexandre garde la décision de publication et du canal.
