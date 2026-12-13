@@ -30,6 +30,8 @@ Le banc utilise un MP4 H.264 de deux secondes, puis le même profil avec la pist
 
 Les trois répétitions du fichier admissible ont donné le même CRF 38 et 97,720983 points sur extraits avant et après. Le fichier restait hors du profil d’estimation de taille de la recette. Dans un essai séparé avec un fichier 1080p de 180 s et 263 160 840 octets, la médiane de trois lectures d’en-tête était de 0,009 s, celle du SHA-256 de 0,178 s et celle de l’inspection de toutes les images de 9,474 s. Les délais du banc creux quantifient le coût des lectures supprimées et doivent être complétés par des vidéos de longue durée pour qualifier une analyse bornée.
 
+La même source 1080p (`silence-r16-plan-long.mp4` de la [réserve du lot espace disque](qualification-espace-temporaire-videos-longues.md)) a aussi été analysée de bout en bout, avec un passage après chauffe par version. Le délai est passé de 17,170 à 15,954 s et les lectures Java de la source de 526 321 680 à zéro octet. L’inspection prend encore 10,071 s sur le correctif. Le CRF 38, le score de 97,772814 sur extraits et la plage de 4 104 539 à 6 419 922 octets restent identiques sur les deux passages.
+
 ### Rejouer le banc local
 
 Dans un dossier de travail vide, utiliser les deux outils FFmpeg embarqués dans le paquet qualifié et Java 25. Préparer les données avec les commandes suivantes. Le support doit permettre les fichiers creux.
@@ -72,6 +74,14 @@ Le test `WindowsCloudFilesTest` affecte l’attribut `Offline` à un fichier loc
 ## Inventaire de 10 240 fichiers
 
 Le [banc des sorties vérifiées](qualification-sorties-verifiees.md#banc-de-10-240-fichiers) a été rejoué avant et après le correctif sur le même arbre local. Dans les deux cas, cinq ouvertures après chauffe ont déclenché chacune un parcours, 192 sondes et trois contrôles SHA-256 totalisant 46 167 octets. Les sept éditions qui suivent chaque ouverture ont réutilisé l’inventaire sans parcours, sonde ni empreinte. Les deux sorties vérifiées restent éligibles à l’exclusion puis à la réinclusion. Le scénario saturé garde 270 lignes avec 256 sondes et une seule empreinte. Ces résultats portent sur le corpus Linux local.
+
+| Phase | Avant, médiane et étendue (ms) | Correctif, médiane et étendue (ms) |
+| --- | ---: | ---: |
+| Ouverture après chauffe | 1 330,779 [1 306,311–1 403,991] | 1 319,741 [1 214,269–1 358,792] |
+| Éditions stables | 6,357 [3,567–14,104] | 6,204 [4,100–9,746] |
+| Annulation du parcours | 2,883 [1,253–3,931] | 1,216 [0,870–2,335] |
+
+Le suivi JFR des trois lectures à l’ouverture repère désormais le chemin d’empreinte ciblée `LocalBatchFiles.sourceFingerprint`, commun aux deux versions. Les mesures d’annulation couvrent trois interruptions d’une sonde active par version.
 
 ## Clavier et accessibilité
 
