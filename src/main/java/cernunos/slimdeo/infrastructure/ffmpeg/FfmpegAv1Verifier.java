@@ -26,6 +26,7 @@ import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.conversion.WorkspaceForecast;
 import cernunos.slimdeo.domain.media.LegacyVideoProfile;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
@@ -561,14 +562,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             }
             var inspected = inspection.orElseThrow();
             var tracks = inspected.tracks();
-            var video = tracks.video();
-            boolean supportedPicture = "h264".equals(video.field("codec_name")) && "yuv420p".equals(video.field("pix_fmt"))
-                    && "bt709".equals(video.field("color_transfer")) && "bt709".equals(video.field("color_space"))
-                    && "bt709".equals(video.field("color_primaries"));
-            if (!supportedPicture || treatment.lut().isPresent() || tracks.camera().needsArchive(false)
-                    || !(tracks.matroska() || tracks.mp4())
-                    || tracks.audio().filter(audio -> audioMode != AudioMode.COPY
-                            || !FfmpegCopiedAudio.isStereoAac(audio)).isPresent()) {
+            if (treatment.lut().isPresent() || tracks.camera().needsArchive(false)
+                    || !FfmpegMkvSize.supports(tracks.video(), tracks.audio(), tracks.matroska() || tracks.mp4(), audioMode)) {
                 return MkvSizeEstimate.Unavailable.OUTSIDE_PROFILE;
             }
             if (sample.videoMkvSample().isEmpty()) {
@@ -581,6 +576,12 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         @Override
         public OptionalLong frameCount() {
             return inspection.isPresent() ? OptionalLong.of(inspection.orElseThrow().frameCount()) : OptionalLong.empty();
+        }
+
+        @Override
+        public Optional<WorkspaceForecast.Sample> workspaceSample() {
+            return inspection.flatMap(inspected -> FfmpegWorkspaceSample.from(inspected.tracks().video(), inspected.tracks().audio(),
+                    inspected.tracks().mp4(), inspected.tracks().matroska(), inspected.frameCount(), duration));
         }
 
         @Override

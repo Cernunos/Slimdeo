@@ -5,6 +5,7 @@ package cernunos.slimdeo.exposition.javafx;
 import java.util.Optional;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.DraftInventory;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.domain.batch.BatchPlan;
@@ -25,6 +26,7 @@ final class DraftPreviewState {
     private ImportResult preview;
     private Analysis analysis;
     private boolean cancellingAnalysis;
+    private Optional<BatchWorkspaceReport> workspaceReport = Optional.empty();
 
     Discovery request(BatchRequest request, boolean fresh) {
         invalidate();
@@ -73,6 +75,10 @@ final class DraftPreviewState {
         return Optional.ofNullable(preview);
     }
 
+    Optional<BatchWorkspaceReport> workspaceReport() {
+        return workspaceReport;
+    }
+
     boolean canApprove() {
         return preview != null && analysis == null && preview.plan().entries().stream().anyMatch(BatchPlan.Entry::ready);
     }
@@ -96,6 +102,7 @@ final class DraftPreviewState {
             return Optional.empty();
         }
         analysis = new Analysis(preview);
+        workspaceReport = Optional.empty();
         return Optional.of(analysis);
     }
 
@@ -111,11 +118,14 @@ final class DraftPreviewState {
         return true;
     }
 
-    AnalysisOutcome finishAnalysis(Analysis ticket) {
+    AnalysisOutcome finishAnalysis(Analysis ticket, Optional<BatchWorkspaceReport> report) {
         if (analysis == null || ticket != analysis) {
             return AnalysisOutcome.OBSOLETE;
         }
         var outcome = cancellingAnalysis ? AnalysisOutcome.CANCELLED : AnalysisOutcome.CURRENT;
+        if (outcome == AnalysisOutcome.CURRENT) {
+            workspaceReport = report;
+        }
         analysis = null;
         cancellingAnalysis = false;
         return outcome;
@@ -132,5 +142,6 @@ final class DraftPreviewState {
         preview = null;
         analysis = null;
         cancellingAnalysis = false;
+        workspaceReport = Optional.empty();
     }
 }

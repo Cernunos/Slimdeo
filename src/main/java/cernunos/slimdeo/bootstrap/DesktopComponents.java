@@ -23,6 +23,7 @@ import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegToolsProbe;
 import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+import cernunos.slimdeo.infrastructure.files.LocalDestinationSpace;
 import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import cernunos.slimdeo.infrastructure.files.LocalDesktopFiles;
@@ -41,7 +42,7 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
         var batches = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, store,
                 new LocalDesktopFiles());
         return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files, new FfprobeDiscovery(), store), batches,
-                new FfmpegPassagePreview(), new AnalyzeAv1Batch(converter, files));
+                new FfmpegPassagePreview(), new AnalyzeAv1Batch(converter, files, new LocalDestinationSpace()));
     }
 
     record DesktopPower(KeepAwake keepAwake, boolean mayDeferLock) {

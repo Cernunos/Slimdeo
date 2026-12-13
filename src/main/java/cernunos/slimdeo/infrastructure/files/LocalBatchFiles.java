@@ -341,7 +341,7 @@ public final class LocalBatchFiles implements BatchFiles {
         return sourceIdentity(path).filter(before::equals).map(ignored -> fingerprint);
     }
 
-    private static Path existingOutputParent(Path root, Path output) throws IOException {
+    static Path existingOutputParent(Path root, Path output) throws IOException {
         if (output.equals(root) || !output.startsWith(root)) {
             throw new ConversionPreflightException(Reason.DESTINATION_UNAVAILABLE);
         }

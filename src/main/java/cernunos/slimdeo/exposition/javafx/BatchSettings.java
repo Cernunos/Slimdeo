@@ -48,8 +48,8 @@ final class BatchSettings {
     BatchSettings(Messages messages, List<Integer> targets, Supplier<Optional<Path>> chooseOutput, Runnable chooseLut,
                   Runnable changed) {
         this.messages = messages;
-        controls = new VBox(10, outputControls(chooseOutput, changed), recipeControls(targets), templateControls(),
-                renderingControls(chooseLut, changed));
+        controls = new VBox(10, outputControls(chooseOutput, changed),
+                recipeControls(targets, renderingControls(chooseLut, changed)), templateControls());
         updateOutputPath();
         preserveStructure.selectedProperty().addListener((property, previous, next) -> changed.run());
         suffix.textProperty().addListener((property, previous, next) -> changed.run());
@@ -139,7 +139,7 @@ final class BatchSettings {
         return options;
     }
 
-    private FlowPane recipeControls(List<Integer> targets) {
+    private FlowPane recipeControls(List<Integer> targets, HBox renderingControl) {
         target.getItems().setAll(targets);
         target.getSelectionModel().selectFirst();
         target.setId("batch-target");
@@ -152,7 +152,7 @@ final class BatchSettings {
         targetControl.setAlignment(Pos.CENTER_LEFT);
 
         suffix.setId("batch-suffix");
-        suffix.setPrefColumnCount(12);
+        suffix.setPrefColumnCount(9);
         suffix.disableProperty().bind(customName.selectedProperty());
         var suffixLabel = new Label(messages.text("batch.suffix"));
         suffixLabel.setLabelFor(suffix);
@@ -162,7 +162,8 @@ final class BatchSettings {
         preserveStructure.setText(messages.text("batch.preserveStructure"));
         customName.setId("batch-name-template-toggle");
         customName.setText(messages.text("batch.customName"));
-        var options = new FlowPane(18, 8, targetControl, audioControls(), nameControl, preserveStructure, customName);
+        var options = new FlowPane(18, 8, targetControl, audioControls(), renderingControl, nameControl,
+                preserveStructure, customName);
         options.setAlignment(Pos.CENTER_LEFT);
         return options;
     }
