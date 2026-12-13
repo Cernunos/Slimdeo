@@ -82,6 +82,15 @@ public interface BatchFiles {
     /** Hashes a regular file without following a symbolic link. */
     String sha256(Path file) throws IOException, InterruptedException;
 
+    /** Returns the digest only if the direct file still has its discovery identity. */
+    default Optional<String> sourceFingerprint(Path source, FileIdentity observed) throws IOException, InterruptedException {
+        if (sourceIdentity(source).filter(observed::equals).isEmpty()) {
+            return Optional.empty();
+        }
+        String fingerprint = sha256(source);
+        return sourceIdentity(source).filter(observed::equals).map(ignored -> fingerprint);
+    }
+
     /** Checks a proposed path without creating any files or directories. */
     OutputStatus inspectOutput(Path root, Path destination) throws IOException;
 

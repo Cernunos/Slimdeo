@@ -11,23 +11,25 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import io.github.cernunos.slimdeo.application.AttemptHistory.Journal;
 import io.github.cernunos.slimdeo.application.BatchHistory;
 import io.github.cernunos.slimdeo.application.BatchStore;
 import io.github.cernunos.slimdeo.application.BatchStoreException;
 import io.github.cernunos.slimdeo.application.BatchStoreException.Reason;
+import io.github.cernunos.slimdeo.application.PublishedOutputs;
+import io.github.cernunos.slimdeo.application.PublishedOutputs.Proof;
 import io.github.cernunos.slimdeo.application.StoredAttempt;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
 import io.github.cernunos.slimdeo.application.StoredRow.Phase;
-import io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.Snapshot;
 
 import static io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_ROW_BYTES;
 import static io.github.cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_SNAPSHOT_BYTES;
 
 /** Machine-local queue, saved reports and attempt history, independent of video directories. */
-public final class LocalBatchStore implements BatchStore {
+public final class LocalBatchStore implements BatchStore, PublishedOutputs {
     private static final String ACTIVE = "batch.properties";
 
     private final Path directory;
@@ -42,12 +44,33 @@ public final class LocalBatchStore implements BatchStore {
 
     @Override
     public Locked open() throws IOException {
+        return openSession();
+    }
+
+    @Override
+    public PublishedOutputs.Snapshot proofs(Set<Path> candidatePaths) throws IOException, InterruptedException {
+        checkInterrupted();
+        if (candidatePaths.isEmpty()) {
+            return PublishedOutputs.EMPTY;
+        }
+        try (var locked = openSession()) {
+            return locked.proofs(Set.copyOf(candidatePaths));
+        }
+    }
+
+    private Session openSession() throws IOException {
         try {
             return new Session(LocalStateFiles.open(directory), directory);
         } catch (BatchStoreException failure) {
             throw failure;
         } catch (IOException | SecurityException inaccessible) {
             throw new BatchStoreException(Reason.WRITE_FAILED, inaccessible);
+        }
+    }
+
+    private static void checkInterrupted() throws InterruptedException {
+        if (Thread.interrupted()) {
+            throw new InterruptedException("Reading published output proofs was interrupted");
         }
     }
 
@@ -74,7 +97,7 @@ public final class LocalBatchStore implements BatchStore {
         private final LocalAttemptJournal journal;
         private final LocalBatchArchive archive;
         private final WorkspaceRecovery workspaces;
-        private Optional<Snapshot> cachedSnapshot;
+        private Optional<BatchStateCodec.Snapshot> cachedSnapshot;
 
         private Session(LocalStateFiles files, Path directory) {
             this.files = files;
@@ -92,17 +115,12 @@ public final class LocalBatchStore implements BatchStore {
             return Optional.of(loadRows(active.orElseThrow()));
         }
 
-        private StoredBatch loadRows(Snapshot snapshot) throws IOException {
+        private StoredBatch loadRows(BatchStateCodec.Snapshot snapshot) throws IOException {
             StoredBatch batch = snapshot.batch();
-            var rows = new ArrayList<StoredRow>(batch.rows());
+            var rows = new ArrayList<StoredRow>(batch.rows().size());
             try {
-                for (int index = 0; index < rows.size(); index++) {
-                    var stored = files.read(rowName(snapshot, index), MAX_ROW_BYTES);
-                    if (stored.isPresent()) {
-                        rows.set(index, BatchStateCodec.decodeRow(stored.orElseThrow(), batch.id(), index,
-                                batch.rowIds().get(index)));
-                    }
-                    requireMatchingRow(batch, index, rows.get(index));
+                for (int index = 0; index < batch.rows().size(); index++) {
+                    rows.add(loadRow(snapshot, index));
                 }
                 return batch.withRows(rows);
             } catch (IOException | IllegalArgumentException malformed) {
@@ -110,10 +128,80 @@ public final class LocalBatchStore implements BatchStore {
             }
         }
 
+        private StoredRow loadRow(BatchStateCodec.Snapshot snapshot, int index) throws IOException {
+            var batch = snapshot.batch();
+            var stored = files.read(rowName(snapshot, index), MAX_ROW_BYTES);
+            var row = stored.isPresent() ? BatchStateCodec.decodeRow(stored.orElseThrow(), batch.id(), index,
+                    batch.rowIds().get(index)) : batch.rows().get(index);
+            requireMatchingRow(batch, index, row);
+            return row;
+        }
+
+        private PublishedOutputs.Snapshot proofs(Set<Path> candidatePaths) throws IOException, InterruptedException {
+            var proofs = new ArrayList<Proof>();
+            Optional<BatchStateCodec.Snapshot> active = Optional.empty();
+            boolean partial = false;
+            try {
+                active = snapshot();
+                if (active.isPresent()) {
+                    partial = collectProofs(active.orElseThrow(), candidatePaths, proofs);
+                }
+            } catch (BatchStoreException damaged) {
+                if (damaged.reason() != Reason.CORRUPT) {
+                    throw damaged;
+                }
+                partial = true;
+            }
+            var activeId = active.map(saved -> saved.batch().id());
+            checkInterrupted();
+            for (UUID id : archive.reportIds()) {
+                checkInterrupted();
+                if (activeId.filter(id::equals).isPresent()) {
+                    continue;
+                }
+                try {
+                    var report = archive.loadWithPublishedOutputs(id);
+                    if (report.isPresent()) {
+                        partial |= collectProofs(report.orElseThrow(), candidatePaths, proofs);
+                    }
+                } catch (BatchStoreException damaged) {
+                    if (damaged.reason() != Reason.CORRUPT) {
+                        throw damaged;
+                    }
+                    partial = true;
+                }
+            }
+            checkInterrupted();
+            return new PublishedOutputs.Snapshot(proofs, partial);
+        }
+
+        private boolean collectProofs(BatchStateCodec.Snapshot snapshot, Set<Path> candidatePaths, List<Proof> proofs)
+                throws InterruptedException {
+            var batch = snapshot.batch();
+            boolean partial = false;
+            for (int index = 0; index < batch.rows().size(); index++) {
+                checkInterrupted();
+                var entry = batch.plan().entries().get(index);
+                if (!entry.ready() || entry.destination().filter(candidatePaths::contains).isEmpty()) {
+                    continue;
+                }
+                try {
+                    var row = loadRow(snapshot, index);
+                    if (row.phase() == Phase.PUBLISHED) {
+                        var result = row.result().orElseThrow();
+                        proofs.add(new Proof(result.destination(), result.candidateBytes(), row.outputSha256().orElseThrow()));
+                    }
+                } catch (IOException | IllegalArgumentException | SecurityException damaged) {
+                    partial = true;
+                }
+            }
+            return partial;
+        }
+
         @Override
         public void replace(StoredBatch batch) throws IOException {
             var previous = snapshot();
-            var next = new Snapshot(UUID.randomUUID(), batch);
+            var next = new BatchStateCodec.Snapshot(UUID.randomUUID(), batch);
             for (int index = 0; index < batch.rows().size(); index++) {
                 requireMatchingRow(batch, index, batch.rows().get(index));
             }
@@ -131,7 +219,7 @@ public final class LocalBatchStore implements BatchStore {
         public void saveExecutionOrder(UUID batchId, List<Integer> order) throws IOException {
             var previous = snapshot().filter(active -> active.batch().id().equals(batchId))
                     .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
-            var next = new Snapshot(previous.generation(), previous.batch().withExecutionOrder(order));
+            var next = new BatchStateCodec.Snapshot(previous.generation(), previous.batch().withExecutionOrder(order));
             persist(() -> {
                 files.replace(ACTIVE, BatchStateCodec.encodeSnapshot(next), MAX_SNAPSHOT_BYTES);
                 cachedSnapshot = Optional.of(next);
@@ -140,7 +228,7 @@ public final class LocalBatchStore implements BatchStore {
 
         @Override
         public void saveRow(UUID batchId, int index, StoredRow row) throws IOException {
-            Snapshot snapshot = currentBatch(batchId, index);
+            var snapshot = currentBatch(batchId, index);
             requireMatchingRow(snapshot.batch(), index, row);
             persist(() -> files.replace(rowName(snapshot, index),
                     BatchStateCodec.encodeRow(batchId, index, snapshot.batch().rowIds().get(index), row), MAX_ROW_BYTES));
@@ -148,7 +236,7 @@ public final class LocalBatchStore implements BatchStore {
 
         @Override
         public void record(StoredAttempt attempt) throws IOException {
-            Snapshot snapshot = currentBatch(attempt.batchId(), attempt.rowIndex());
+            var snapshot = currentBatch(attempt.batchId(), attempt.rowIndex());
             var recipe = snapshot.batch().recipeFor(attempt.rowIndex());
             if (attempt.targetVmaf() != recipe.targetVmaf()
                     || attempt.audioMode() != recipe.audioMode()
@@ -176,7 +264,7 @@ public final class LocalBatchStore implements BatchStore {
 
         @Override
         public List<BatchHistory.Entry> history() throws IOException {
-            Optional<Snapshot> active;
+            Optional<BatchStateCodec.Snapshot> active;
             try {
                 active = snapshot();
             } catch (BatchStoreException corruptActive) {
@@ -251,7 +339,7 @@ public final class LocalBatchStore implements BatchStore {
             cachedSnapshot = null;
         }
 
-        private Optional<Snapshot> snapshot() throws IOException {
+        private Optional<BatchStateCodec.Snapshot> snapshot() throws IOException {
             if (cachedSnapshot == null) {
                 try {
                     var data = files.read(ACTIVE, MAX_SNAPSHOT_BYTES);
@@ -264,7 +352,7 @@ public final class LocalBatchStore implements BatchStore {
             return cachedSnapshot;
         }
 
-        private Snapshot currentBatch(UUID id, int index) throws IOException {
+        private BatchStateCodec.Snapshot currentBatch(UUID id, int index) throws IOException {
             return snapshot().filter(active -> active.batch().id().equals(id)
                             && index >= 0 && index < active.batch().rows().size())
                     .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
@@ -281,7 +369,7 @@ public final class LocalBatchStore implements BatchStore {
             }
         }
 
-        private static String rowName(Snapshot snapshot, int index) {
+        private static String rowName(BatchStateCodec.Snapshot snapshot, int index) {
             return "row-" + snapshot.generation() + "-" + index + ".properties";
         }
 

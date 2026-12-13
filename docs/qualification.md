@@ -50,6 +50,8 @@ La revue de performance sous Linux avec JavaFX 25 a comparé la reconstruction d
 
 La [recette de recherche par contenu et des premiers profils AVI/WMV](qualification-decouverte-contenu.md) couvre les vidéos renommées ou sans extension, les motifs de l’aperçu, les budgets de sondage, l’annulation et les mesures sur 10 240 fichiers.
 
+La [recette des sorties vérifiées](qualification-sorties-verifiees.md) couvre la réouverture d’une collection, le rapprochement avec les rapports et la sélection approuvée après exclusion ou réintégration.
+
 La [recette des collections de dossiers](qualification-collections.md) couvre leur réouverture après redémarrage, la protection des définitions et la découverte explicite depuis l’aperçu.
 
 ## Recette des réglages par sélection

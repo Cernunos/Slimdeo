@@ -89,7 +89,7 @@ class MeasureCollectionOpening {
         measureCancellation(state, requests.getFirst());
     }
 
-    private static BatchRequest open(BatchRequest options, List<BatchRequest.Folder> folders, boolean contentSearch) {
+    static BatchRequest open(BatchRequest options, List<BatchRequest.Folder> folders, boolean contentSearch) {
         return new BatchRequest(List.of(), folders, options.outputDirectory(), options.preserveStructure(), options.suffix(),
                 options.excludedSources(), options.nameTemplate(), options.defaultRecipe(), options.excludedOccurrences(),
                 options.rowOptions(), contentSearch);

@@ -53,8 +53,7 @@ final class LocalBatchArchive {
     List<BatchHistory.Entry> history(Optional<Snapshot> active, boolean activeKnown) throws IOException {
         var entries = new ArrayList<BatchHistory.Entry>();
         BatchStoreException damaged = null;
-        for (String file : files.names(INDEX_NAME.asMatchPredicate())) {
-            var id = archivedId(file);
+        for (UUID id : reportIds()) {
             if (active.filter(row -> row.batch().id().equals(id)).isPresent()) {
                 continue;
             }
@@ -91,6 +90,15 @@ final class LocalBatchArchive {
             return Optional.empty();
         }
         var index = readIndex(id).filter(saved -> !saved.deleting());
+        return index.isPresent() ? Optional.of(readDetails(index.orElseThrow())) : Optional.empty();
+    }
+
+    List<UUID> reportIds() throws IOException {
+        return files.names(INDEX_NAME.asMatchPredicate()).stream().map(LocalBatchArchive::archivedId).toList();
+    }
+
+    Optional<Snapshot> loadWithPublishedOutputs(UUID id) throws IOException {
+        var index = readIndex(id).filter(saved -> !saved.deleting() && saved.entry().count(Phase.PUBLISHED) > 0);
         return index.isPresent() ? Optional.of(readDetails(index.orElseThrow())) : Optional.empty();
     }
 

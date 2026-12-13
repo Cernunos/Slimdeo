@@ -40,7 +40,7 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
         var store = stateDirectory.map(LocalBatchStore::new).orElseGet(LocalBatchStore::new);
         var batches = new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, inspector, store,
                 new LocalDesktopFiles());
-        return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files, new FfprobeDiscovery()), batches,
+        return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files, new FfprobeDiscovery(), store), batches,
                 new FfmpegPassagePreview(), new AnalyzeAv1Batch(converter, files));
     }
 

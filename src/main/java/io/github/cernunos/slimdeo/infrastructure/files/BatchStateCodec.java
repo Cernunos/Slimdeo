@@ -39,6 +39,7 @@ final class BatchStateCodec {
     // Older plans at the 64 MiB limit acquire explicit row identities and order when saved again.
     static final int MAX_SNAPSHOT_BYTES = 72 * 1024 * 1024;
     static final int MAX_ROW_BYTES = 64 * 1024;
+    private static final String VERIFIED_SELECTION = "6";
     private static final String CONFIGURED_ROWS = "5";
     private static final String IDENTIFIED_ROWS = "4";
     private static final String LUT_SNAPSHOT = "3";
@@ -61,7 +62,10 @@ final class BatchStateCodec {
         Properties data = newDocument();
         boolean reordered = !batch.executionOrder().equals(StoredBatch.defaultExecutionOrder(batch.plan()));
         boolean customized = batch.plan().entries().stream().anyMatch(entry -> entry.recipeOverride().isPresent());
-        put(data, "schema", reordered || customized ? CONFIGURED_ROWS : IDENTIFIED_ROWS);
+        boolean verifiedSelection = batch.plan().entries().stream()
+                .anyMatch(entry -> entry.problem().filter(Problem.VERIFIED_OUTPUT_EXCLUDED::equals).isPresent());
+        String schema = reordered || customized ? CONFIGURED_ROWS : IDENTIFIED_ROWS;
+        put(data, "schema", verifiedSelection ? VERIFIED_SELECTION : schema);
         put(data, "batch.id", batch.id());
         put(data, "batch.generation", snapshot.generation());
         put(data, "batch.target", batch.targetVmaf());
@@ -87,7 +91,8 @@ final class BatchStateCodec {
 
     static Snapshot decodeSnapshot(Properties data) throws IOException {
         String schema = data.getProperty("schema");
-        boolean configuredRows = CONFIGURED_ROWS.equals(schema);
+        boolean verifiedSelection = VERIFIED_SELECTION.equals(schema);
+        boolean configuredRows = CONFIGURED_ROWS.equals(schema) || verifiedSelection;
         boolean identifiedRows = IDENTIFIED_ROWS.equals(schema) || configuredRows;
         boolean legacyLut = LUT_SNAPSHOT.equals(schema);
         if (!identifiedRows && !legacyLut) {
@@ -108,7 +113,11 @@ final class BatchStateCodec {
             var rows = new ArrayList<StoredRow>(count);
             var rowIds = identifiedRows ? new ArrayList<UUID>(count) : StoredBatch.legacyRowIds(id, count);
             for (int index = 0; index < count; index++) {
-                entries.add(readEntry(data, index + ".entry.", configuredRows));
+                Entry entry = readEntry(data, index + ".entry.", configuredRows);
+                if (!verifiedSelection && entry.problem().filter(Problem.VERIFIED_OUTPUT_EXCLUDED::equals).isPresent()) {
+                    throw new IllegalArgumentException("The snapshot does not declare verified exclusions");
+                }
+                entries.add(entry);
                 rows.add(readRow(data, index + ".row."));
                 if (identifiedRows) {
                     rowIds.add(UUID.fromString(required(data, index + ".entry.id")));

@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ import io.github.cernunos.slimdeo.application.EncodingAttempt;
 import io.github.cernunos.slimdeo.application.EncodingAttempt.Outcome;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.PassageReport;
+import io.github.cernunos.slimdeo.application.PublishedOutputs.Proof;
 import io.github.cernunos.slimdeo.application.StoredAttempt;
 import io.github.cernunos.slimdeo.application.StoredBatch;
 import io.github.cernunos.slimdeo.application.StoredRow;
@@ -134,6 +136,46 @@ class LocalBatchStoreTest {
             locked.archiveActive(next.id(), RECORDED_AT);
             assertEquals(reopened, locked.loadArchived(next.id()).orElseThrow());
         }
+    }
+
+    @Test
+    void persistsAnExplicitVerifiedOutputExclusionWithSchemaSix() throws IOException {
+        var store = new LocalBatchStore(state());
+        var selected = batchWithVerifiedOutputExcluded();
+        try (var locked = store.open()) {
+            locked.replace(selected);
+        }
+
+        var data = readProperties(state().resolve("batch.properties"));
+        assertEquals("6", data.getProperty("schema"));
+        assertEquals("VERIFIED_OUTPUT_EXCLUDED", data.getProperty("1.entry.problem"));
+        assertEquals("BLOCKED", data.getProperty("1.row.phase"));
+        try (var locked = new LocalBatchStore(state()).open()) {
+            var restored = locked.load().orElseThrow();
+            assertEquals(selected, restored);
+            assertEquals(List.of(0), restored.executionOrder());
+            locked.archiveActive(restored.id(), RECORDED_AT);
+            assertEquals(selected, locked.loadArchived(restored.id()).orElseThrow());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"4", "5"})
+    void rejectsAVerifiedOutputExclusionInAnOlderSchema(String schema) throws IOException {
+        var store = new LocalBatchStore(state());
+        var selected = batchWithVerifiedOutputExcluded();
+        try (var locked = store.open()) {
+            locked.replace(selected);
+        }
+        Path snapshot = state().resolve("batch.properties");
+        var data = readProperties(snapshot);
+        data.setProperty("schema", schema);
+        writeProperties(snapshot, data);
+
+        try (var locked = new LocalBatchStore(state()).open()) {
+            assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class, locked::load).reason());
+        }
+        assertEquals(data, readProperties(snapshot));
     }
 
     @Test
@@ -513,6 +555,168 @@ class LocalBatchStoreTest {
             assertEquals(batch, locked.loadArchived(batch.id()).orElseThrow());
             assertEquals(Reason.CORRUPT, assertThrows(BatchStoreException.class,
                     () -> locked.deleteArchived(batch.id())).reason());
+        }
+    }
+
+    @Test
+    void readsOnlyPublishedProofsForMatchingPathsAndKeepsMultipleGenerations() throws Exception {
+        var store = new LocalBatchStore(state());
+        var archived = batch();
+        var prepared = batch();
+        var active = batch();
+        var output = active.plan().entries().getFirst().destination().orElseThrow();
+        String currentHash = "e".repeat(64);
+        try (var locked = store.open()) {
+            locked.replace(archived);
+            locked.saveRow(archived.id(), 0, verifiedRow(archived, Phase.PUBLISHED));
+            locked.archiveActive(archived.id(), RECORDED_AT);
+            locked.replace(prepared);
+            locked.saveRow(prepared.id(), 0, verifiedRow(prepared, Phase.PREPARED));
+            locked.archiveActive(prepared.id(), RECORDED_AT.plusSeconds(1));
+            locked.replace(active);
+            var finished = verifiedRow(active, Phase.PUBLISHED);
+            locked.saveRow(active.id(), 0, new StoredRow(Phase.PUBLISHED, finished.result(), finished.sourceSha256(),
+                    Optional.of(currentHash), Optional.empty()));
+        }
+
+        var snapshot = store.proofs(Set.of(output, output.resolveSibling("copie.mkv")));
+
+        assertEquals(List.of(new Proof(output, 3400, currentHash), new Proof(output, 3400, OUTPUT_HASH)),
+                snapshot.proofs());
+        assertFalse(snapshot.partial());
+        // Reading the durable proof does not depend on either media path being accessible.
+        assertFalse(Files.exists(output.getParent()));
+        assertFalse(Files.exists(active.plan().entries().getFirst().source().getParent()));
+    }
+
+    @Test
+    void omitsDeletedAndDeletingReportsWithoutChangingStateOrMedia() throws Exception {
+        var store = new LocalBatchStore(state());
+        var deleted = batch();
+        var deleting = batch();
+        var output = deleted.plan().entries().getFirst().destination().orElseThrow();
+        Files.createDirectory(output.getParent());
+        Files.writeString(output, "La sortie reste où elle est");
+        try (var locked = store.open()) {
+            locked.replace(deleted);
+            locked.saveRow(deleted.id(), 0, verifiedRow(deleted, Phase.PUBLISHED));
+            locked.archiveActive(deleted.id(), RECORDED_AT);
+            locked.replace(deleting);
+            locked.saveRow(deleting.id(), 0, verifiedRow(deleting, Phase.PUBLISHED));
+            locked.archiveActive(deleting.id(), RECORDED_AT.plusSeconds(1));
+            locked.deleteArchived(deleted.id());
+        }
+        Path index = state().resolve("archive-" + deleting.id() + ".properties");
+        Path details = state().resolve("report-" + deleting.id() + ".properties");
+        var deletion = readProperties(index);
+        deletion.setProperty("deleting", "true");
+        writeProperties(index, deletion);
+
+        var snapshot = store.proofs(Set.of(output));
+
+        assertTrue(snapshot.proofs().isEmpty());
+        assertFalse(snapshot.partial());
+        assertEquals(deletion, readProperties(index));
+        assertTrue(Files.exists(details));
+        assertEquals("La sortie reste où elle est", Files.readString(output));
+    }
+
+    @Test
+    void keepsIndependentProofsWhenAnOlderMatchingRowHasIncompleteEvidence() throws Exception {
+        var store = new LocalBatchStore(state());
+        var archived = batch();
+        var active = batch();
+        var output = archived.plan().entries().getFirst().destination().orElseThrow();
+        Path archivedRow;
+        Path activeRow;
+        try (var locked = store.open()) {
+            locked.replace(archived);
+            locked.saveRow(archived.id(), 0, verifiedRow(archived, Phase.PUBLISHED));
+            archivedRow = rowFile(activeGeneration());
+            locked.archiveActive(archived.id(), RECORDED_AT);
+            locked.replace(active);
+            locked.saveRow(active.id(), 0, verifiedRow(active, Phase.PUBLISHED));
+            activeRow = rowFile(activeGeneration());
+        }
+        var older = readProperties(archivedRow);
+        older.setProperty("schema", "2");
+        older.remove("row.id");
+        older.remove("row.sourceSha256");
+        writeProperties(archivedRow, older);
+        assertEquals(2, store.proofs(Set.of(output)).proofs().size());
+
+        var incomplete = readProperties(activeRow);
+        incomplete.remove("row.outputSha256");
+        writeProperties(activeRow, incomplete);
+
+        var snapshot = store.proofs(Set.of(output));
+
+        assertEquals(List.of(new Proof(output, 3400, OUTPUT_HASH)), snapshot.proofs());
+        assertTrue(snapshot.partial());
+        assertEquals(incomplete, readProperties(activeRow));
+        assertFalse(store.proofs(Set.of(output.resolveSibling("introuvable.mkv"))).partial());
+    }
+
+    @Test
+    void keepsArchivedProofsWhenOtherHistoryRecordsCannotBeRead() throws Exception {
+        var store = new LocalBatchStore(state());
+        var archived = batch();
+        var corrupt = batch();
+        var output = archived.plan().entries().getFirst().destination().orElseThrow();
+        try (var locked = store.open()) {
+            locked.replace(archived);
+            locked.saveRow(archived.id(), 0, verifiedRow(archived, Phase.PUBLISHED));
+            locked.archiveActive(archived.id(), RECORDED_AT);
+            locked.replace(corrupt);
+            locked.saveRow(corrupt.id(), 0, verifiedRow(corrupt, Phase.PUBLISHED));
+            locked.archiveActive(corrupt.id(), RECORDED_AT.plusSeconds(1));
+            locked.replace(batch());
+        }
+        Files.writeString(state().resolve("batch.properties"), "schema=unknown\n");
+        Files.writeString(state().resolve("report-" + corrupt.id() + ".properties"), "schema=unknown\n");
+        Files.writeString(state().resolve("archive-" + UUID.randomUUID() + ".properties"), "schema=unknown\n");
+
+        var snapshot = store.proofs(Set.of(output));
+
+        assertTrue(snapshot.partial());
+        assertEquals(List.of(new Proof(output, 3400, OUTPUT_HASH)), snapshot.proofs());
+    }
+
+    @Test
+    void skipsTheArchiveReferenceIfItsActiveGenerationSurvivesArchiving() throws Exception {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        var output = batch.plan().entries().getFirst().destination().orElseThrow();
+        Path activePath = state().resolve("batch.properties");
+        byte[] active;
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            locked.saveRow(batch.id(), 0, verifiedRow(batch, Phase.PUBLISHED));
+            active = Files.readAllBytes(activePath);
+            locked.archiveActive(batch.id(), RECORDED_AT);
+        }
+        Files.write(activePath, active);
+
+        var snapshot = store.proofs(Set.of(output));
+
+        assertEquals(List.of(new Proof(output, 3400, OUTPUT_HASH)), snapshot.proofs());
+        assertFalse(snapshot.partial());
+    }
+
+    @Test
+    void requiresTheStateLockOnlyForNonemptyUninterruptedProofRequests() throws Exception {
+        var store = new LocalBatchStore(state());
+        assertTrue(store.proofs(Set.of()).proofs().isEmpty());
+        var candidates = Set.of(directory.resolve("sortie.mkv"));
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedException.class, () -> store.proofs(candidates));
+        } finally {
+            Thread.interrupted();
+        }
+        assertFalse(Files.exists(state()));
+        try (var ignored = store.open()) {
+            assertEquals(Reason.IN_USE, assertThrows(BatchStoreException.class, () -> store.proofs(candidates)).reason());
         }
     }
 
@@ -915,6 +1119,18 @@ class LocalBatchStoreTest {
                 Optional.empty(), Optional.of(Problem.SOURCE_UNAVAILABLE));
         return new StoredBatch(UUID.randomUUID(), 97, new BatchPlan(List.of(ready, blocked)),
                 List.of(emptyRow(Phase.PENDING), emptyRow(Phase.BLOCKED)));
+    }
+
+    private StoredBatch batchWithVerifiedOutputExcluded() {
+        var inherited = batch();
+        var ready = inherited.plan().entries().getFirst();
+        Path source = directory.resolve("sources/Été-déjà-vérifié.mkv");
+        var identity = new FileIdentity(source, Optional.of("device/verified-output"), 3400, RECORDED_AT, RECORDED_AT);
+        var excluded = new Entry(source, Optional.of(identity), ready.outputRoot(),
+                ready.outputRoot().map(path -> path.resolve("Été-déjà-vérifié-av1.mkv")),
+                Optional.of(Problem.VERIFIED_OUTPUT_EXCLUDED));
+        return new StoredBatch(inherited.id(), inherited.targetVmaf(), new BatchPlan(List.of(ready, excluded)),
+                inherited.rows());
     }
 
     private static StoredRow verifiedRow(StoredBatch batch, Phase phase) {

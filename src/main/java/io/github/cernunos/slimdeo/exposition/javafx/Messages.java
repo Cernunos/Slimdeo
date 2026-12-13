@@ -196,9 +196,14 @@ final class Messages {
     }
 
     String batchPreview(BatchPlan plan) {
+        if (plan.entries().isEmpty()) {
+            return text("batch.noVideos");
+        }
         long ready = plan.readyCount();
-        return plan.entries().isEmpty() ? text("batch.noVideos")
-                : format("batch.preview", ready, plan.entries().size() - ready);
+        long excluded = plan.entries().stream().filter(entry -> entry.problem()
+                .filter(problem -> problem == BatchPlan.Problem.VERIFIED_OUTPUT_EXCLUDED).isPresent()).count();
+        String counts = format("batch.preview", ready, plan.entries().size() - ready - excluded);
+        return excluded == 0 ? counts : counts + "  ·  " + format("batch.verified.excludedCount", excluded);
     }
 
     String batchProblem(BatchPlan.Problem problem) {
@@ -215,6 +220,9 @@ final class Messages {
         }
         if (result.discovery().limited()) {
             lines.add(text("batch.import.contentLimited"));
+        }
+        if (result.publicationHistoryPartial()) {
+            lines.add(text("batch.verified.partial"));
         }
         if (!result.issues().isEmpty()) {
             lines.add(format("batch.import.skipped", result.issues().size()));
