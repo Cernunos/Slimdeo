@@ -71,6 +71,16 @@ final class BatchDialogs {
                 "batch.retry.replaceAction", "batch-retry-draft-confirmation");
     }
 
+    boolean confirmOpenCollection() {
+        return confirm("batch.retry.replaceTitle", messages.text("batch.collections.replaceBody"),
+                "batch.retry.replaceAction", "batch-collections-replace-confirmation");
+    }
+
+    boolean confirmRemoveCollection(String name) {
+        return confirm("batch.collections.removeTitle", messages.format("batch.collections.removeBody", name),
+                "batch.collections.remove", "batch-collections-remove-confirmation");
+    }
+
     CloseDuringBatch closeDuringBatch() {
         var finish = new ButtonType(messages.text("batch.stopAfterCurrent"), ButtonBar.ButtonData.OTHER);
         var interrupt = new ButtonType(messages.text("batch.cancel"), ButtonBar.ButtonData.OTHER);

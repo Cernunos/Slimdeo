@@ -16,6 +16,7 @@ import io.github.cernunos.slimdeo.exposition.javafx.DesktopLanguages;
 import io.github.cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import io.github.cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import io.github.cernunos.slimdeo.infrastructure.files.DesktopReports;
+import io.github.cernunos.slimdeo.infrastructure.files.LocalFolderCollections;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalLanguagePreferences;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalSleepPreference;
 
@@ -33,12 +34,13 @@ public final class SlimdeoApplication extends Application {
         var app = DesktopComponents.create(options.stateDirectory());
         var power = DesktopComponents.power();
         var languagePreferences = new LocalLanguagePreferences(options.stateDirectory());
+        var collections = new LocalFolderCollections(options.stateDirectory());
         var sleepPreference = new LocalSleepPreference(options.stateDirectory());
         Optional<Locale> configured = readLanguage(languagePreferences);
         Locale locale = named.containsKey("language") ? options.locale() : configured.orElse(options.locale());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
                 locale, MediaExecutables.usesBundledTools(), app.files(), languagePreferences, configured,
-                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock());
+                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections);
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
         if (report != null) {

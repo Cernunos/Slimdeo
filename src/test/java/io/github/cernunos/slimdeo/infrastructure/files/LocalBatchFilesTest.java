@@ -21,9 +21,11 @@ import io.github.cernunos.slimdeo.application.BatchFiles.OutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.PublishedOutputStatus;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
+import io.github.cernunos.slimdeo.application.BatchPlan;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConversionPreflightException.Reason;
+import io.github.cernunos.slimdeo.application.FolderCollection;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,6 +75,40 @@ class LocalBatchFilesTest {
     }
 
     @Test
+    void rediscoversFoldersOnEveryCollectionOpenAndPreservesOrdinaryDuplicateRows() throws Exception {
+        Path top = Files.createDirectory(directory.resolve("rushs"));
+        Path nested = Files.createDirectory(top.resolve("jour 2"));
+        Path subject = Files.createFile(top.resolve("1 entrée.mp4"));
+        Path child = Files.createFile(nested.resolve("autre.mkv"));
+        Path deleted = Files.createDirectory(directory.resolve("retiré"));
+        Path removed = Files.createFile(deleted.resolve("disparaît.mkv"));
+        Path later = directory.resolve("absent");
+        Path swapped = Files.createDirectory(directory.resolve("remplaçable"));
+        Path beforeSwap = Files.createFile(swapped.resolve("avant.mkv"));
+        var saved = collections().create("Vacances", List.of(top, nested, nested.resolve(".."), deleted, later, swapped),
+                true, false);
+        assertEquals(List.of(top, nested, deleted, later, swapped), saved.folders());
+
+        var first = previewCollection(collections().list().getFirst());
+        assertEquals(List.of(subject, child, child, removed, beforeSwap),
+                first.plan().entries().stream().map(entry -> entry.source()).toList());
+        assertEquals(Optional.of(BatchPlan.Problem.DUPLICATE_SOURCE), first.plan().entries().get(2).problem());
+        assertEquals(List.of(new ScanIssue(later, ScanIssue.Reason.UNAVAILABLE)), first.issues());
+
+        Files.move(deleted, directory.resolve("dossier déplacé"));
+        Path arrived = Files.createFile(Files.createDirectory(later).resolve("présent.mkv"));
+        Files.move(swapped, directory.resolve("ancienne copie"));
+        Path afterSwap = Files.createFile(Files.createDirectory(swapped).resolve("après.mkv"));
+        var second = previewCollection(collections().list().getFirst());
+
+        assertEquals(List.of(subject, child, child, arrived, afterSwap),
+                second.plan().entries().stream().map(entry -> entry.source()).toList());
+        assertEquals(Optional.of(BatchPlan.Problem.DUPLICATE_SOURCE), second.plan().entries().get(2).problem());
+        assertEquals(List.of(new ScanIssue(deleted, ScanIssue.Reason.UNAVAILABLE)), second.issues());
+        assertEquals(List.of(top, nested, deleted, later, swapped), collections().list().getFirst().folders());
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     void retainsDeepReadableBranchesWhenADescendantIsUnreadable() throws Exception {
         Path readable = Files.createDirectories(directory.resolve("voyages/jour 2/caméra"));
@@ -96,6 +132,11 @@ class LocalBatchFilesTest {
             var reuse = planner.plan(request, Optional.of(initial.inventory()), progress -> fail("Unexpected scan"));
             assertEquals(initial.issues(), reuse.issues());
             assertEquals(initial.plan(), reuse.plan());
+
+            collections().create("Voyages", List.of(directory.resolve("voyages")), true, false);
+            var opened = previewCollection(collections().list().getFirst());
+            assertEquals(List.of(source), opened.plan().entries().stream().map(entry -> entry.source()).toList());
+            assertEquals(List.of(new ScanIssue(inaccessible, ScanIssue.Reason.UNAVAILABLE)), opened.issues());
         } finally {
             Files.setPosixFilePermissions(inaccessible, permissions);
         }
@@ -272,6 +313,12 @@ class LocalBatchFilesTest {
         assertUnavailable(directory, destination);
         assertUnavailable(link, destination);
         assertFalse(Files.exists(target.resolve("new folder")));
+
+        collections().create("Avec un lien", List.of(link, target), true, false);
+        var opened = previewCollection(collections().list().getFirst());
+        assertEquals(List.of(target.resolve("source.mkv")),
+                opened.plan().entries().stream().map(entry -> entry.source()).toList());
+        assertEquals(List.of(new ScanIssue(link, ScanIssue.Reason.REDIRECTED)), opened.issues());
     }
 
     @Test
@@ -313,12 +360,35 @@ class LocalBatchFilesTest {
                     files.inspectPublishedOutput(sourceDirectory, junction.resolve(video.getFileName()),
                             files.sha256(video), Files.size(video)));
             assertFalse(Files.exists(externalDirectory.resolve("new folder")));
+
+            collections().create("Avec une jonction", List.of(sourceDirectory, junction), true, false);
+            var opened = previewCollection(collections().list().getFirst());
+            assertTrue(opened.plan().entries().isEmpty());
+            assertTrue(opened.issues().contains(new ScanIssue(junction, ScanIssue.Reason.REDIRECTED)));
         } finally {
             if (command.isAlive()) {
                 command.destroyForcibly();
             }
             Files.deleteIfExists(junction);
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void deduplicatesACollectionsMediaAcrossWindowsShortAndCanonicalFolderNames() throws Exception {
+        Path abbreviated = Files.createDirectory(directory.resolve("Vidéo caméra"));
+        Path canonical = abbreviated.toRealPath();
+        assumeTrue(!abbreviated.equals(canonical), "The test directory has no Windows short alias");
+        Path source = Files.createFile(abbreviated.resolve("source.mkv"));
+        collections().create("Alias Windows", List.of(abbreviated, canonical), true, false);
+
+        var opened = previewCollection(collections().list().getFirst());
+
+        assertTrue(opened.issues().isEmpty());
+        assertEquals(2, opened.plan().entries().size());
+        assertEquals(1, opened.plan().readyCount());
+        assertEquals(source.toRealPath(), opened.plan().entries().getFirst().sourceIdentity().orElseThrow().canonicalPath());
+        assertEquals(Optional.of(BatchPlan.Problem.DUPLICATE_SOURCE), opened.plan().entries().getLast().problem());
     }
 
     @Test
@@ -338,6 +408,16 @@ class LocalBatchFilesTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    private LocalFolderCollections collections() {
+        return new LocalFolderCollections(Optional.of(directory.resolve("collection-state")));
+    }
+
+    private PlanAv1Batch.ImportResult previewCollection(FolderCollection opened) throws InterruptedException {
+        var request = new BatchRequest(List.of(), opened.imports(), Optional.empty(), false, "-av1")
+                .withContentSearch(opened.contentSearch());
+        return new PlanAv1Batch(files).plan(request, ignored -> { });
     }
 
     private void assertUnavailable(Path root, Path destination) {

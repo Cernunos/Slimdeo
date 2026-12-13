@@ -58,6 +58,8 @@ import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.RetryDraft;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolsProbe;
+import io.github.cernunos.slimdeo.application.FolderCollection;
+import io.github.cernunos.slimdeo.application.FolderCollections;
 import io.github.cernunos.slimdeo.application.KeepAwake;
 import io.github.cernunos.slimdeo.application.LanguagePreferences;
 import io.github.cernunos.slimdeo.application.PassagePreview;
@@ -80,6 +82,7 @@ public final class SlimdeoView {
     private final LanguagePreferences languagePreferences;
     private final KeepAwake keepAwake;
     private final SleepPreference sleepPreference;
+    private final FolderCollections folderCollections;
     private final KeepAwakeControls awakeControls;
     private final BatchTable rows;
     private final BatchResults batchResults;
@@ -101,6 +104,7 @@ public final class SlimdeoView {
     private final Button importDetails = new Button();
     private final Button cancelImport = new Button();
     private final Button addFiles = new Button();
+    private final Button openCollections = new Button();
     private final Button remove = new Button();
     private final Button clear = new Button();
     private final Button refresh = new Button();
@@ -146,7 +150,7 @@ public final class SlimdeoView {
                        DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
                        boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
                        Optional<Locale> configuredLanguage, KeepAwake keepAwake, SleepPreference sleepPreference,
-                       boolean keepAwakeEnabled, boolean awakeMayDeferLock) {
+                       boolean keepAwakeEnabled, boolean awakeMayDeferLock, FolderCollections folderCollections) {
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -158,6 +162,7 @@ public final class SlimdeoView {
         this.configuredLanguage = configuredLanguage;
         this.keepAwake = keepAwake;
         this.sleepPreference = sleepPreference;
+        this.folderCollections = folderCollections;
         messages = new Messages(locale, bundledTools);
         awakeControls = new KeepAwakeControls(messages, keepAwakeEnabled, awakeMayDeferLock);
         draftPreview = new DraftPreview(planner, messages, this::previewStarted, feedback::setText,
@@ -396,7 +401,30 @@ public final class SlimdeoView {
         searchByContent.setAccessibleHelp(contentHelp);
         searchByContent.setTooltip(new Tooltip(contentHelp));
         searchByContent.selectedProperty().addListener((property, previous, next) -> schedulePreview(true));
-        return new FlowPane(8, 8, addFiles, addFolder, recursive, searchByContent);
+        openCollections.setId("batch-collections");
+        openCollections.setText(messages.text("batch.collections.button"));
+        openCollections.setOnAction(event -> showCollections());
+        return new FlowPane(8, 8, addFiles, addFolder, recursive, searchByContent, openCollections);
+    }
+
+    private void showCollections() {
+        if (canImport()) {
+            var dialog = new FolderCollectionsDialog(window, messages, folderCollections, List.copyOf(folders),
+                    recursive.isSelected(), searchByContent.isSelected(), hasUnsavedDraft());
+            dialog.show().ifPresent(this::openCollection);
+            openCollections.requestFocus();
+        }
+    }
+
+    private void openCollection(FolderCollection collection) {
+        draftPreview.discard();
+        displayedPlan = null;
+        rows.clear();
+        clearDraftInputs();
+        folders.addAll(collection.folders());
+        recursive.setSelected(collection.recursive());
+        searchByContent.setSelected(collection.contentSearch());
+        schedulePreview(true, true);
     }
 
     private FlowPane tableControls() {
@@ -410,11 +438,7 @@ public final class SlimdeoView {
         });
         clear.setText(messages.text("batch.clear"));
         clear.setOnAction(event -> {
-            files.clear();
-            folders.clear();
-            excludedSources.clear();
-            excludedOccurrences.clear();
-            rowOptions.clear();
+            clearDraftInputs();
             schedulePreview(true);
         });
         refresh.setText(messages.text("batch.refresh"));
@@ -987,12 +1011,8 @@ public final class SlimdeoView {
         queueAvailable = true;
         displayedPlan = null;
         rows.clear();
-        files.clear();
+        clearDraftInputs();
         files.addAll(retry.sources());
-        folders.clear();
-        excludedSources.clear();
-        excludedOccurrences.clear();
-        rowOptions.clear();
         retry.recipes().forEach((source, recipe) -> rowOptions.put(source, new BatchRequest.RowOptions(recipe)));
         settings.setRetrySettings(retry.targetVmaf(), retry.audioMode(), retry.videoTreatment());
         schedulePreview(true);
@@ -1005,13 +1025,17 @@ public final class SlimdeoView {
         retryDraft = null;
         savedBehindDraft = false;
         settings.setVideoTreatment(VideoTreatment.PRESERVE);
+        clearDraftInputs();
+        schedulePreview(true);
+        addFiles.requestFocus();
+    }
+
+    private void clearDraftInputs() {
         files.clear();
         folders.clear();
         excludedSources.clear();
         excludedOccurrences.clear();
         rowOptions.clear();
-        schedulePreview(true);
-        addFiles.requestFocus();
     }
 
     private void exportJournal() {

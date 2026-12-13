@@ -45,6 +45,8 @@ After conversion, **Batch results** shows how many outputs are present, unavaila
 
 The folder scan skips links, Slimdeo's temporary folders, and the shared output folder when it is nested inside the imported folder. It shows progress, keeps files found in readable branches and explains exclusions under **Show details…**. Editing settings reuses the inventory while the discovery scope stays the same. Use **Refresh preview** to discover additions, removals, renames and replacements before approval. Press **F1** for keyboard shortcuts and help with the quality report.
 
+Use **Collections…** to save the draft’s ordered folders, subfolder setting and search mode under a name. You can rename, remove or reopen these definitions after restarting Slimdeo. Opening a collection discovers the files again and uses the batch settings currently shown in the draft. Removing a collection leaves its folders, videos and batch history intact. [Collections qualification](docs/qualification-collections.md)
+
 ## Estimate a batch before conversion
 
 In a draft, select **Analyze batch** (`Ctrl+Shift+A`). The **Excerpt analysis** column shows whether each video reaches the target, falls below it, or cannot be measured. **Output status** shows whether its destination is available. Select a row to see the sampled VMAF score, the estimated video size without audio, the measured costs or the reason for the refusal. A source can be analyzed when its destination is blocked. Slimdeo uses the system temporary directory for this action. Changing the draft settings clears the estimates.

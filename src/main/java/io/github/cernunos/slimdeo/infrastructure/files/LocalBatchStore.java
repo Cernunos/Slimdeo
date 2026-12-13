@@ -233,6 +233,7 @@ public final class LocalBatchStore implements BatchStore {
                 archive.purge();
                 LocalLanguagePreferences.clear(files);
                 LocalSleepPreference.clear(files);
+                LocalFolderCollections.clear(files);
                 files.clearTemporary();
             });
             purgeAttempts();
