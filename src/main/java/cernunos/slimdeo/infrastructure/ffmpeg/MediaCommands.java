@@ -41,7 +41,7 @@ final class MediaCommands {
 
     static byte[] runBytes(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, MediaCommands::readOutput, null);
+        return execute(workingDirectory, command, timeout, MediaCommands::readOutput, null);
     }
 
     /** Counts the complete stdout stream without keeping its contents. */
@@ -50,14 +50,13 @@ final class MediaCommands {
         if (maximumBytes < 0) {
             throw new IllegalArgumentException("The media output byte limit cannot be negative");
         }
-        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE,
-                input -> countBytes(input, maximumBytes), null);
+        return execute(workingDirectory, command, timeout, input -> countBytes(input, maximumBytes), null);
     }
 
     /** Measures the complete binary stdout stream without keeping the contents. */
     static OutputDigest hashOutput(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, MediaCommands::digestOutput, null);
+        return execute(workingDirectory, command, timeout, MediaCommands::digestOutput, null);
     }
 
     record OutputDigest(long bytes, String sha256) {
@@ -65,8 +64,10 @@ final class MediaCommands {
 
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
             throws IOException, InterruptedException {
-        execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()),
-                MediaCommands::readOutput, null);
+        var writeFailure = execute(workingDirectory, command, timeout, input -> MediaReport.write(input, output), null);
+        if (writeFailure.isPresent()) {
+            throw writeFailure.orElseThrow();
+        }
     }
 
     /** Uses stdout only for FFmpeg's key/value progress stream. */
@@ -75,8 +76,7 @@ final class MediaCommands {
         var reportingCommand = new ArrayList<>(command);
         reportingCommand.addAll(1, List.of("-nostats", "-progress", "pipe:1", "-stats_period", "0.5"));
         var updates = new FrameUpdates(processedFrames);
-        execute(workingDirectory, reportingCommand, timeout, ProcessBuilder.Redirect.PIPE,
-                updates::read, updates);
+        execute(workingDirectory, reportingCommand, timeout, updates::read, updates);
     }
 
     @FunctionalInterface
@@ -85,7 +85,7 @@ final class MediaCommands {
     }
 
     private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
-                                 ProcessBuilder.Redirect outputRedirect, OutputReader<T> outputReader, FrameUpdates updates)
+                                 OutputReader<T> outputReader, FrameUpdates updates)
             throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
@@ -94,7 +94,6 @@ final class MediaCommands {
         try (var workspaceCommand = WorkspaceMediaCommand.open(workingDirectory)) {
             Process process = new ProcessBuilder(absoluteCommand(command))
                     .directory(workingDirectory.toFile())
-                    .redirectOutput(outputRedirect)
                     .start();
             try {
                 workspaceCommand.started(process);

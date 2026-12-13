@@ -1185,8 +1185,8 @@ public final class SlimdeoView {
 
     private void showAbout() {
         String details = messages.about(System.getProperty("slimdeo.version", messages.text("help.developmentVersion")),
-                System.getProperty("java.runtime.version", ""), System.getProperty("os.name", ""),
-                System.getProperty("os.arch", ""));
+                Optional.ofNullable(System.getProperty("slimdeo.source.revision")), System.getProperty("java.runtime.version", ""),
+                System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
         runDiagnostic("help.about", messages.text("status.checkingTools"),
                 () -> details + "\n\n" + messages.toolsStatus(toolsProbe.inspect()),
                 error -> details + "\n\n" + messages.toolsError(error));
@@ -1195,16 +1195,16 @@ public final class SlimdeoView {
     private void runDiagnostic(String title, String status, Callable<String> diagnostic,
                                Function<Throwable, String> describeError) {
         String previousStatus = feedback.getText();
+        Node previousFocus = window.getScene().getFocusOwner();
+        Consumer<String> showReport = report -> {
+            if (status.equals(feedback.getText())) {
+                feedback.setText(previousStatus);
+            }
+            Optional.ofNullable(previousFocus).ifPresent(Node::requestFocus);
+            dialogs.showReport(title, report);
+        };
         feedback.setText(status);
-        startOperation(background(diagnostic), report -> completeDiagnostic(title, status, previousStatus, report),
-                failure -> completeDiagnostic(title, status, previousStatus, describeError.apply(failure)));
-    }
-
-    private void completeDiagnostic(String title, String status, String previousStatus, String report) {
-        if (status.equals(feedback.getText())) {
-            feedback.setText(previousStatus);
-        }
-        dialogs.showReport(title, report);
+        startOperation(background(diagnostic), showReport, failure -> showReport.accept(describeError.apply(failure)));
     }
 
     private static <T> Task<T> background(Callable<T> work) {

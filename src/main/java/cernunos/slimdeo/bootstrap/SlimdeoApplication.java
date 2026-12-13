@@ -80,6 +80,8 @@ public final class SlimdeoApplication extends Application {
                 }
                 DesktopReports.write(report, Map.of("status", "ready", "language", language.getLanguage(),
                         "languageTag", language.toLanguageTag(),
+                        "version", System.getProperty("slimdeo.version", ""),
+                        "revision", System.getProperty("slimdeo.source.revision", ""),
                         "javaVersion", System.getProperty("java.runtime.version"), "javaHome", System.getProperty("java.home")));
                 Platform.exit();
             } catch (IOException failure) {

@@ -121,7 +121,7 @@ final class BatchDialogs {
         configure(dialog, title);
         var text = new TextArea(report);
         text.setId("desktop-report");
-        text.setAccessibleText(messages.text(title));
+        text.setAccessibleHelp(messages.text(title));
         text.setEditable(false);
         text.setWrapText(true);
         text.setPrefColumnCount(54);

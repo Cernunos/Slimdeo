@@ -182,9 +182,9 @@ final class Messages {
         return withDiagnostic(text(bundledTools ? "tools.bundleRepair" : "preflight.TOOL_CHECK_FAILED"), error);
     }
 
-    String about(String version, String javaVersion, String system, String architecture) {
-        return String.join("\n",
-                format("help.aboutVersion", version),
+    String about(String version, Optional<String> revision, String javaVersion, String system, String architecture) {
+        return String.join("\n", format("help.aboutVersion", version)
+                        + revision.map(value -> "\n" + format("help.aboutRevision", value)).orElse(""),
                 format("help.aboutRuntime", javaVersion, system, architecture),
                 "", text(bundledTools ? "help.aboutBundledVideoTools" : "help.aboutVideoTools"));
     }

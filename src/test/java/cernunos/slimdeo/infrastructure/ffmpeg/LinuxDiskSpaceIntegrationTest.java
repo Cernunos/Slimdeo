@@ -98,9 +98,10 @@ class LinuxDiskSpaceIntegrationTest {
             var nearFull = disk.observe(targets);
             assertEquals(OptionalLong.of(block), nearFull.get(target).usableBytes());
             assertEquals(before.get(otherTarget).usableBytes(), nearFull.get(otherTarget).usableBytes());
-            var writeFailure = assertThrows(IOException.class,
+            var writeFailure = assertThrows(ConversionPreflightException.class,
                     () -> converter.convert(source, destination, 97, ignored -> { }));
-            assertFalse(writeFailure instanceof ConversionPreflightException, writeFailure::toString);
+            assertEquals(Reason.INSUFFICIENT_SPACE, writeFailure.reason());
+            assertTrue(writeFailure.getCause() instanceof IOException);
             assertEntries(first, occupied, pressure);
             assertEquals(OptionalLong.of(block), disk.observe(targets).get(target).usableBytes());
             System.out.printf("Conversion with one free block: %s%n", writeFailure);

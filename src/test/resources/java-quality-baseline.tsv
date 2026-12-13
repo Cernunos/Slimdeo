@@ -46,4 +46,4 @@ TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
 TYPE_LINES	464	cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace
 TYPE_METHODS	43	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_METHODS	71	cernunos.slimdeo.exposition.javafx.Messages
-TYPE_METHODS	78	cernunos.slimdeo.exposition.javafx.SlimdeoView
+TYPE_METHODS	77	cernunos.slimdeo.exposition.javafx.SlimdeoView

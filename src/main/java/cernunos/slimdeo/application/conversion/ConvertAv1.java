@@ -170,7 +170,7 @@ public final class ConvertAv1 {
                 cancellation.initCause(failure);
                 throw cancellation;
             }
-            throw failure;
+            throw ConversionFailure.inDestinationWorkspace(failure);
         }
         return result;
     }

@@ -49,6 +49,25 @@ def package_version(value):
     return value
 
 
+def source_revision(value, root=ROOT):
+    if value is not None and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value):
+        raise ValueError("Give the complete hexadecimal Git source revision.")
+    if not (root / ".git").exists():
+        if value is None:
+            raise ValueError("Give --source-revision when building from an exported source tree.")
+        return value
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+    head = git("rev-parse", "--verify", "HEAD^{commit}")
+    if value is not None and value != head:
+        raise ValueError("The supplied source revision does not match the Git checkout HEAD.")
+    if git("status", "--porcelain=v1", "--untracked-files=normal"):
+        raise ValueError("Build the package from a clean Git checkout or an exported source tree.")
+    return head
+
+
 def host_platform(package_type):
     host = platform.system()
     if host not in ("Linux", "Windows") or platform.machine().lower() not in ("amd64", "x86_64"):
@@ -202,6 +221,7 @@ def package(args):
     host = host_platform(args.type)
     artifact, project_version = project_coordinates()
     version = package_version(args.version or project_version.removesuffix("-SNAPSHOT"))
+    revision = source_revision(args.source_revision)
     jpackage = find_jpackage(host)
     output = args.output_dir.resolve()
     images = output / "images"
@@ -222,7 +242,8 @@ def package(args):
              "--vendor", "Cernunos", "--description", APP_DESCRIPTION,
              "--input", input_directory, "--dest", images, "--main-jar", jar_name, "--main-class", MAIN_CLASS,
              "--add-modules", RUNTIME_MODULES, "--icon", icon,
-             "--java-options", f"-Dslimdeo.version={version}", "--java-options", "--module-path=$APPDIR/javafx",
+             "--java-options", f"-Dslimdeo.version={version}",
+             "--java-options", f"-Dslimdeo.source.revision={revision}", "--java-options", "--module-path=$APPDIR/javafx",
              "--java-options", "-Dslimdeo.media.dir=$APPDIR/media",
              "--java-options", "--add-modules=javafx.controls",
              "--java-options", "--enable-native-access=javafx.graphics,ALL-UNNAMED"])
@@ -245,6 +266,8 @@ def main():
     parser.add_argument("--type", required=True, choices=("app-image", "deb", "exe"))
     parser.add_argument("--media-dir", type=Path, required=True, help="Prepared media bundle with its SHA256SUMS.")
     parser.add_argument("--version", help="Native package version. Defaults to the numeric Maven version.")
+    parser.add_argument("--source-revision", default=os.environ.get("SLIMDEO_SOURCE_REVISION"),
+                        help="Full Git revision for this build. Defaults to SLIMDEO_SOURCE_REVISION or checkout HEAD.")
     parser.add_argument("--deb-maintainer", default=os.environ.get("SLIMDEO_DEB_MAINTAINER"),
                         help="Debian maintainer email. Also configurable with SLIMDEO_DEB_MAINTAINER.")
     parser.add_argument("--output-dir", type=Path, default=BUILD / "package")
