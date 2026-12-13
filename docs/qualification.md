@@ -52,6 +52,8 @@ La [recette de recherche par contenu et des premiers profils AVI/WMV](qualificat
 
 La [recette des sorties vérifiées](qualification-sorties-verifiees.md) couvre la réouverture d’une collection, le rapprochement avec les rapports et la sélection approuvée après exclusion ou réintégration.
 
+La [qualification de l’estimation du MKV](qualification-estimation-mkv.md) couvre l’analyse explicite, les plages de taille et les contrôles de publication.
+
 La [recette des collections de dossiers](qualification-collections.md) couvre leur réouverture après redémarrage, la protection des définitions et la découverte explicite depuis l’aperçu.
 
 ## Recette des réglages par sélection

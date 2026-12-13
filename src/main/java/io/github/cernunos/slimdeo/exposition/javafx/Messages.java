@@ -3,6 +3,7 @@
 package io.github.cernunos.slimdeo.exposition.javafx;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.nio.file.FileAlreadyExistsException;
 import java.text.DecimalFormatSymbols;
@@ -40,6 +41,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch.Snapshot;
 import io.github.cernunos.slimdeo.application.EncodingToolStatus;
 import io.github.cernunos.slimdeo.application.FolderCollectionException;
+import io.github.cernunos.slimdeo.application.MkvSizeEstimate;
 import io.github.cernunos.slimdeo.application.PassageReport;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 import io.github.cernunos.slimdeo.application.StageCost;
@@ -235,22 +237,32 @@ final class Messages {
             return text("analysis.summaryEmpty");
         }
         var counts = new EnumMap<AnalysisStatus, Integer>(AnalysisStatus.class);
+        BigInteger minimumBytes = BigInteger.ZERO;
+        BigInteger maximumBytes = BigInteger.ZERO;
+        int covered = 0;
         for (Estimate estimate : estimates) {
             counts.merge(analysisOutcome(estimate), 1, Integer::sum);
+            if (estimate.analysis().map(Av1Analysis::mkvSize).orElse(null) instanceof MkvSizeEstimate.Range range) {
+                minimumBytes = minimumBytes.add(BigInteger.valueOf(range.minimumBytes()));
+                maximumBytes = maximumBytes.add(BigInteger.valueOf(range.maximumBytes()));
+                covered++;
+            }
         }
         var results = counts.entrySet().stream()
                 .map(result -> format("analysis.count." + result.getKey().name(), result.getValue())).toList();
-        String summary = format("analysis.summary", String.join("  ·  ", results));
-        var analyses = estimates.stream().flatMap(estimate -> estimate.analysis().stream()).toList();
-        var sizes = analyses.stream().filter(Av1Analysis::reachesSampleTarget)
-                .flatMapToLong(analysis -> analysis.estimatedVideoBytes().stream())
-                .asDoubleStream().summaryStatistics();
-        return sizes.getCount() == 0 ? summary : summary + "\n"
-                + format("analysis.summarySize", fileSize(sizes.getSum()), sizes.getCount());
+        String total = covered == 0 ? text("analysis.unavailable") : formatMkvRange(minimumBytes, maximumBytes);
+        return format("analysis.summary", String.join("  ·  ", results)) + "\n"
+                + format("analysis.mkv.summary", total, covered, estimates.size());
     }
 
     String analysisStatus(Estimate estimate) {
         return text("analysis.status." + analysisOutcome(estimate).name());
+    }
+
+    String analysisCell(Estimate estimate) {
+        String size = estimate.analysis().map(Av1Analysis::mkvSize).map(this::analysisMkvValue)
+                .orElseGet(() -> text("analysis.unavailable"));
+        return analysisStatus(estimate) + "\n" + size;
     }
 
     private static AnalysisStatus analysisOutcome(Estimate estimate) {
@@ -264,7 +276,8 @@ final class Messages {
 
     String analysisDetails(Estimate estimate) {
         if (estimate.error().isPresent()) {
-            return analysisError(estimate.error().orElseThrow()) + "\n\n" + text("analysis.unmeasured");
+            return analysisError(estimate.error().orElseThrow()) + "\n\n" + text("analysis.unmeasured") + "\n"
+                    + format("analysis.mkv.detail", text("analysis.unavailable"));
         }
         Av1Analysis analysis = estimate.analysis().orElseThrow();
         String score = format("analysis.score", formatScore(analysis.sampledVmaf(), 6));
@@ -272,12 +285,40 @@ final class Messages {
         var lines = new ArrayList<>(List.of(
                 text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
                 score + "  ·  " + threshold,
+                format("analysis.mkv.detail", analysisMkvValue(analysis.mkvSize()))));
+        if (analysis.mkvSize() instanceof MkvSizeEstimate.Unavailable reason) {
+            lines.add(text("analysis.mkv.reason." + reason.name()));
+        }
+        lines.addAll(List.of(
                 format("analysis.estimate", analysis.estimatedVideoBytes().isPresent()
                         ? fileSize(analysis.estimatedVideoBytes().getAsLong()) : text("analysis.unavailable")),
                 format("analysis.sourceSize", fileSize(analysis.sourceBytes())),
                 "", text("analysis.scope"), "", format("analysis.setting", analysis.crf())));
         appendStageCosts(lines, analysis.costs());
         return String.join("\n", lines);
+    }
+
+    private String analysisMkvValue(MkvSizeEstimate estimate) {
+        if (estimate instanceof MkvSizeEstimate.Range range) {
+            return formatMkvRange(BigInteger.valueOf(range.minimumBytes()), BigInteger.valueOf(range.maximumBytes()));
+        }
+        return text("analysis.unavailable");
+    }
+
+    private String formatMkvRange(BigInteger minimum, BigInteger maximum) {
+        return format("analysis.mkv.range", formatMkvBound(minimum, RoundingMode.FLOOR),
+                formatMkvBound(maximum, RoundingMode.CEILING));
+    }
+
+    private String formatMkvBound(BigInteger bytes, RoundingMode rounding) {
+        BigDecimal value = new BigDecimal(bytes);
+        BigDecimal factor = BigDecimal.valueOf(1024);
+        int unit = 0;
+        while (value.compareTo(factor) >= 0 && unit < 6) {
+            value = value.divide(factor);
+            unit++;
+        }
+        return format("size.value", value.setScale(unit == 0 ? 0 : 2, rounding), text("size.unit." + unit));
     }
 
     String analysisError(Throwable error) {

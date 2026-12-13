@@ -38,12 +38,23 @@ final class MediaCommands {
 
     static byte[] runBytes(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, null);
+        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE, MediaCommands::readOutput, null);
+    }
+
+    /** Counts the complete stdout stream without keeping its contents. */
+    static long countOutput(Path workingDirectory, List<String> command, Duration timeout, long maximumBytes)
+            throws IOException, InterruptedException {
+        if (maximumBytes < 0) {
+            throw new IllegalArgumentException("The media output byte limit cannot be negative");
+        }
+        return execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.PIPE,
+                input -> countBytes(input, maximumBytes), null);
     }
 
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
             throws IOException, InterruptedException {
-        execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()), null);
+        execute(workingDirectory, command, timeout, ProcessBuilder.Redirect.to(output.toAbsolutePath().toFile()),
+                MediaCommands::readOutput, null);
     }
 
     /** Uses stdout only for FFmpeg's key/value progress stream. */
@@ -51,12 +62,18 @@ final class MediaCommands {
                                     LongConsumer processedFrames) throws IOException, InterruptedException {
         var reportingCommand = new ArrayList<>(command);
         reportingCommand.addAll(1, List.of("-nostats", "-progress", "pipe:1", "-stats_period", "0.5"));
+        var updates = new FrameUpdates(processedFrames);
         execute(workingDirectory, reportingCommand, timeout, ProcessBuilder.Redirect.PIPE,
-                new FrameUpdates(processedFrames));
+                updates::read, updates);
     }
 
-    private static byte[] execute(Path workingDirectory, List<String> command, Duration timeout,
-                                  ProcessBuilder.Redirect outputRedirect, FrameUpdates updates)
+    @FunctionalInterface
+    private interface OutputReader<T> {
+        T read(InputStream input) throws IOException;
+    }
+
+    private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
+                                 ProcessBuilder.Redirect outputRedirect, OutputReader<T> outputReader, FrameUpdates updates)
             throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
@@ -69,17 +86,16 @@ final class MediaCommands {
                     .start();
             try {
                 workspaceCommand.started(process);
-                return collect(process, command, timeout, deadline, updates);
+                return collect(process, command, timeout, deadline, outputReader, updates);
             } finally {
                 stop(process);
             }
         }
     }
 
-    private static byte[] collect(Process process, List<String> command, Duration timeout, long deadline,
-                                  FrameUpdates updates) throws IOException, InterruptedException {
-        var stdout = new FutureTask<>(() -> updates == null ? readOutput(process.getInputStream())
-                : updates.read(process.getInputStream()));
+    private static <T> T collect(Process process, List<String> command, Duration timeout, long deadline,
+                                 OutputReader<T> outputReader, FrameUpdates updates) throws IOException, InterruptedException {
+        var stdout = new FutureTask<>(() -> outputReader.read(process.getInputStream()));
         var stderr = new FutureTask<>(() -> readDiagnostic(process.getErrorStream()));
         try {
             process.getOutputStream().close();
@@ -91,7 +107,7 @@ final class MediaCommands {
                 var context = diagnostic.isBlank() ? "" : "\n" + diagnostic;
                 throw new IOException(command.getFirst() + " exited with code " + process.exitValue() + context);
             }
-            byte[] output = stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
+            T output = stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
             if (updates != null) {
                 updates.publishLatest();
             }
@@ -133,9 +149,9 @@ final class MediaCommands {
             this.observer = observer;
         }
 
-        byte[] read(InputStream input) throws IOException {
+        Void read(InputStream input) throws IOException {
             FfmpegFrameProgress.read(input, count -> latest.accumulateAndGet(count, Math::max));
-            return new byte[0];
+            return null;
         }
 
         void publishLatest() throws InterruptedException {
@@ -178,6 +194,26 @@ final class MediaCommands {
                 throw new IOException("The media tool output exceeds the size limit");
             }
             return output;
+        }
+    }
+
+    private static long countBytes(InputStream input, long maximumBytes) throws IOException {
+        try (input) {
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            while (true) {
+                long remaining = maximumBytes - total;
+                // Look for EOF one byte beyond the limit without overflowing a long count.
+                int requested = remaining >= buffer.length ? buffer.length : (int) remaining + 1;
+                int available = input.read(buffer, 0, requested);
+                if (available < 0) {
+                    return total;
+                }
+                if (available > remaining) {
+                    throw new IOException("The media tool output exceeds the size limit");
+                }
+                total += available;
+            }
         }
     }
 

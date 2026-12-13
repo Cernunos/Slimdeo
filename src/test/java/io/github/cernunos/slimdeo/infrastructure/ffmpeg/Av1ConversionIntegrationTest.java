@@ -34,6 +34,7 @@ import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
 import io.github.cernunos.slimdeo.application.DurableAv1Batch;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.State;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch.Update;
+import io.github.cernunos.slimdeo.application.MkvSizeEstimate;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
 import io.github.cernunos.slimdeo.application.StageCost;
 import io.github.cernunos.slimdeo.application.VideoTreatment;
@@ -160,6 +161,75 @@ class Av1ConversionIntegrationTest {
         assertEquals("previous export", Files.readString(output));
         try (var contents = Files.list(directory)) {
             assertEquals(List.of(source, blocked, output).stream().sorted().toList(), contents.sorted().toList());
+        }
+    }
+
+    @Test
+    void estimatesQualifiedSilentMkvWithoutPublishingAndKeepsTheConversionGuards() throws Exception {
+        Path silent = taggedH264Fixture("muette.mp4", TEST_PATTERN, "ultrafast", 12);
+        Path compact = taggedH264Fixture("compacte.mp4", TEST_PATTERN, "veryslow", 44);
+        Path pcm = directory.resolve("audio PCM.mkv");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", silent.toString(),
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "4", "-map", "0:v:0",
+                "-map", "1:a:0", "-c:v", "copy", "-c:a", "pcm_s16le", pcm.toString()), Duration.ofSeconds(30));
+        Path adts = directory.resolve("audio.aac");
+        // The raw AAC transport omits the encoder's priming side data before remuxing into MKV.
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=32000", "-t", "3.968", "-c:a", "aac", "-profile:a", "aac_low",
+                "-ac", "2", "-b:a", "128k", "-f", "adts", adts.toString()), Duration.ofSeconds(30));
+        Path aac = directory.resolve("audio AAC.mkv");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", silent.toString(),
+                "-i", adts.toString(), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-bsf:a", "aac_adtstoasc",
+                aac.toString()), Duration.ofSeconds(30));
+        Path occupied = Files.writeString(directory.resolve("audio PCM-av1.mkv"), "previous export");
+        var files = new LocalBatchFiles();
+        var protectedHashes = new LinkedHashMap<Path, String>();
+        for (Path protectedFile : List.of(silent, compact, pcm, adts, aac, occupied)) {
+            protectedHashes.put(protectedFile, files.sha256(protectedFile));
+        }
+
+        var defaults = new BatchRecipe(97, AudioMode.AUTO, VideoTreatment.PRESERVE);
+        var copiedAudio = new BatchRequest.RowOptions(new BatchRecipe(97, AudioMode.COPY, VideoTreatment.PRESERVE));
+        var request = new BatchRequest(List.of(silent, compact, pcm, aac), List.of(), Optional.empty(),
+                false, "-av1", Set.of(), Optional.empty(), defaults, Set.of(), Map.of(aac, copiedAudio));
+        var plan = new PlanAv1Batch(files).plan(request);
+        assertEquals(Optional.of(Problem.DESTINATION_EXISTS), plan.entries().get(2).problem());
+        var converter = conversion(new FfmpegAv1Encoder());
+        var estimates = new AnalyzeAv1Batch(converter, files).analyze(plan, 97, AudioMode.AUTO, ignored -> { });
+
+        assertEquals(List.of(0, 1, 2, 3), estimates.stream().map(AnalyzeAv1Batch.Estimate::index).toList());
+        var silentRange = assertInstanceOf(MkvSizeEstimate.Range.class,
+                estimates.getFirst().analysis().orElseThrow().mkvSize());
+        var compactRange = assertInstanceOf(MkvSizeEstimate.Range.class, estimates.get(1).analysis().orElseThrow().mkvSize());
+        assertTrue(compactRange.minimumBytes() > Files.size(compact));
+        assertEquals(MkvSizeEstimate.Unavailable.OUTSIDE_PROFILE, estimates.get(2).analysis().orElseThrow().mkvSize());
+        assertEquals(MkvSizeEstimate.Unavailable.UNQUALIFIED_FAMILY, estimates.get(3).analysis().orElseThrow().mkvSize());
+        assertDirectoryContainsOnly(silent, compact, pcm, adts, aac, occupied);
+
+        var runner = new ConvertAv1Batch(converter, files);
+        var batch = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(directory.resolve("state")));
+        batch.start(plan, 97, AudioMode.AUTO, ignored -> { });
+        var updates = batch.restore().orElseThrow().updates();
+        assertEquals(List.of(State.PUBLISHED, State.REJECTED, State.FAILED), updates.stream().map(Update::state).toList());
+        var published = updates.getFirst().result().orElseThrow();
+        assertEquals("muette-av1.mkv", published.destination().getFileName().toString());
+        assertTrue(published.outputAudioCodec().isEmpty());
+        assertTrue(published.candidateBytes() < published.sourceBytes());
+        assertTrue(silentRange.minimumBytes() <= published.candidateBytes()
+                && published.candidateBytes() <= silentRange.maximumBytes());
+        var measured = VmafScorer.measure(silent, published.destination(), directory, Coverage.FULL_FILE, Duration.ofMinutes(1));
+        assertEquals(25L * FULL_VIDEO_SECONDS, measured.frameCount());
+        assertEquals(0, measured.measurement().score().compareTo(published.vmafScore().orElseThrow()));
+        assertTrue(measured.measurement().score().compareTo(BigDecimal.valueOf(97)) >= 0);
+        var noGain = updates.get(1).result().orElseThrow();
+        assertEquals("NO_SIZE_GAIN", noGain.rejectionCode().orElseThrow());
+        assertTrue(noGain.candidateBytes() > noGain.sourceBytes());
+        var audioProof = assertInstanceOf(ConversionFailure.class, updates.getLast().error().orElseThrow());
+        assertEquals(ConversionFailure.Reason.MEDIA_TRACKS, audioProof.reason());
+        assertDirectoryContainsOnly(silent, compact, pcm, adts, aac, occupied, directory.resolve("muette-av1.mkv"),
+                directory.resolve("state"));
+        for (var entry : protectedHashes.entrySet()) {
+            assertEquals(entry.getValue(), files.sha256(entry.getKey()), entry.getKey()::toString);
         }
     }
 
@@ -346,11 +416,19 @@ class Av1ConversionIntegrationTest {
 
     @Test
     void rejectsACandidateWhenTheFullVideoScoresBelowTheTarget() throws Exception {
-        Path source = fixture("source.mkv", TEST_PATTERN, false);
-        byte[] sourceBytes = Files.readAllBytes(source);
-        Path unrelated = fixture("image uniforme.mkv", "color=c=gray:size=320x180:rate=25", false);
+        Path source = taggedH264Fixture("source.mp4", TEST_PATTERN, "ultrafast", 12);
+        Path unrelated = taggedH264Fixture("image uniforme.mp4", "color=c=gray:size=320x180:rate=25", "ultrafast", 12);
         Path destination = directory.resolve("rejetée.mkv");
+        var files = new LocalBatchFiles();
+        String sourceHash = files.sha256(source);
+        String unrelatedHash = files.sha256(unrelated);
         var encoder = new FfmpegAv1Encoder();
+        var preview = reusedPreview(files, source, destination, 97, Set.of(unrelated));
+        var analysis = new AnalyzeAv1Batch(conversion(encoder), files)
+                .analyze(preview.plan(), 97, AudioMode.COPY, ignored -> { }).getFirst().analysis().orElseThrow();
+        assertInstanceOf(MkvSizeEstimate.Range.class, analysis.mkvSize());
+        assertDirectoryContainsOnly(source, unrelated);
+
         Av1Encoder misleadingExcerpts = new Av1Encoder() {
             @Override
             public BigDecimal sampleScore(Path input, Duration duration, Path workDirectory, int crf) {
@@ -363,12 +441,15 @@ class Av1ConversionIntegrationTest {
             }
         };
 
-        var result = convertFromReusedInventory(source, destination, 97, Set.of(unrelated), misleadingExcerpts);
+        var update = runPreview(files, preview, misleadingExcerpts).getFirst();
+        assertEquals(State.REJECTED, update.state());
+        var result = update.result().orElseThrow();
 
         assertEquals("BELOW_QUALITY_TARGET", result.rejectionCode().orElseThrow());
         assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) < 0);
         assertFalse(Files.exists(destination));
-        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        assertEquals(sourceHash, files.sha256(source));
+        assertEquals(unrelatedHash, files.sha256(unrelated));
         assertDirectoryContainsOnly(source, unrelated, directory.resolve("state"));
     }
 
@@ -677,6 +758,14 @@ class Av1ConversionIntegrationTest {
     private Av1ConversionResult convertFromReusedInventory(Path source, Path destination, int target,
                                                            Set<Path> excluded, Av1Encoder encoder) throws Exception {
         var files = new LocalBatchFiles();
+        var preview = reusedPreview(files, source, destination, target, excluded);
+        var result = runPreview(files, preview, encoder).getFirst().result().orElseThrow();
+        assertEquals(target, result.targetVmaf());
+        return result;
+    }
+
+    private PlanAv1Batch.ImportResult reusedPreview(LocalBatchFiles files, Path source, Path destination, int target,
+                                                    Set<Path> excluded) throws IOException, InterruptedException {
         var folder = List.of(new BatchRequest.Folder(source.getParent(), false));
         var initial = new BatchRequest(List.of(), folder, Optional.empty(), false, "-first", excluded)
                 .withContentSearch(true);
@@ -691,9 +780,7 @@ class Av1ConversionIntegrationTest {
         assertEquals(destination.getParent().toRealPath().resolve(destination.getFileName()),
                 entry.destination().orElseThrow());
         assertTrue(entry.ready());
-        var result = runPreview(files, preview, encoder).getFirst().result().orElseThrow();
-        assertEquals(target, result.targetVmaf());
-        return result;
+        return preview;
     }
 
     private static PlanAv1Batch.ImportResult replan(LocalBatchFiles files, BatchRequest initial, BatchRequest edited)
@@ -717,6 +804,19 @@ class Av1ConversionIntegrationTest {
 
     private Path fixture(String filename, String pattern, boolean audio) throws Exception {
         return fixture(filename, pattern, audio, 2);
+    }
+
+    private Path taggedH264Fixture(String filename, String pattern, String preset, int crf)
+            throws IOException, InterruptedException {
+        Path source = directory.resolve(filename);
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", pattern,
+                "-t", Integer.toString(FULL_VIDEO_SECONDS), "-vf",
+                "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setsar=1",
+                "-c:v", "libx264", "-preset", preset, "-crf", Integer.toString(crf), "-bf", "0", "-threads", "1",
+                "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_trc", "bt709",
+                "-color_primaries", "bt709", "-chroma_sample_location", "left", "-an", "-movflags", "+faststart",
+                source.toString()), Duration.ofSeconds(30));
+        return source;
     }
 
     private Path fixture(String filename, String pattern, boolean audio, int durationSeconds) throws Exception {
