@@ -115,4 +115,12 @@ Path('src/test/resources/media/quicktime-cropped-rotated.mov.gz.b64').write_text
 PY
 ```
 
-Le MOV décompressé fait 39 928 octets. Son SHA-256 est `05afa1e6784c875986ea898307a3b19747d119eebd7fe50aba431854fcb9ac44`. Les mires voisines sont construites par les tests en modifiant la matrice, l’ouverture propre ou deux durées d’image, tout en préservant la durée totale de la piste.
+Le MOV décompressé fait 39 928 octets. Son SHA-256 est `05afa1e6784c875986ea898307a3b19747d119eebd7fe50aba431854fcb9ac44`. Les mires de géométrie voisines sont construites par les tests en modifiant la matrice ou l’ouverture propre.
+
+## Variantes QuickTime à cadence variable
+
+`QuickTimeVariableTestMedia` reprend le MOV à recadrage et rotation ci-dessus et remplace uniquement la table vidéo `stts`. L’horloge de 600 ticks/s et la durée totale de 720 ticks sont conservées. Les 24 durées sont `20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 24, 36` ticks. Le dernier paquet commence à 684 ticks et dure 36 ticks, soit 60 ms.
+
+Le test reproduit la perte de durée dans un MP4 AV1 intermédiaire ordinaire. Il compare ensuite chaque début, durée et fin dans le MKV du parcours normal. Un nouveau remux décale le dernier PTS de 1 ms et allonge aussi sa durée de 1 ms. L’écart cumulé de 2 ms sur sa fin doit entraîner un refus avant la mesure VMAF.
+
+Les variantes défavorables gardent les mêmes données vidéo. Deux tables `ctts` placent la deuxième image sur le PTS de la troisième ou au-delà, et une dernière durée nulle exerce le contrôle des durées. Le témoin quasi constant utilise deux durées de 31 ticks et 22 durées de 30 ticks. Son horloge reste à 600 ticks/s. La recette Linux d’annulation interrompt le remux de la mire variable et reprend la même ligne avec les fichiers protégés intacts.

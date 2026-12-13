@@ -19,8 +19,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
@@ -142,11 +140,10 @@ class QuickTimeDisplayIntegrationTest {
         assertRefusal(source, Reason.QUICKTIME_DISPLAY_CROP);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {1, 10})
-    void refusesOneTickOfCadenceDriftAndGenuinelyVariableCadence(int delta) throws Exception {
-        Path source = display.source("temps déplacés.mov");
-        display.changeTwoImageDurations(source, delta);
+    @Test
+    void stillRefusesOneTickOfCadenceDrift() throws Exception {
+        Path source = new QuickTimeVariableTestMedia(directory).source("temps déplacés.mov",
+                QuickTimeVariableTestMedia.Variant.QUASI_CONSTANT);
         assertRefusal(source, Reason.UNSUPPORTED_FRAME_TIMING);
     }
 

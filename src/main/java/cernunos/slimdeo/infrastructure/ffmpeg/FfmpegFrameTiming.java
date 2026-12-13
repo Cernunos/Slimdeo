@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Optional;
+import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.domain.media.LegacyVideoProfile;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
+import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
+
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.positiveDuration;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.ratio;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.time;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.timeBase;
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
+
+/** Reconciles decoded frame presentation with the qualified source clock. */
+final class FfmpegFrameTiming {
+    private FfmpegFrameTiming() { }
+
+    record Observed(BigDecimal origin, Duration duration, long frames, Optional<QuickTimeVideoTimeline> variable) { }
+
+    static Observed inspect(Path source, Path frameReport, Tracks tracks, Optional<QuickTimeDisplay> display)
+            throws IOException, InterruptedException {
+        try {
+            var variable = display.isPresent() ? QuickTimeVideoTimeline.inspect(source, display.orElseThrow())
+                    : Optional.<QuickTimeVideoTimeline>empty();
+            return variable.isPresent() ? inspectVariable(frameReport, tracks, display, variable.orElseThrow())
+                    : inspectConstant(frameReport, tracks, display);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
+        } catch (ArithmeticException tooLong) {
+            throw new IOException("The input duration cannot be represented", tooLong);
+        }
+    }
+
+    private static Observed inspectConstant(Path report, Tracks tracks, Optional<QuickTimeDisplay> display)
+            throws IOException, InterruptedException {
+        Row video = tracks.video();
+        BigDecimal period = framePeriod(video);
+        BigDecimal clock = timeBase(video);
+        BigDecimal tolerance = tolerance(clock);
+        var legacy = Legacy.read(tracks, clock, period);
+        var fallbackDuration = legacy.flatMap(Legacy::fallbackFrameDuration);
+        boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(tracks);
+        try (var frames = new ProbeRows(report, "frame")) {
+            Row first = firstFrame(frames, tracks);
+            BigDecimal origin = time(first.number("pts"), clock);
+            long index = 0;
+            BigDecimal end = BigDecimal.ZERO;
+            for (Row frame = first; frame != null; frame = frames.next()) {
+                var span = frameSpan(frame, origin, clock, fallbackDuration);
+                requirePicture(frame, video, implicitLimitedRange, display);
+                if (!progressiveFrame(frame) || !close(span.start(), period.multiply(BigDecimal.valueOf(index)), tolerance)
+                        || !close(span.duration(), period, tolerance)) {
+                    throw unsupported("The input frame timestamps or durations do not follow a constant cadence.");
+                }
+                end = span.end();
+                index++;
+            }
+            if (legacy.isPresent() && !legacy.orElseThrow().covers(origin, origin.add(end), tolerance)) {
+                throw unsupported("The decoded archive video does not cover its declared timeline.");
+            }
+            return new Observed(origin, duration(end), index, Optional.empty());
+        }
+    }
+
+    private static Observed inspectVariable(Path report, Tracks tracks, Optional<QuickTimeDisplay> display,
+                                             QuickTimeVideoTimeline timeline)
+            throws IOException, InterruptedException {
+        Row video = tracks.video();
+        if (!("1/" + timeline.timescale()).equals(video.field("time_base"))) {
+            throw mismatch("The decoded QuickTime frame clock disagrees with the source track timescale.");
+        }
+        boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(tracks);
+        var expected = timeline.frames();
+        try (var frames = new ProbeRows(report, "frame")) {
+            Row observed = firstFrame(frames, tracks);
+            for (var planned : expected) {
+                requireVariableFrame(observed, planned, timeline.origin());
+                requirePicture(observed, video, implicitLimitedRange, display);
+                observed = frames.next();
+            }
+            if (observed != null) {
+                throw mismatch("The QuickTime decoder reported more frames than the source tables describe.");
+            }
+        }
+        BigDecimal clock = timeBase(video);
+        var last = expected.getLast();
+        var end = time(last.pts(), clock).add(time(last.duration(), clock));
+        return new Observed(time(timeline.origin(), clock), duration(end), expected.size(), Optional.of(timeline));
+    }
+
+    private static void requireVariableFrame(Row frame, QuickTimeVideoTimeline.Frame expected, long origin)
+            throws IOException {
+        // The decoded duration corroborates the sample table's declaration for this frame.
+        // Presentation durations come from the sorted timestamps and the terminal interval.
+        if (frame == null || frame.number("pts") != origin + expected.pts() || !"0".equals(frame.field("repeat_pict"))) {
+            throw mismatch("A decoded QuickTime frame disagrees with the qualified presentation timestamps.");
+        }
+        if ((frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty())
+                || frame.duration() != expected.declaredDuration()) {
+            throw new UnsupportedSourceException(Reason.QUICKTIME_VIDEO_TIMELINE_DURATION,
+                    "A decoded QuickTime frame lacks the positive duration declared in the sample table.");
+        }
+    }
+
+    private static Row firstFrame(ProbeRows frames, Tracks tracks) throws IOException, InterruptedException {
+        Row first = frames.next();
+        if (first == null) {
+            throw new UnsupportedSourceException(Reason.NO_DECODABLE_FRAMES, "The input has no decodable video frames.");
+        }
+        FfmpegTextSubtitles.checkVideoClock(tracks, first);
+        return first;
+    }
+
+    private static void requirePicture(Row frame, Row video, boolean implicitLimitedRange, Optional<QuickTimeDisplay> display)
+            throws UnsupportedSourceException {
+        if (!"0".equals(frame.field("interlaced_frame"))) {
+            throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input has interlaced frames.");
+        }
+        FfmpegPictureChecks.requireSourceFrame(frame, video, implicitLimitedRange, display);
+    }
+
+    static boolean progressiveFrame(Row row) {
+        return "0".equals(row.field("interlaced_frame")) && "0".equals(row.field("repeat_pict"));
+    }
+
+    static FrameSpan frameSpan(Row frame, BigDecimal origin, BigDecimal clock, Optional<BigDecimal> fallback)
+            throws IOException {
+        return new FrameSpan(time(frame.number("pts"), clock).subtract(origin), frameDuration(frame, clock, fallback));
+    }
+
+    static BigDecimal frameDuration(Row frame, BigDecimal clock, Optional<BigDecimal> fallback) throws IOException {
+        if (fallback.isPresent() && frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty()) {
+            return fallback.orElseThrow();
+        }
+        return time(positiveDuration(frame), clock);
+    }
+
+    static BigDecimal framePeriod(Row stream) throws IOException {
+        return BigDecimal.ONE.divide(ratio(stream.field("r_frame_rate"), "source frame rate"), MathContext.DECIMAL128);
+    }
+
+    static Duration duration(BigDecimal seconds) {
+        long nanos = seconds.movePointRight(9).setScale(0, RoundingMode.HALF_UP).longValueExact();
+        return Duration.ofNanos(nanos);
+    }
+
+    static FrameSpan expectedSpan(QuickTimeVideoTimeline.Frame frame, BigDecimal clock) {
+        return new FrameSpan(time(frame.pts(), clock), time(frame.duration(), clock));
+    }
+
+    static Optional<FrameSpan> candidateSpan(Row frame, BigDecimal origin, BigDecimal clock) {
+        if (!progressiveFrame(frame)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(frameSpan(frame, origin, clock, Optional.empty()));
+        } catch (IOException invalidTiming) {
+            return Optional.empty();
+        }
+    }
+
+    record FrameSpan(BigDecimal start, BigDecimal duration) {
+        BigDecimal end() {
+            return start.add(duration);
+        }
+
+        boolean matches(FrameSpan expected, BigDecimal tolerance) {
+            return close(start, expected.start, tolerance)
+                    && close(duration, expected.duration, tolerance) && close(end(), expected.end(), tolerance);
+        }
+    }
+
+    record PreviousFrame(FrameSpan candidate, FrameSpan source) {
+        boolean joins(FrameSpan next, BigDecimal tolerance) {
+            // BlockDuration and two independently rounded timestamps can disagree by one tick.
+            // Also compare adjacent timestamps with the original presentation interval.
+            BigDecimal interval = next.start().subtract(candidate.start());
+            return interval.signum() > 0 && close(next.start(), candidate.end(), tolerance)
+                    && close(interval, source.duration(), tolerance);
+        }
+    }
+
+    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
+                                       BigDecimal tolerance) {
+        return actual.filter(span -> span.matches(expected, tolerance)
+                && previous.map(frame -> frame.joins(span, tolerance)).orElse(true)).isPresent();
+    }
+
+    record Legacy(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {
+        static Optional<Legacy> read(Tracks source, BigDecimal clock, BigDecimal period) throws UnsupportedSourceException {
+            if (source.legacyProfile().isEmpty()) {
+                return Optional.empty();
+            }
+            try {
+                boolean asf = source.legacyProfile().orElseThrow() == LegacyVideoProfile.ASF_WMV2;
+                BigDecimal start = time(source.video().number("start_pts"), clock);
+                // FFmpeg exposes ASF's presentation duration against the container clock, even for an offset track.
+                BigDecimal origin = asf ? new BigDecimal(source.containerStart()) : start;
+                BigDecimal end = origin.add(time(source.video().number("duration_ts"), clock));
+                if (end.compareTo(start) > 0) {
+                    return Optional.of(new Legacy(start, end, asf ? Optional.of(period) : Optional.empty()));
+                }
+            } catch (IOException | NumberFormatException missingTimeline) {
+                // Archive sources need a declared interval to verify that decoding did not silently stop early.
+            }
+            throw unsupported("Archive video verification requires a valid declared timeline.");
+        }
+
+        boolean covers(BigDecimal observedStart, BigDecimal observedEnd, BigDecimal tolerance) {
+            return close(start, observedStart, tolerance) && close(end, observedEnd, tolerance);
+        }
+    }
+
+    private static UnsupportedSourceException unsupported(String text) {
+        return new UnsupportedSourceException(Reason.UNSUPPORTED_FRAME_TIMING, text);
+    }
+
+    private static UnsupportedSourceException mismatch(String text) {
+        return new UnsupportedSourceException(Reason.QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS, text);
+    }
+}

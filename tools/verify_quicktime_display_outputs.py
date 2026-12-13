@@ -57,6 +57,12 @@ def compare_timing(source_frames, output_frames):
     return source_start, output_start, maximum
 
 
+def inspect_timing(ffprobe, source, output, source_video, output_video):
+    source_frames = video_frames(ffprobe, source, source_video)
+    output_frames = video_frames(ffprobe, output, output_video)
+    return len(source_frames), *compare_timing(source_frames, output_frames)
+
+
 def input_arguments(path, automatic):
     return (["-apply_cropping", "all", "-autorotate"] if automatic else ["-apply_cropping", "codec", "-noautorotate"]) + [
         "-i", str(path.resolve())]
@@ -98,7 +104,7 @@ def measure_vmaf(ffmpeg, source, output, frame_count, full_range, displayed):
     return score, chroma
 
 
-def verify_archive(ffmpeg, ffprobe, source, output, video_start, sequence):
+def verify_archive(ffmpeg, ffprobe, source, output, video_start, sequence, movie_clock=1000):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "camera.zip"
         run([ffmpeg, "-v", "error", "-nostdin", "-xerror", "-dump_attachment:t:0", str(path), "-i", str(output),
@@ -116,12 +122,15 @@ def verify_archive(ffmpeg, ffprobe, source, output, video_start, sequence):
             require(archive.read("data-tracks.xml") == presented and archive.read("data-tracks-unedited.xml") == raw,
                     "Archived camera packet reports differ")
             starts, count = packets_by_track(presented, video_start, content)
-            require(starts == [72 + sequence % 13 * 7, 250 + sequence % 11 * 12], "Camera data timeline changed")
+            expected_ms = (72 + sequence % 13 * 7, 250 + sequence % 11 * 12)
+            # The edit first rounds to the movie clock, then to the camera track's millisecond clock.
+            expected = [((start * movie_clock // 1000) * 1000 + movie_clock // 2) // movie_clock for start in expected_ms]
+            require(starts == expected, "Camera data timeline changed")
             require(packets_by_track(raw, Fraction(0), content)[0] == [0, 0], "Camera data clock is not rooted in its track")
             return count, path.stat().st_size
 
 
-def verify_publication(ffmpeg, ffprobe, source, output, fixture, row):
+def verify_publication(ffmpeg, ffprobe, source, output, fixture, row, timing=inspect_timing, movie_clock=1000):
     original = probe_json(ffprobe, source, "-show_streams")["streams"]
     converted = probe_json(ffprobe, output, "-show_streams")["streams"]
     source_video = track(original, "video")
@@ -143,9 +152,7 @@ def verify_publication(ffmpeg, ffprobe, source, output, fixture, row):
             "Expected AAC LC and FLAC 24-bit at mono 44.1 kHz")
     geometry(source_video, CLOCKWISE_MATRIX)
     geometry(output_video, OUTPUT_MATRIX)
-    source_frames = video_frames(ffprobe, source, source_video)
-    output_frames = video_frames(ffprobe, output, output_video)
-    source_start, output_start, maximum_drift = compare_timing(source_frames, output_frames)
+    frame_count, source_start, output_start, maximum_drift = timing(ffprobe, source, output, source_video, output_video)
     start_a, samples_a = audio_frames(ffprobe, source, source_audio, True)
     start_b, samples_b = audio_frames(ffprobe, output, output_audio, False)
     require(samples_a == samples_b and abs((start_a - source_start) - (start_b - output_start)) <= MAX_DRIFT
@@ -154,19 +161,20 @@ def verify_publication(ffmpeg, ffprobe, source, output, fixture, row):
     full_range = source_video["color_range"] == "pc"
     for path in (source, output):
         automatic = visible_frames(ffmpeg, path, full_range, True)
-        require(len(automatic) == len(source_frames) and automatic == visible_frames(ffmpeg, path, full_range, False),
+        require(len(automatic) == frame_count and automatic == visible_frames(ffmpeg, path, full_range, False),
                 "Automatically displayed samples differ from a centred crop and clockwise quarter turn")
-    raster, raster_chroma = measure_vmaf(ffmpeg, source, output, len(source_frames), full_range, False)
-    displayed, displayed_chroma = measure_vmaf(ffmpeg, source, output, len(source_frames), full_range, True)
+    raster, raster_chroma = measure_vmaf(ffmpeg, source, output, frame_count, full_range, False)
+    displayed, displayed_chroma = measure_vmaf(ffmpeg, source, output, frame_count, full_range, True)
     require(output.stat().st_size < source.stat().st_size and Fraction(row["vmaf_full"]) >= 95,
             "Publication requires a strict size gain and an integral VMAF score at target")
-    packets, archive_bytes = verify_archive(ffmpeg, ffprobe, source, output, source_start, int(fixture["metadata_sequence"]))
-    print(row["file"], len(source_frames), samples_a, packets, archive_bytes, f"{float(maximum_drift) * 1000:.6f}",
+    packets, archive_bytes = verify_archive(ffmpeg, ffprobe, source, output, source_start,
+                                            int(fixture["metadata_sequence"]), movie_clock)
+    print(row["file"], frame_count, samples_a, packets, archive_bytes, f"{float(maximum_drift) * 1000:.6f}",
           f"{raster:.6f}", f"{displayed:.6f}", f"{min(raster_chroma, displayed_chroma):.6f}", sep="\t", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(verify=verify_publication, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("corpus", type=Path, help="directory containing sources.csv and the groups")
     parser.add_argument("group", help="group name in the source manifest")
     parser.add_argument("outputs", type=Path, help="output directory from MeasureTimedMovProfiles")
@@ -191,7 +199,7 @@ def main():
         if row["conversion"] == "PUBLISHED":
             require(sha256(output) == row["output_sha256"], "Published output digest differs")
             if fixture["variant"] != "without-display":
-                verify_publication(args.ffmpeg, args.ffprobe, source, output, fixture, row)
+                verify(args.ffmpeg, args.ffprobe, source, output, fixture, row)
         else:
             require(not output.exists(), "A rejected candidate produced an output")
 

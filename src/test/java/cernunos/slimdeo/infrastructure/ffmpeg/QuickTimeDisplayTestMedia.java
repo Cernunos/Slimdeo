@@ -141,32 +141,6 @@ final class QuickTimeDisplayTestMedia {
         Files.write(source, bytes);
     }
 
-    void changeTwoImageDurations(Path source, int delta) throws IOException {
-        byte[] original = Files.readAllBytes(source);
-        var atoms = List.of("moov", "trak", "mdia", "minf", "stbl", "stts");
-        var locations = new ArrayList<Integer>();
-        int start = 0;
-        for (String atom : atoms) {
-            int position = indexOf(original, atom, start) - Integer.BYTES;
-            locations.add(position);
-            start = position + 2 * Integer.BYTES;
-        }
-        int stts = locations.getLast();
-        var initial = ByteBuffer.wrap(original);
-        assertEquals(24, initial.getInt(stts));
-        assertEquals(1, initial.getInt(stts + 12));
-        assertEquals(30, initial.getInt(stts + 20));
-        int count = initial.getInt(stts + 16);
-        var patched = ByteBuffer.allocate(original.length + 16);
-        patched.put(original, 0, stts + 12);
-        patched.putInt(3).putInt(1).putInt(30 + delta).putInt(1).putInt(30 - delta).putInt(count - 2).putInt(30);
-        patched.put(original, stts + 24, original.length - stts - 24);
-        for (int position : locations) {
-            patched.putInt(position, initial.getInt(position) + 16);
-        }
-        Files.write(source, patched.array());
-    }
-
     private record Frame(BigDecimal start, BigDecimal duration) {
         BigDecimal end() {
             return start.add(duration);
