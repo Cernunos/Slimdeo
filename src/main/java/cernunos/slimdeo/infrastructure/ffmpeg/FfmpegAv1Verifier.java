@@ -108,8 +108,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         Tracks tracks = readTracks(source, workDirectory, false);
         Row video = tracks.video();
         boolean implicitLimitedRange = usesImplicitLimitedRange(tracks);
-        var format = FfmpegPictureFormat.from(video).requireSupported();
-        FfmpegAv1Encoder.requireAvailable(format, workDirectory);
+        FfmpegAv1Encoder.requireAvailable(FfmpegPictureFormat.from(video).requireSupported(), workDirectory);
         boolean lutApplied = treatment.lut().isPresent();
         String transfer = video.field("color_transfer");
         boolean logWithoutContext = LOG_TRANSFERS.contains(transfer) && !lutApplied && !tracks.camera().declaresSLog3();
