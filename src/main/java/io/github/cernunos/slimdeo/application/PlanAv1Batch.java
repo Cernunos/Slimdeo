@@ -44,32 +44,60 @@ public final class PlanAv1Batch {
     }
 
     public ImportResult plan(BatchRequest request, Consumer<ScanProgress> onProgress) throws InterruptedException {
+        return plan(request, Optional.empty(), onProgress);
+    }
+
+    /** Reuses completed discovery for the same draft scope. An empty inventory forces a fresh scan. */
+    public ImportResult plan(BatchRequest request, Optional<DraftInventory> previous,
+                             Consumer<ScanProgress> onProgress) throws InterruptedException {
+        checkCancelled();
         Optional<Path> outputRoot = request.outputDirectory().map(PlanAv1Batch::absolute);
-        Set<Path> excludedOutputRoots = outputRoot.map(Set::of).orElseGet(Set::of);
-        Set<Path> excluded = request.excludedSources().stream().map(PlanAv1Batch::absolute)
-                .collect(Collectors.toUnmodifiableSet());
-        var content = request.contentSearch() ? Optional.of(new ContentSearch(contentProbe)) : Optional.<ContentSearch>empty();
-        var sources = new ArrayList<Source>();
-        for (Path file : request.files()) {
-            Path source = absolute(file);
-            if (content.isPresent() && !excluded.contains(source)) {
-                content.orElseThrow().inspect(source, true);
-            }
-            sources.add(new Source(source, Optional.empty()));
-        }
-        var issues = new ArrayList<ScanIssue>();
-        var imported = new ScanProgress(0, 0, 0);
+        var scope = discoveryScope(request, outputRoot);
+        var reusable = previous.filter(inventory -> inventory.scope.equals(scope));
+        var inventory = reusable.isPresent() ? reusable.orElseThrow() : discover(scope, onProgress);
+        var plan = planDestinations(request, outputRoot, inventory, reusable.isPresent());
+        return new ImportResult(plan, inventory.issues, request.defaultRecipe(), inventory.discovery, inventory);
+    }
+
+    private DiscoveryScope discoveryScope(BatchRequest request, Optional<Path> outputRoot) throws InterruptedException {
+        var folders = new ArrayList<ScannedFolder>();
         for (var folder : request.folders()) {
             checkCancelled();
             Path directory = absolute(folder.directory());
+            folders.add(new ScannedFolder(directory, folder.recursive(),
+                    files.scanOutputExclusion(directory, folder.recursive(), outputRoot)));
+        }
+        Set<Path> excluded = request.excludedSources().stream().map(PlanAv1Batch::absolute)
+                .collect(Collectors.toUnmodifiableSet());
+        return new DiscoveryScope(request.files().stream().map(PlanAv1Batch::absolute).toList(), List.copyOf(folders),
+                excluded, request.contentSearch());
+    }
+
+    private DraftInventory discover(DiscoveryScope scope, Consumer<ScanProgress> onProgress) throws InterruptedException {
+        var content = scope.contentSearch() ? Optional.of(new ContentSearch(contentProbe)) : Optional.<ContentSearch>empty();
+        var sources = new ArrayList<Source>();
+        for (Path source : scope.files()) {
+            checkCancelled();
+            if (!scope.excludedSources().contains(source)) {
+                if (content.isPresent()) {
+                    content.orElseThrow().inspect(source, true);
+                }
+                sources.add(new Source(source, Optional.empty()));
+            }
+        }
+        var issues = new ArrayList<ScanIssue>();
+        var imported = new ScanProgress(0, 0, 0);
+        for (var folder : scope.folders()) {
+            checkCancelled();
+            Path directory = folder.directory();
             ScanProgress previous = imported;
-            var scan = files.scan(directory, folder.recursive(), excludedOutputRoots,
+            var scan = files.scan(directory, folder.recursive(), folder.excludedOutput().map(Set::of).orElseGet(Set::of),
                     progress -> onProgress.accept(previous.plus(progress)), path -> {
                         if (content.isEmpty()) {
                             return BatchFiles.hasVideoExtension(path);
                         }
                         Path source = absolute(path);
-                        return !excluded.contains(source) && content.orElseThrow().inspect(source, false);
+                        return !scope.excludedSources().contains(source) && content.orElseThrow().inspect(source, false);
                     });
             imported = previous.plus(scan.progress());
             issues.addAll(scan.issues());
@@ -79,18 +107,30 @@ public final class PlanAv1Batch {
                 sources.add(new Source(source, Optional.of(directory.relativize(source.getParent()))));
             }
         }
+        var identities = new HashMap<Path, Optional<FileIdentity>>();
+        var observed = new ArrayList<ObservedSource>();
+        for (Source source : sources) {
+            checkCancelled();
+            if (!scope.excludedSources().contains(source.path())) {
+                var identity = identities.computeIfAbsent(source.path(), this::readIdentity);
+                observed.add(new ObservedSource(source, identity, content.flatMap(search -> search.problem(source.path()))));
+            }
+        }
+        return new DraftInventory(scope, observed, issues, content.map(ContentSearch::report).orElse(ContentDiscovery.OFF));
+    }
 
+    private BatchPlan planDestinations(BatchRequest request, Optional<Path> outputRoot, DraftInventory inventory,
+                                       boolean recheckSources) throws InterruptedException {
         var entries = new ArrayList<Entry>();
         var distinctPaths = new HashSet<Path>();
         var distinctKeys = new HashSet<String>();
         var occurrences = new HashMap<Path, Integer>();
+        var currentIdentities = new HashMap<Path, Optional<FileIdentity>>();
         boolean validSuffix = Av1OutputNaming.validSuffix(request.suffix());
         var template = request.nameTemplate().flatMap(Av1OutputNaming::template);
-        for (Source source : sources) {
+        for (ObservedSource observed : inventory.sources) {
             checkCancelled();
-            if (excluded.contains(source.path())) {
-                continue;
-            }
+            Source source = observed.source();
             if (!request.excludedOccurrences().isEmpty()) {
                 int ordinal = occurrences.merge(source.path(), 1, Integer::sum);
                 if (request.excludedOccurrences().contains(new BatchRequest.InputOccurrence(source.path(), ordinal))) {
@@ -98,8 +138,12 @@ public final class PlanAv1Batch {
                 }
             }
             var options = request.rowOptions().getOrDefault(source.path(), BatchRequest.RowOptions.INHERITED);
-            var problem = content.flatMap(search -> search.problem(source.path()));
-            Entry entry = preview(source, request, outputRoot, validSuffix, template, options, entries.size() + 1, problem);
+            var problem = observed.contentProblem();
+            if (recheckSources && !observed.identity().equals(currentIdentities.computeIfAbsent(source.path(), this::readIdentity))) {
+                problem = Optional.of(Problem.SOURCE_CHANGED);
+            }
+            Entry entry = preview(source, observed.identity(), request, outputRoot, validSuffix, template, options,
+                    entries.size() + 1, problem);
             if (!options.isInherited()) {
                 entry = entry.withRecipe(options.resolveRecipe(request.defaultRecipe()));
             }
@@ -115,14 +159,15 @@ public final class PlanAv1Batch {
         }
         markDestinationConflicts(entries);
         checkCancelled();
-        return new ImportResult(new BatchPlan(entries), issues, request.defaultRecipe(),
-                content.map(ContentSearch::report).orElse(ContentDiscovery.OFF));
+        return new BatchPlan(entries);
     }
 
-    private Entry preview(Source source, BatchRequest request, Optional<Path> outputRoot, boolean validSuffix,
-                          Optional<Av1OutputNaming.Template> template, BatchRequest.RowOptions options,
-                          int index, Optional<Problem> contentProblem) {
-        Optional<FileIdentity> sourceIdentity = readIdentity(source.path());
+    private Entry preview(Source source, Optional<FileIdentity> sourceIdentity, BatchRequest request,
+                          Optional<Path> outputRoot, boolean validSuffix, Optional<Av1OutputNaming.Template> batchTemplate,
+                          BatchRequest.RowOptions options, int index, Optional<Problem> contentProblem) {
+        if (contentProblem.filter(problem -> problem == Problem.SOURCE_CHANGED).isPresent()) {
+            return blocked(source, sourceIdentity, Problem.SOURCE_CHANGED);
+        }
         if (sourceIdentity.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.SOURCE_UNAVAILABLE);
         }
@@ -130,7 +175,9 @@ public final class PlanAv1Batch {
             return blocked(source, sourceIdentity, contentProblem.orElseThrow());
         }
         var rowSuffix = options.suffix();
-        if (rowSuffix.isEmpty() && request.nameTemplate().isPresent() && template.isEmpty()) {
+        var rowTemplate = options.nameTemplate();
+        var template = rowTemplate.isPresent() ? rowTemplate.flatMap(Av1OutputNaming::template) : batchTemplate;
+        if (rowSuffix.isEmpty() && rowTemplate.or(request::nameTemplate).isPresent() && template.isEmpty()) {
             return blocked(source, sourceIdentity, Problem.INVALID_NAME_TEMPLATE);
         }
         if (rowSuffix.map(suffix -> !Av1OutputNaming.validSuffix(suffix))
@@ -228,9 +275,35 @@ public final class PlanAv1Batch {
     private record Source(Path path, Optional<Path> relativeParent) {
     }
 
+    private record ObservedSource(Source source, Optional<FileIdentity> identity, Optional<Problem> contentProblem) {
+    }
+
+    private record ScannedFolder(Path directory, boolean recursive, Optional<Path> excludedOutput) {
+    }
+
+    private record DiscoveryScope(List<Path> files, List<ScannedFolder> folders, Set<Path> excludedSources,
+                                  boolean contentSearch) {
+    }
+
+    /** The completed discovery for one open draft. It is never part of a saved batch. */
+    public static final class DraftInventory {
+        private final DiscoveryScope scope;
+        private final List<ObservedSource> sources;
+        private final List<ScanIssue> issues;
+        private final ContentDiscovery discovery;
+
+        private DraftInventory(DiscoveryScope scope, List<ObservedSource> sources, List<ScanIssue> issues,
+                               ContentDiscovery discovery) {
+            this.scope = scope;
+            this.sources = List.copyOf(sources);
+            this.issues = List.copyOf(issues);
+            this.discovery = discovery;
+        }
+    }
+
     /** Keeps import diagnostics with the draft preview, outside the persisted conversion plan. */
     public record ImportResult(BatchPlan plan, List<ScanIssue> issues, BatchRecipe defaultRecipe,
-                               ContentDiscovery discovery) {
+                               ContentDiscovery discovery, DraftInventory inventory) {
         public ImportResult {
             issues = List.copyOf(issues);
         }

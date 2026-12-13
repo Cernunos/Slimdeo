@@ -48,9 +48,9 @@ public final class LocalBatchFiles implements BatchFiles {
             checkInterrupted();
             return skippedRoot(root, ScanIssue.Reason.UNAVAILABLE);
         }
-        Set<Path> excluded = excludedOutputRoots.stream().map(LocalBatchFiles::directDirectoryIfAccessible)
-                .flatMap(Optional::stream).filter(path -> path.startsWith(realRoot) && !path.equals(realRoot))
-                .collect(Collectors.toUnmodifiableSet());
+        Set<Path> excluded = recursive ? excludedOutputRoots.stream()
+                .flatMap(path -> effectiveOutputExclusion(realRoot, path).stream())
+                .collect(Collectors.toUnmodifiableSet()) : Set.of();
         var scan = new DirectoryScan(excluded, onProgress, selector);
         try {
             Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, scan);
@@ -59,6 +59,29 @@ public final class LocalBatchFiles implements BatchFiles {
         }
         checkInterrupted();
         return scan.result();
+    }
+
+    @Override
+    public Optional<Path> scanOutputExclusion(Path directory, boolean recursive, Optional<Path> outputRoot) {
+        if (!recursive || outputRoot.isEmpty()) {
+            return Optional.empty();
+        }
+        return directDirectoryIfAccessible(directory)
+                .flatMap(root -> effectiveOutputExclusion(root, outputRoot.orElseThrow()));
+    }
+
+    private static Optional<Path> effectiveOutputExclusion(Path root, Path outputRoot) {
+        return directDirectoryIfAccessible(outputRoot).filter(path -> {
+            if (!path.startsWith(root) || path.equals(root) || isStagingDirectory(root)) {
+                return false;
+            }
+            for (Path component : root.relativize(path)) {
+                if (isStagingDirectory(component)) {
+                    return false;
+                }
+            }
+            return true;
+        });
     }
 
     private static ScanResult skippedRoot(Path root, ScanIssue.Reason reason) {

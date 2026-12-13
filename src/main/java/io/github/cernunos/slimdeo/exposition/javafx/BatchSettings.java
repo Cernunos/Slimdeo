@@ -28,6 +28,8 @@ import io.github.cernunos.slimdeo.application.VideoTreatment;
 
 /** Commandes de destination et de qualité, lues ensemble au moment de préparer le plan. */
 final class BatchSettings {
+    static final String DEFAULT_NAME_TEMPLATE = "{nom}-{codec}-{cible}";
+
     private final Messages messages;
     private final ChoiceBox<Integer> target = new ChoiceBox<>();
     private final ChoiceBox<AudioMode> audio = new ChoiceBox<>();
@@ -38,7 +40,7 @@ final class BatchSettings {
     private final Button besideSource = new Button();
     private final TextField suffix = new TextField(BatchRequest.DEFAULT_SUFFIX);
     private final CheckBox customName = new CheckBox();
-    private final TextField nameTemplate = new TextField("{nom}-{codec}-{cible}");
+    private final TextField nameTemplate = new TextField(DEFAULT_NAME_TEMPLATE);
     private final VBox controls;
     private Optional<Path> outputDirectory = Optional.empty();
     private VideoTreatment videoTreatment = VideoTreatment.PRESERVE;
@@ -103,7 +105,7 @@ final class BatchSettings {
         updateOutputPath();
         suffix.setText(BatchRequest.DEFAULT_SUFFIX + "-2");
         customName.setSelected(false);
-        nameTemplate.setText("{nom}-{codec}-{cible}");
+        nameTemplate.setText(DEFAULT_NAME_TEMPLATE);
         target.setValue(targetVmaf);
         audio.setValue(audioMode);
         setVideoTreatment(treatment);
@@ -237,21 +239,29 @@ final class BatchSettings {
         nameTemplate.setId("batch-name-template");
         var label = new Label(messages.text("batch.nameTemplate"));
         label.setLabelFor(nameTemplate);
+        var input = templateInput(messages, nameTemplate);
+        HBox.setHgrow(input, Priority.ALWAYS);
+        var options = new HBox(8, label, input);
+        options.setAlignment(Pos.CENTER_LEFT);
+        options.visibleProperty().bind(customName.selectedProperty());
+        options.managedProperty().bind(options.visibleProperty());
+        return options;
+    }
+
+    static HBox templateInput(Messages messages, TextField input) {
         var tokens = new MenuButton(messages.text("batch.insertToken"));
         for (String token : BatchRequest.NAME_TOKENS) {
             var description = messages.text("batch.token." + token.substring(1, token.length() - 1));
             var item = new MenuItem(token + "  " + description);
             item.setOnAction(event -> {
-                nameTemplate.replaceSelection(token);
-                nameTemplate.requestFocus();
+                input.replaceSelection(token);
+                input.requestFocus();
             });
             tokens.getItems().add(item);
         }
-        HBox.setHgrow(nameTemplate, Priority.ALWAYS);
-        var options = new HBox(8, label, nameTemplate, new Label(".mkv"), tokens);
+        HBox.setHgrow(input, Priority.ALWAYS);
+        var options = new HBox(8, input, new Label(".mkv"), tokens);
         options.setAlignment(Pos.CENTER_LEFT);
-        options.visibleProperty().bind(customName.selectedProperty());
-        options.managedProperty().bind(options.visibleProperty());
         return options;
     }
 

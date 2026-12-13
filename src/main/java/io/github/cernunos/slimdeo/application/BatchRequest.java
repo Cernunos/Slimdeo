@@ -81,12 +81,16 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
         return Av1OutputNaming.validSuffix(suffix);
     }
 
+    public static boolean validNameTemplate(String template) {
+        return Av1OutputNaming.template(template).isPresent();
+    }
+
     /** Draft options for a source. The plan saves the resulting recipe and resolved destination. */
     public record RowOptions(Optional<Integer> targetVmaf, Optional<AudioMode> audioMode,
                              Optional<VideoTreatment> videoTreatment, Optional<Path> outputDirectory,
-                             Optional<String> suffix) {
+                             Optional<String> suffix, Optional<String> nameTemplate) {
         public static final RowOptions INHERITED = new RowOptions(Optional.empty(), Optional.empty(),
-                Optional.empty(), Optional.empty(), Optional.empty());
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
 
         public RowOptions {
             targetVmaf.ifPresent(QualityTarget::forPoints);
@@ -94,11 +98,21 @@ public record BatchRequest(List<Path> files, List<Folder> folders, Optional<Path
             Objects.requireNonNull(videoTreatment);
             outputDirectory = outputDirectory.map(path -> path.toAbsolutePath().normalize());
             Objects.requireNonNull(suffix);
+            Objects.requireNonNull(nameTemplate);
+            if (suffix.isPresent() && nameTemplate.isPresent()) {
+                throw new IllegalArgumentException("Choose a suffix or a name template for the row");
+            }
+        }
+
+        public RowOptions(Optional<Integer> targetVmaf, Optional<AudioMode> audioMode,
+                          Optional<VideoTreatment> videoTreatment, Optional<Path> outputDirectory,
+                          Optional<String> suffix) {
+            this(targetVmaf, audioMode, videoTreatment, outputDirectory, suffix, Optional.empty());
         }
 
         public RowOptions(BatchRecipe recipe, Optional<Path> outputDirectory, Optional<String> suffix) {
-            this(Optional.of(recipe.targetVmaf()), Optional.of(recipe.audioMode()), Optional.of(recipe.videoTreatment()),
-                    outputDirectory, suffix);
+            this(Optional.of(recipe.targetVmaf()), Optional.of(recipe.audioMode()),
+                    Optional.of(recipe.videoTreatment()), outputDirectory, suffix, Optional.empty());
         }
 
         public RowOptions(BatchRecipe recipe) {

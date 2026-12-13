@@ -256,7 +256,12 @@ final class BatchTable {
         var selected = selectedRows();
         Set<UUID> selectedIds = selected.stream().flatMap(row -> row.id.stream())
                 .collect(Collectors.toUnmodifiableSet());
-        Set<Path> selectedSources = ids.isEmpty() ? selected.stream().map(row -> row.entry.source())
+        boolean sameDraftOrder = !selected.isEmpty() && !saved && plan.entries().size() == planRows.size()
+                && IntStream.range(0, planRows.size()).allMatch(index ->
+                        planRows.get(index).entry.source().equals(plan.entries().get(index).source()));
+        Set<Integer> selectedPositions = sameDraftOrder ? selected.stream().map(row -> row.index)
+                .collect(Collectors.toUnmodifiableSet()) : Set.of();
+        Set<Path> selectedSources = ids.isEmpty() && !sameDraftOrder ? selected.stream().map(row -> row.entry.source())
                 .collect(Collectors.toUnmodifiableSet()) : Set.of();
         table.getSelectionModel().clearSelection();
         var newRows = new ArrayList<Row>(plan.entries().size());
@@ -268,9 +273,9 @@ final class BatchTable {
         updates.forEach(update -> update(newRows.get(update.index()), update));
         waitingCount = newRows.stream().filter(Row::waiting).count();
         planRows.setAll(newRows);
-        if (!selectedIds.isEmpty() || !selectedSources.isEmpty()) {
+        if (!selectedIds.isEmpty() || !selectedSources.isEmpty() || !selectedPositions.isEmpty()) {
             selectVisibleRows(row -> row.id.filter(selectedIds::contains).isPresent()
-                    || selectedSources.contains(row.entry.source()));
+                    || selectedSources.contains(row.entry.source()) || selectedPositions.contains(row.index));
         }
         if (selectedIds.isEmpty() && !updates.isEmpty() && !hasSelection() && !table.getItems().isEmpty()) {
             table.getSelectionModel().selectFirst();

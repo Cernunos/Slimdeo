@@ -2,12 +2,14 @@
 
 package io.github.cernunos.slimdeo.exposition.javafx;
 
+import java.util.Optional;
 import java.util.function.Consumer;
 import javafx.animation.PauseTransition;
 import javafx.concurrent.Task;
 import javafx.util.Duration;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch;
+import io.github.cernunos.slimdeo.application.PlanAv1Batch.DraftInventory;
 import io.github.cernunos.slimdeo.application.PlanAv1Batch.ImportResult;
 
 /** Debounces edits and delivers updates only from the current draft. Methods are called on the JavaFX thread. */
@@ -20,6 +22,7 @@ final class DraftPreview {
     private final Consumer<ImportResult> onFinished;
     private final Runnable onFailed;
     private Task<ImportResult> runningTask;
+    private Optional<DraftInventory> inventory = Optional.empty();
 
     DraftPreview(PlanAv1Batch planner, Messages messages, Runnable onStarted, Consumer<String> onProgress,
                  Consumer<ImportResult> onFinished, Runnable onFailed) {
@@ -31,8 +34,11 @@ final class DraftPreview {
         this.onFailed = onFailed;
     }
 
-    void schedule(BatchRequest request) {
+    void schedule(BatchRequest request, boolean refreshInventory) {
         cancel();
+        if (refreshInventory) {
+            inventory = Optional.empty();
+        }
         editDelay.setOnFinished(event -> start(request));
         editDelay.playFromStart();
     }
@@ -51,13 +57,20 @@ final class DraftPreview {
         }
     }
 
+    void discard() {
+        cancel();
+        inventory = Optional.empty();
+    }
+
     private void start(BatchRequest request) {
         editDelay.setOnFinished(null);
+        var previousInventory = inventory;
         var task = new Task<ImportResult>() {
             @Override
             protected ImportResult call() throws InterruptedException {
-                return planner.plan(request, progress -> updateMessage(messages.format("batch.import.progress",
-                        progress.directoriesVisited(), progress.filesVisited(), progress.videosFound())));
+                return planner.plan(request, previousInventory, progress ->
+                        updateMessage(messages.format("batch.import.progress", progress.directoriesVisited(),
+                                progress.filesVisited(), progress.videosFound())));
             }
         };
         task.messageProperty().addListener((property, previous, message) -> {
@@ -68,7 +81,9 @@ final class DraftPreview {
         task.setOnSucceeded(event -> {
             if (runningTask == task) {
                 runningTask = null;
-                onFinished.accept(task.getValue());
+                var result = task.getValue();
+                inventory = Optional.of(result.inventory());
+                onFinished.accept(result);
             }
         });
         task.setOnFailed(event -> {

@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import io.github.cernunos.slimdeo.application.AnalyzeAv1Batch;
 import io.github.cernunos.slimdeo.application.AudioMode;
+import io.github.cernunos.slimdeo.application.Av1ConversionResult;
 import io.github.cernunos.slimdeo.application.Av1Encoder;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanIssue;
 import io.github.cernunos.slimdeo.application.BatchFiles.ScanProgress;
@@ -26,6 +27,7 @@ import io.github.cernunos.slimdeo.application.BatchPlan.Problem;
 import io.github.cernunos.slimdeo.application.BatchRecipe;
 import io.github.cernunos.slimdeo.application.BatchRequest;
 import io.github.cernunos.slimdeo.application.ConversionFailure;
+import io.github.cernunos.slimdeo.application.ConversionPreflightException;
 import io.github.cernunos.slimdeo.application.ConvertAv1;
 import io.github.cernunos.slimdeo.application.ConvertAv1.Step;
 import io.github.cernunos.slimdeo.application.ConvertAv1Batch;
@@ -42,6 +44,7 @@ import io.github.cernunos.slimdeo.domain.VmafMeasurement.Coverage;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import io.github.cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
+import io.github.cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import io.github.cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -295,7 +298,7 @@ class Av1ConversionIntegrationTest {
         byte[] sourceBytes = Files.readAllBytes(source);
         Path destination = directory.resolve("sortie AV1.mkv");
 
-        var result = conversion(new FfmpegAv1Encoder()).convert(source, destination, target, step -> { });
+        var result = convertFromReusedInventory(source, destination, target, Set.of(), new FfmpegAv1Encoder());
 
         assertTrue(result.published(), () -> result.rejectionCode() + " at " + result.vmafScore());
         assertEquals(target, result.targetVmaf());
@@ -308,12 +311,12 @@ class Av1ConversionIntegrationTest {
                 "stream=codec_name", "-of", "csv=p=0", destination.toString()), Duration.ofSeconds(15));
         assertEquals(List.of("av1", "pcm_s16le"), codecs.lines().toList());
         assertEquals(audioHash(source), audioHash(destination));
-        assertDirectoryContainsOnly(source, destination);
+        assertDirectoryContainsOnly(source, destination, directory.resolve("state"));
 
         var fullVideo = VmafScorer.measure(source, destination, directory, Coverage.FULL_FILE, Duration.ofMinutes(1));
         assertEquals(25L * FULL_VIDEO_SECONDS, fullVideo.frameCount());
         assertEquals(0, reportedScore.compareTo(fullVideo.measurement().score()));
-        assertDirectoryContainsOnly(source, destination);
+        assertDirectoryContainsOnly(source, destination, directory.resolve("state"));
     }
 
     @ParameterizedTest(name = "{0} points VMAF")
@@ -359,13 +362,13 @@ class Av1ConversionIntegrationTest {
             }
         };
 
-        var result = conversion(misleadingExcerpts).convert(source, destination, step -> { });
+        var result = convertFromReusedInventory(source, destination, 97, Set.of(unrelated), misleadingExcerpts);
 
         assertEquals("BELOW_QUALITY_TARGET", result.rejectionCode().orElseThrow());
-        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(95)) < 0);
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) < 0);
         assertFalse(Files.exists(destination));
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
-        assertDirectoryContainsOnly(source, unrelated);
+        assertDirectoryContainsOnly(source, unrelated, directory.resolve("state"));
     }
 
     @Test
@@ -387,14 +390,49 @@ class Av1ConversionIntegrationTest {
             }
         };
 
-        var result = conversion(sameCandidate).convert(source, destination, step -> { });
+        var result = convertFromReusedInventory(source, destination, 97, Set.of(fixture), sameCandidate);
 
         assertEquals("NO_SIZE_GAIN", result.rejectionCode().orElseThrow());
-        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(95)) >= 0);
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
         assertEquals(result.sourceBytes(), result.candidateBytes());
         assertFalse(Files.exists(destination));
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
-        assertDirectoryContainsOnly(fixture, source);
+        assertDirectoryContainsOnly(fixture, source, directory.resolve("state"));
+    }
+
+    @Test
+    void rechecksTheSourceIdentityAndTheDestinationAfterReusingTheDraft() throws Exception {
+        Path imported = Files.createDirectory(directory.resolve("import"));
+        Path replaced = fixture("import/1 source.mkv", TEST_PATTERN, false);
+        Path conflicted = fixture("import/2 source.mkv", TEST_PATTERN, false);
+        var files = new LocalBatchFiles();
+        String originalSha = files.sha256(replaced);
+        String conflictedSha = files.sha256(conflicted);
+        var folder = List.of(new BatchRequest.Folder(imported, false));
+        var initial = new BatchRequest(List.of(), folder, Optional.of(directory), false, "-first")
+                .withContentSearch(true);
+        var edited = new BatchRequest(List.of(), folder, Optional.of(directory), false, "-edited",
+                Set.of(), Optional.empty(), 97).withContentSearch(true);
+        var preview = replan(files, initial, edited);
+        assertEquals(2, preview.plan().readyCount());
+
+        Path saved = Files.move(replaced, directory.resolve("original sauvegardé.mkv"));
+        Files.writeString(replaced, "replacement at the same path");
+        Path occupied = Files.writeString(directory.resolve("2 source-edited.mkv"), "previous export");
+        String replacementSha = files.sha256(replaced);
+        String occupiedSha = files.sha256(occupied);
+
+        var updates = runPreview(files, preview, new FfmpegAv1Encoder());
+
+        assertEquals(List.of(State.FAILED, State.CONFLICT), updates.stream().map(Update::state).toList());
+        var failure = assertInstanceOf(ConversionPreflightException.class, updates.getFirst().error().orElseThrow());
+        assertEquals(ConversionPreflightException.Reason.SOURCE_CHANGED, failure.reason());
+        assertInstanceOf(FileAlreadyExistsException.class, updates.getLast().error().orElseThrow());
+        assertFalse(Files.exists(directory.resolve("1 source-edited.mkv")));
+        assertEquals(originalSha, files.sha256(saved));
+        assertEquals(replacementSha, files.sha256(replaced));
+        assertEquals(conflictedSha, files.sha256(conflicted));
+        assertEquals(occupiedSha, files.sha256(occupied));
     }
 
     @Test
@@ -443,6 +481,47 @@ class Av1ConversionIntegrationTest {
 
     private static ConvertAv1 conversion(Av1Encoder encoder) {
         return new ConvertAv1(encoder, new FfmpegAv1Verifier(), new LocalConversionWorkspace(), new FfmpegToolsProbe());
+    }
+
+    private Av1ConversionResult convertFromReusedInventory(Path source, Path destination, int target,
+                                                           Set<Path> excluded, Av1Encoder encoder) throws Exception {
+        var files = new LocalBatchFiles();
+        var folder = List.of(new BatchRequest.Folder(source.getParent(), false));
+        var initial = new BatchRequest(List.of(), folder, Optional.empty(), false, "-first", excluded)
+                .withContentSearch(true);
+        String name = destination.getFileName().toString();
+        var edited = new BatchRequest(List.of(), folder, Optional.empty(), false, "", excluded,
+                Optional.of(name.substring(0, name.lastIndexOf('.'))), target).withContentSearch(true);
+        var preview = replan(files, initial, edited);
+        var entries = preview.plan().entries();
+        assertEquals(1, entries.size());
+        var entry = entries.getFirst();
+        assertEquals(source, entry.source());
+        assertEquals(destination.getParent().toRealPath().resolve(destination.getFileName()),
+                entry.destination().orElseThrow());
+        assertTrue(entry.ready());
+        var result = runPreview(files, preview, encoder).getFirst().result().orElseThrow();
+        assertEquals(target, result.targetVmaf());
+        return result;
+    }
+
+    private static PlanAv1Batch.ImportResult replan(LocalBatchFiles files, BatchRequest initial, BatchRequest edited)
+            throws InterruptedException {
+        var planner = new PlanAv1Batch(files, new FfprobeDiscovery());
+        var scanned = planner.plan(initial, ignored -> { });
+        assertTrue(scanned.discovery().probesStarted() > 0);
+        return planner.plan(edited, Optional.of(scanned.inventory()), ignored -> {
+            throw new AssertionError("Editing the recipe must reuse the inventory");
+        });
+    }
+
+    private List<Update> runPreview(LocalBatchFiles files, PlanAv1Batch.ImportResult preview, Av1Encoder encoder)
+            throws IOException, InterruptedException {
+        var runner = new ConvertAv1Batch(conversion(encoder), files);
+        var batch = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(directory.resolve("state")));
+        var recipe = preview.defaultRecipe();
+        batch.start(preview.plan(), recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), ignored -> { });
+        return batch.restore().orElseThrow().updates();
     }
 
     private Path fixture(String filename, String pattern, boolean audio) throws Exception {
