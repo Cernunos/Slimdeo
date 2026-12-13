@@ -33,8 +33,12 @@ class MeasureTimedMovProfiles {
     private static final AudioMode AUDIO = AudioMode.AUTO;
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) {
-            throw new IllegalArgumentException("Expected a MOV corpus directory and a new output directory");
+        if (args.length < 2 || args.length > 3) {
+            throw new IllegalArgumentException("Expected a corpus directory, a new output directory and optionally .mov or .mp4");
+        }
+        String extension = args.length == 3 ? args[2] : ".mov";
+        if (!List.of(".mov", ".mp4").contains(extension)) {
+            throw new IllegalArgumentException("Expected .mov or .mp4 as the corpus extension");
         }
         Path corpus = Path.of(args[0]).toRealPath();
         Path output = Files.createDirectory(Path.of(args[1]).toAbsolutePath());
@@ -52,10 +56,10 @@ class MeasureTimedMovProfiles {
                 + "\toutput_sha256\toccupied_sha256");
         List<Path> sources;
         try (var entries = Files.list(corpus)) {
-            sources = entries.filter(path -> path.getFileName().toString().endsWith(".mov")).sorted().toList();
+            sources = entries.filter(path -> path.getFileName().toString().endsWith(extension)).sorted().toList();
         }
         if (sources.isEmpty()) {
-            throw new IllegalArgumentException("The selected corpus has no MOV fixtures");
+            throw new IllegalArgumentException("The selected corpus has no " + extension + " fixtures");
         }
         for (Path source : sources) {
             String originalHash = sha256(source);

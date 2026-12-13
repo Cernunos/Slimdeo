@@ -38,7 +38,8 @@ public final class FfmpegCameraTracks {
     private static final Pattern CAPTURE_SIGNAL = Pattern.compile(LOG + "|" + GAMUT + "|"
             + GAMUT + "\\s*/\\s*" + LOG + "|" + LOG + "\\s*/\\s*" + GAMUT, Pattern.CASE_INSENSITIVE);
     private static final Pattern SAFE_TAG_NAME = Pattern.compile("[a-z0-9._-]{1,128}");
-    private static final Set<String> SUPPORTED_TAGS = Set.of("tmcd", "rtmd", QuickTimePacketReports.TAG);
+    private static final Set<String> SUPPORTED_TAGS = Set.of("tmcd", "rtmd", TimedMetadataProfile.QUICKTIME_MEBX.tag(),
+            TimedMetadataProfile.PIXEL_METT.tag());
 
     private FfmpegCameraTracks() {
     }
@@ -47,6 +48,10 @@ public final class FfmpegCameraTracks {
                     Map<String, String> containerTags) {
         boolean needsArchive(boolean lutApplied) {
             return lutApplied || !tracks.isEmpty();
+        }
+
+        Optional<TimedMetadataProfile> timedProfile() {
+            return TimedMetadataProfile.detect(dataTags(tracks));
         }
 
         boolean declaresSLog3() {
@@ -102,39 +107,32 @@ public final class FfmpegCameraTracks {
 
     static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks, Optional<Row> audio)
             throws IOException, InterruptedException {
-        if (hasQuickTimeMetadata(tracks)) {
-            if (!supportsSourceCameraProfile(video.fields(), audio.map(Row::fields).orElse(Map.of()),
-                    tracks.stream().map(track -> track.field("codec_tag_string")).toList())) {
-                throw QuickTimePacketReports.ineligible("The QuickTime profile requires H.264 4:2:0 at 8 bits, "
-                        + "mono AAC LC at 44.1 kHz and exactly two boxed timed metadata tracks.");
+        var tags = dataTags(tracks);
+        var timedProfile = TimedMetadataProfile.detect(tags);
+        if (timedProfile.isPresent()) {
+            var profile = timedProfile.orElseThrow();
+            if (!profile.matches(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags)) {
+                throw profile.unsupportedLayout();
             }
-            QuickTimeTimedMetadata.read(source);
+            QuickTimeTimedMetadata.read(source, profile);
         }
         return withSonyCaptureTags(metadata(video, container, tracks), sonyMetadata(source, tracks));
     }
 
-    private static boolean hasQuickTimeMetadata(List<Row> tracks) {
-        return tracks.stream().anyMatch(FfmpegCameraTracks::isQuickTimeMetadata);
-    }
-
-    private static boolean isQuickTimeMetadata(Row track) {
-        return QuickTimePacketReports.TAG.equals(track.field("codec_tag_string"));
+    private static List<String> dataTags(List<Row> tracks) {
+        return tracks.stream().map(track -> track.field("codec_tag_string")).toList();
     }
 
     static void checkVideoClock(Metadata metadata, Row video, Row firstFrame) throws UnsupportedSourceException {
-        if (hasQuickTimeMetadata(metadata.tracks()) && !video.field("start_pts").equals(firstFrame.field("pts"))) {
-            throw QuickTimePacketReports.ineligible("The declared QuickTime video start does not match the first decoded image.");
+        var profile = metadata.timedProfile();
+        if (profile.isPresent() && !video.field("start_pts").equals(firstFrame.field("pts"))) {
+            throw profile.orElseThrow().ineligible("The declared video start does not match the first decoded image.");
         }
     }
 
     public static boolean supportsSourceCameraProfile(Map<String, String> video, Map<String, String> audio,
                                                       List<String> dataTags) {
-        String mebx = QuickTimePacketReports.TAG;
-        return !dataTags.contains(mebx) || (dataTags.equals(List.of(mebx, mebx))
-                && "h264".equals(video.get("codec_name"))
-                && "yuv420p".equals(FfmpegPictureFormat.normalizedPixels(video.getOrDefault("pix_fmt", "")))
-                && "aac".equals(audio.get("codec_name")) && "LC".equals(audio.get("profile"))
-                && "1".equals(audio.get("channels")) && "44100".equals(audio.get("sample_rate")));
+        return TimedMetadataProfile.detect(dataTags).map(profile -> profile.matches(video, audio, dataTags)).orElse(true);
     }
 
     private static Optional<SonyNonRealtimeMetadata> sonyMetadata(Path source, List<Row> tracks) throws IOException {
@@ -233,12 +231,13 @@ public final class FfmpegCameraTracks {
         boolean complete = false;
         try {
             var tracks = report.metadata().tracks();
-            Optional<QuickTimeTimedMetadata> quickTime = Optional.empty();
-            if (hasQuickTimeMetadata(tracks)) {
-                quickTime = Optional.of(QuickTimeTimedMetadata.read(source));
+            var profile = report.metadata().timedProfile();
+            Optional<QuickTimeTimedMetadata> timedMetadata = Optional.empty();
+            if (profile.isPresent()) {
+                timedMetadata = Optional.of(QuickTimeTimedMetadata.read(source, profile.orElseThrow()));
                 unedited = Files.createTempFile(directory, "camera-packets-unedited-", ".xml");
-                reportQuickTimePackets(source, directory, data, unedited);
-                QuickTimePacketReports.verify(data, unedited, quickTime.orElseThrow());
+                reportTimedPackets(source, directory, data, unedited);
+                QuickTimePacketReports.verify(data, unedited, timedMetadata.orElseThrow());
             } else if (!tracks.isEmpty()) {
                 MediaCommands.runToFile(directory, probe(source, "-select_streams", "d", "-show_streams",
                         "-show_packets", "-show_data"), DATA_TIMEOUT, data);
@@ -254,9 +253,9 @@ public final class FfmpegCameraTracks {
                 if (!tracks.isEmpty()) {
                     addReport(zip, "data-tracks.xml", data);
                 }
-                if (quickTime.isPresent()) {
+                if (timedMetadata.isPresent()) {
                     addReport(zip, QuickTimePacketReports.UNEDITED_ENTRY, unedited);
-                    quickTime.orElseThrow().addTo(zip);
+                    timedMetadata.orElseThrow().addTo(zip);
                 }
             }
             complete = true;
@@ -272,7 +271,7 @@ public final class FfmpegCameraTracks {
         }
     }
 
-    private static void reportQuickTimePackets(Path source, Path directory, Path presented, Path unedited)
+    private static void reportTimedPackets(Path source, Path directory, Path presented, Path unedited)
             throws IOException, InterruptedException {
         MediaCommands.runToFile(directory, probe(source, "-select_streams", "d", "-show_streams", "-show_packets",
                 "-show_data", "-show_data_hash", "SHA256"), DATA_TIMEOUT, presented);
