@@ -13,6 +13,7 @@ import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.media.LegacyVideoProfile;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
@@ -23,13 +24,23 @@ final class FfmpegTrackLayout {
     private static final String STREAM_FIELDS = "stream=index,id,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
             + "start_pts,duration_ts,nb_frames,profile,sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash,"
             + PICTURE_FIELDS
-            + ":stream_disposition:stream_tags:stream_side_data=side_data_type:chapter=id:format=format_name,start_time:format_tags";
+            + ":stream_disposition:stream_tags:stream_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS
+            + ":chapter=id:format=format_name,start_time:format_tags";
 
     private FfmpegTrackLayout() { }
 
     record Tracks(Row video, Optional<Row> audio, Optional<Row> subtitle, boolean matroska, boolean mp4,
                   Optional<LegacyVideoProfile> legacyProfile, String containerStart,
-                  FfmpegCameraTracks.Metadata camera, List<Row> attachments) { }
+                  FfmpegCameraTracks.Metadata camera, List<Row> attachments) {
+        boolean matchesCandidateLayout(Tracks candidate, VideoTreatment treatment) {
+            return "av1".equals(candidate.video.field("codec_name")) && candidate.matroska
+                    && video.disposition().equals(candidate.video.disposition())
+                    && audio.isPresent() == candidate.audio.isPresent()
+                    && camera.matchesRenderingTags(candidate.camera, treatment.lut().isPresent())
+                    && treatment.lut().map(VideoTreatment.Lut::sha256)
+                            .equals(FfmpegCameraTracks.tag(candidate.video, "slimdeo_lut_sha256"));
+        }
+    }
 
     static Tracks read(Path input, Path directory, boolean output) throws IOException, InterruptedException {
         var report = readReport(input, directory);

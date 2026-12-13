@@ -2,6 +2,7 @@
 
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
+import java.io.DataInput;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 
@@ -16,18 +17,23 @@ final class IsoMediaBoxes {
     }
 
     static Box header(RandomAccessFile file, long offset, long end) throws IOException {
+        file.seek(offset);
+        return readHeader(file, offset, end);
+    }
+
+    /** Reads a box from an input already positioned at its stated offset. */
+    static Box readHeader(DataInput input, long offset, long end) throws IOException {
         if (end - offset < 8) {
             throw new InvalidBox("An MP4 metadata box header is truncated.");
         }
-        file.seek(offset);
-        long length = Integer.toUnsignedLong(file.readInt());
-        int type = file.readInt();
+        long length = Integer.toUnsignedLong(input.readInt());
+        int type = input.readInt();
         int header = 8;
         if (length == 1) {
             if (end - offset < 16) {
                 throw new InvalidBox("An extended MP4 metadata box header is truncated.");
             }
-            length = file.readLong();
+            length = input.readLong();
             header = 16;
         } else if (length == 0) {
             length = end - offset;
