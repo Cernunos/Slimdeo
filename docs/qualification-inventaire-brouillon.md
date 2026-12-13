@@ -36,3 +36,25 @@ Chaque recalcul réutilisé effectue zéro parcours et zéro sonde. L’actualis
 Un arbre distinct atteint le plafond de 256 sondes et conserve ses 270 lignes et son diagnostic partiel pendant un recalcul de 11,445 ms. Lors de trois annulations, le dernier progrès affichait 1 080 fichiers et 25 vidéos. L’arrêt du planificateur prend 0,897 ms en médiane [0,242–1,901] et celui de la sonde 1,179 ms [0,435–1,441]. Une lecture bloquante ou un autre volume peut changer ces délais.
 
 La conversion exerce les cibles 95, 97 et 99 à partir d’un aperçu recalculé. Un candidat plus petit à VMAF intégral sous la cible et un candidat de même taille à VMAF intégral supérieur à la cible sont rejetés. Une source remplacée et une destination occupée entre l’aperçu et le lancement laissent les empreintes des fichiers protégés intactes. Le lot persiste les destinations et recettes résolues. L’inventaire reste en mémoire pendant la vie du brouillon.
+
+## Cycle de vie de l’aperçu
+
+Sur `b109f9b`, le planificateur écartait les anciennes tâches de découverte. La vue gardait les informations de l’aperçu dans plusieurs champs. Une analyse terminée en arrière-plan pouvait encore afficher ses estimations si l’utilisateur demandait son annulation avant la livraison du résultat à JavaFX.
+
+| Événement | Résultat attendu |
+| --- | --- |
+| Édition de la demande | Démarrer et Analyser deviennent indisponibles dès l’édition. Le dernier résultat visible permet au tableau de restaurer la sélection lors du recalcul. |
+| Actualisation ou ouverture de collection | La prochaine tâche obtient un inventaire frais, même si une autre édition remplace la demande avant sa fin. Le résultat et la progression d’une tâche remplacée sont ignorés. |
+| Découverte courante partielle | Les lignes observées et leurs diagnostics restent visibles. L’approbation concerne les seules lignes prêtes. |
+| Annulation de la découverte | L’aperçu est indisponible et le tableau est vidé. Le focus revient à Actualiser l’aperçu, qui repart d’un inventaire frais. |
+| Analyse explicite, puis annulation ou nouvelle recette | Les estimations sont acceptées pour l’aperçu analysé tant que la demande reste courante. Une annulation refuse aussi un résultat déjà produit et encore en attente de livraison. |
+| Approbation | Le plan et la recette de l’aperçu courant sont consommés ensemble. Les vérifications de lancement portent sur cette sélection. |
+
+`DraftPreviewStateTest` exerce l’ordre des événements directement, sans minuterie ni interface graphique. Pour la suite FFmpeg, les contrôles de lancement, de qualité intégrale, de gain strict et d’empreintes sont rejoués dans `Av1ConversionIntegrationTest`.
+
+```bash
+./mvnw --batch-mode -Dtest=DraftPreviewStateTest,MessagesTest,DesktopLanguagesTest test
+./mvnw --batch-mode -Dmedia.integration=true -Dav1.integration=true verify
+```
+
+Le parcours à 760 × 660 ouvre une collection, actualise son aperçu, modifie le réglage de la sélection, écarte puis réinclut une sortie vérifiée et lance l’analyse explicitement. Contrôler les libellés accessibles, le focus du tableau et la sélection après chaque action.
