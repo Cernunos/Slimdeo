@@ -18,6 +18,9 @@ import java.util.Set;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio.Proof;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 /** Qualifies a transcoded track against the samples and timeline presented by its source. */
@@ -69,6 +72,41 @@ final class FfmpegAudio {
             return requested;
         }
         return isAac(source) ? AudioMode.FLAC : AudioMode.COPY;
+    }
+
+    static AudioMode resolveForSource(AudioMode requested, boolean qualifiedPixelCamera) {
+        return requested == AudioMode.AUTO && qualifiedPixelCamera ? AudioMode.COPY : requested;
+    }
+
+    static Optional<MediaCheck> failedVerification(Path source, Path candidate, Path directory,
+                                                    BigDecimal sourceVideoOrigin, BigDecimal candidateVideoOrigin,
+                                                    Tracks original, Tracks converted, AudioMode requested, Duration timeout)
+            throws IOException, InterruptedException {
+        if (original.audio().isEmpty()) {
+            return Optional.empty();
+        }
+        Row audio = original.audio().orElseThrow();
+        Row output = converted.audio().orElseThrow();
+        boolean pixelCamera = original.camera().hasZeroDurationPixelSamples();
+        var mode = resolvedMode(resolveForSource(requested, pixelCamera), audio);
+        if (mode != AudioMode.COPY) {
+            return compareTranscoded(source, candidate, directory, audio, output, mode,
+                    sourceVideoOrigin, candidateVideoOrigin, timeout) ? Optional.empty() : Optional.of(MediaCheck.TRACKS);
+        }
+        var proof = copyProof(original, audio, pixelCamera);
+        return FfmpegCopiedAudio.matches(source, candidate, directory, audio, output,
+                sourceVideoOrigin, candidateVideoOrigin, proof, timeout) ? Optional.empty()
+                : Optional.of(proof == Proof.STANDARD ? MediaCheck.TRACKS : MediaCheck.AUDIO_COPY);
+    }
+
+    private static Proof copyProof(Tracks tracks, Row audio, boolean pixelCamera) {
+        if (!FfmpegCopiedAudio.isStereoAac(audio)) {
+            return Proof.STANDARD;
+        }
+        if (pixelCamera) {
+            return Proof.PIXEL_CAMERA;
+        }
+        return tracks.mp4() || tracks.matroska() ? Proof.AAC_MP4_OR_MATROSKA : Proof.STANDARD;
     }
 
     static void requireTranscodable(Row audio, AudioMode mode) throws IOException {

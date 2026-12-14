@@ -69,8 +69,35 @@ class QuickTimeDisplayBoxesTest {
                 List.of(0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824), true);
         var source = movie(INTEGER_CLAP, new byte[0]);
 
-        var refusal = assertThrows(UnsupportedSourceException.class, () -> QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated));
+        var refusal = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated, "avc1"));
         assertEquals(Reason.MP4_DISPLAY_MATRIX, refusal.reason());
+    }
+
+    @Test
+    void checksTheRawHevcSampleEntryAndTrackMatrixForARotatedMp4() throws Exception {
+        var matrix = List.of(0, 65536, 0, -65536, 0, 0, 0, 0, 1073741824);
+        var rotated = new QuickTimeDisplay(1920, 1080, 0, 0, 0, 0, -90, matrix, true);
+        byte[] visualDescription = box("hvc1", new byte[78]);
+        byte[] table = box("stbl", box("stsd", integers(0, 1), visualDescription));
+        byte[] media = box("mdia", box("hdlr", integers(0, 0, IsoMediaBoxes.type("vide"))), box("minf", table));
+        byte[] identity = integers(1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30);
+        byte[] movieHeader = box("mvhd", new byte[36], identity);
+        var elements = matrix.stream().mapToInt(Integer::intValue).toArray();
+        byte[] trackHeader = box("tkhd", new byte[40], integers(elements), integers(1920 << 16, 1080 << 16));
+        var source = Files.write(directory.resolve("rotated.mp4"), box("moov", movieHeader, box("trak", trackHeader, media)));
+
+        QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated, "hvc1");
+        var wrongSample = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated, "avc1"));
+        assertEquals(Reason.MP4_DISPLAY_MATRIX, wrongSample.reason());
+
+        elements[6] = 1080 << 16;
+        byte[] translated = box("tkhd", new byte[40], integers(elements), integers(1920 << 16, 1080 << 16));
+        Files.write(source, box("moov", movieHeader, box("trak", translated, media)));
+        var wrongMatrix = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated, "hvc1"));
+        assertEquals(Reason.MP4_DISPLAY_MATRIX, wrongMatrix.reason());
     }
 
     private static void assertCropRefusal(Path source) {

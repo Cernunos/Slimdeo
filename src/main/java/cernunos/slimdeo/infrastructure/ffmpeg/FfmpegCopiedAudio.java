@@ -22,12 +22,20 @@ final class FfmpegCopiedAudio {
             + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
     private static final Set<String> AAC_COPY_SAMPLE_RATES = Set.of("32000", "44100", "48000");
 
+    enum Proof {
+        STANDARD, AAC_MP4_OR_MATROSKA, PIXEL_CAMERA
+    }
+
+    private enum PacketEvidence {
+        MISMATCH, MATCH, DECODE_FIRST_PACKET
+    }
+
     private FfmpegCopiedAudio() {
     }
 
     static boolean matches(Path source, Path candidate, Path directory, Row original, Row converted,
                            BigDecimal sourceVideoOrigin, BigDecimal candidateVideoOrigin,
-                           boolean verifyAacCopy, Duration timeout)
+                           Proof proof, Duration timeout)
             throws IOException, InterruptedException {
         if (!audioProperties(original).equals(audioProperties(converted))
                 || !original.disposition().equals(converted.disposition())
@@ -40,60 +48,122 @@ final class FfmpegCopiedAudio {
         BigDecimal candidateTimeBase = timeBase(converted);
         BigDecimal tolerance = tolerance(originalTimeBase, candidateTimeBase);
         var clocks = new Clocks(originalTimeBase, candidateTimeBase, sourceVideoOrigin, candidateVideoOrigin, tolerance);
-        boolean needsDecodedProof;
-        try (var originals = new ProbeRows(originalReport, "packet");
-             var conversions = new ProbeRows(convertedReport, "packet")) {
-            Row before = originals.next();
-            Row after = conversions.next();
-            if (!samePacket(before, after, clocks)) {
-                return false;
-            }
-            needsDecodedProof = verifyAacCopy && (durationMissing(before) || durationMissing(after));
-            if (needsDecodedProof) {
-                if (!isStereoAac(converted) || !original.field("extradata_hash").matches("SHA256:[0-9a-f]{64}")) {
-                    return false;
-                }
-                Row nextBefore = originals.next();
-                Row nextAfter = conversions.next();
-                if (!firstPacketBoundaryMatches(before, nextBefore, originalTimeBase, tolerance)
-                        || !firstPacketBoundaryMatches(after, nextAfter, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = nextBefore;
-                after = nextAfter;
-            } else {
-                if (!samePacketDuration(before, after, originalTimeBase, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = originals.next();
-                after = conversions.next();
-            }
-            while (true) {
-                if (before == null || after == null) {
-                    if (before != null || after != null) {
-                        return false;
-                    }
-                    break;
-                }
-                if (!samePacket(before, after, clocks)
-                        || (verifyAacCopy && (durationMissing(before) || durationMissing(after)))
-                        || !samePacketDuration(before, after, originalTimeBase, candidateTimeBase, tolerance)) {
-                    return false;
-                }
-                before = originals.next();
-                after = conversions.next();
-            }
+        if (proof == Proof.PIXEL_CAMERA) {
+            return isStereoAac(original) && isStereoAac(converted)
+                    && original.field("extradata_hash").matches("SHA256:[0-9a-f]{64}")
+                    && matchesPixelPackets(originalReport, convertedReport, clocks)
+                    && AacDecodedProof.matches(source, candidate, directory, sourceVideoOrigin, candidateVideoOrigin,
+                            originalTimeBase, candidateTimeBase, tolerance, Math.toIntExact(original.number("sample_rate")),
+                            timeout, AacDecodedProof.SourceDuration.PACKET_BOUNDARIES);
         }
-        if (needsDecodedProof) {
-            return AacDecodedProof.matches(source, candidate, directory, sourceVideoOrigin, candidateVideoOrigin,
-                    originalTimeBase, candidateTimeBase, tolerance, Math.toIntExact(original.number("sample_rate")),
-                    timeout);
+        return matchesRegular(source, candidate, directory, original, converted, originalReport, convertedReport,
+                clocks, proof == Proof.AAC_MP4_OR_MATROSKA, timeout);
+    }
+
+    private static boolean matchesRegular(Path source, Path candidate, Path directory, Row original, Row converted,
+                                          Path originalReport, Path convertedReport, Clocks clocks,
+                                          boolean verifyAacCopy, Duration timeout)
+            throws IOException, InterruptedException {
+        boolean eligible = isStereoAac(converted) && original.field("extradata_hash").matches("SHA256:[0-9a-f]{64}");
+        var evidence = regularPacketEvidence(originalReport, convertedReport, clocks, verifyAacCopy, eligible);
+        if (evidence == PacketEvidence.MISMATCH) {
+            return false;
+        }
+        if (evidence == PacketEvidence.DECODE_FIRST_PACKET) {
+            return AacDecodedProof.matches(source, candidate, directory, clocks.sourceVideoOrigin(), clocks.candidateVideoOrigin(),
+                    clocks.sourceBase(), clocks.candidateBase(), clocks.tolerance(),
+                    Math.toIntExact(original.number("sample_rate")), timeout);
         }
         MediaCommands.run(directory, List.of("ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-i", candidate.toAbsolutePath().toString(), "-map", "0:a:0",
                 "-f", "null", "-"), timeout);
         return true;
+    }
+
+    private static PacketEvidence regularPacketEvidence(Path originalReport, Path convertedReport, Clocks clocks,
+                                                        boolean verifyAacCopy, boolean decodedProofEligible)
+            throws IOException, InterruptedException {
+        try (var originals = new ProbeRows(originalReport, "packet");
+             var conversions = new ProbeRows(convertedReport, "packet")) {
+            Row before = originals.next();
+            Row after = conversions.next();
+            if (!samePacket(before, after, clocks)) {
+                return PacketEvidence.MISMATCH;
+            }
+            boolean needsDecodedProof = verifyAacCopy && (durationMissing(before) || durationMissing(after));
+            Row nextBefore = originals.next();
+            Row nextAfter = conversions.next();
+            if (!matchesFirstPacket(before, after, nextBefore, nextAfter, clocks, needsDecodedProof, decodedProofEligible)
+                    || !matchesRemainingPackets(originals, conversions, nextBefore, nextAfter, clocks, verifyAacCopy)) {
+                return PacketEvidence.MISMATCH;
+            }
+            return needsDecodedProof ? PacketEvidence.DECODE_FIRST_PACKET : PacketEvidence.MATCH;
+        }
+    }
+
+    private static boolean matchesFirstPacket(Row before, Row after, Row nextBefore, Row nextAfter,
+                                              Clocks clocks, boolean needsDecodedProof, boolean decodedProofEligible)
+            throws IOException {
+        if (needsDecodedProof) {
+            return decodedProofEligible && firstPacketBoundaryMatches(before, nextBefore, clocks.sourceBase(), clocks.tolerance())
+                    && firstPacketBoundaryMatches(after, nextAfter, clocks.candidateBase(), clocks.tolerance());
+        }
+        return samePacketDuration(before, after, clocks.sourceBase(), clocks.candidateBase(), clocks.tolerance());
+    }
+
+    private static boolean matchesRemainingPackets(ProbeRows originals, ProbeRows conversions, Row before, Row after,
+                                                   Clocks clocks, boolean verifyAacCopy)
+            throws IOException, InterruptedException {
+        while (before != null && after != null) {
+            if (!samePacket(before, after, clocks)
+                    || (verifyAacCopy && (durationMissing(before) || durationMissing(after)))
+                    || !samePacketDuration(before, after, clocks.sourceBase(), clocks.candidateBase(), clocks.tolerance())) {
+                return false;
+            }
+            before = originals.next();
+            after = conversions.next();
+        }
+        return before == null && after == null;
+    }
+
+    private static boolean matchesPixelPackets(Path originalReport, Path convertedReport, Clocks clocks)
+            throws IOException, InterruptedException {
+        try (var originals = new ProbeRows(originalReport, "packet");
+             var conversions = new ProbeRows(convertedReport, "packet")) {
+            Row before = originals.next();
+            Row after = conversions.next();
+            if (before == null) {
+                return false;
+            }
+            boolean first = true;
+            while (before != null && after != null) {
+                Row next = originals.next();
+                if (!samePacket(before, after, clocks) || !coversPixelPacket(before, next, clocks.sourceBase())
+                        || !validPixelCandidateDuration(after, first && next != null)) {
+                    return false;
+                }
+                before = next;
+                after = conversions.next();
+                first = false;
+            }
+            return before == null && after == null;
+        }
+    }
+
+    private static boolean validPixelCandidateDuration(Row packet, boolean mayBeMissing) throws IOException {
+        return (mayBeMissing && durationMissing(packet)) || packet.number("duration") > 0;
+    }
+
+    private static boolean coversPixelPacket(Row frame, Row next, BigDecimal base) throws IOException {
+        var duration = time(positiveDuration(frame), base);
+        if (next == null) {
+            return true;
+        }
+        // MP4 stores the distance to the next packet, including capture pauses. Matroska stores the
+        // packet timestamps separately from AAC's decoded sample count. Check both kinds of evidence.
+        var interval = time(Math.subtractExact(next.number("pts"), frame.number("pts")), base);
+        return interval.signum() > 0 && close(duration, interval, tolerance(base));
     }
 
     private static boolean samePacket(Row before, Row after, Clocks clocks) throws IOException {

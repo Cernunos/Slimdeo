@@ -13,11 +13,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MettSampleDescriptionTest {
     private static final String META = "application/meta";
     private static final String IMAGE = "application/microvideo-image-meta";
+    private static final String HIGHRES = "application/motionphoto-highres";
+    private static final String STREAM = "application/microvideo-meta-stream";
 
     @TempDir
     Path directory;
@@ -50,10 +54,36 @@ class MettSampleDescriptionTest {
         var androidMeta = read(android(META, META));
         var androidImage = read(android(IMAGE, IMAGE));
 
-        MettSampleDescription.requireQualifiedPair(List.of(isoImage, isoMeta));
-        MettSampleDescription.requireQualifiedPair(List.of(androidMeta, androidImage));
-        assertThrows(IOException.class, () -> MettSampleDescription.requireQualifiedPair(List.of(isoMeta, androidImage)));
-        assertThrows(IOException.class, () -> MettSampleDescription.requireQualifiedPair(List.of(isoMeta, isoMeta)));
+        var profile = TimedMetadataProfile.PIXEL_METT;
+        MettSampleDescription.requireQualifiedLayout(List.of(isoImage, isoMeta), profile);
+        MettSampleDescription.requireQualifiedLayout(List.of(androidMeta, androidImage), profile);
+        assertThrows(IOException.class,
+                () -> MettSampleDescription.requireQualifiedLayout(List.of(isoMeta, androidImage), profile));
+        assertThrows(IOException.class,
+                () -> MettSampleDescription.requireQualifiedLayout(List.of(isoMeta, isoMeta), profile));
+    }
+
+    @Test
+    void requiresTheDistinctAndroidMotionPhotoDescriptions() throws IOException {
+        var highres = read(android(HIGHRES, HIGHRES));
+        var stream = read(android(STREAM, STREAM));
+        var image = read(android(IMAGE, IMAGE));
+        var legacyMeta = read(android(META, META));
+        var isoHighres = read(iso(HIGHRES, "", 1));
+        var profile = TimedMetadataProfile.PIXEL_MOTION_PHOTO;
+
+        MettSampleDescription.requireQualifiedLayout(List.of(stream, image, highres), profile);
+        assertThrows(IOException.class,
+                () -> MettSampleDescription.requireQualifiedLayout(List.of(stream, legacyMeta, highres), profile));
+        assertThrows(IOException.class,
+                () -> MettSampleDescription.requireQualifiedLayout(List.of(stream, image, isoHighres), profile));
+        assertThrows(IOException.class,
+                () -> MettSampleDescription.requireQualifiedLayout(List.of(stream, stream, image), profile));
+        assertThrows(IOException.class, () -> MettSampleDescription.requireQualifiedLayout(List.of(stream, image, highres),
+                TimedMetadataProfile.PIXEL_METT));
+        assertTrue(image.isPunctual());
+        assertFalse(highres.isPunctual());
+        assertFalse(stream.isPunctual());
     }
 
     private MettSampleDescription read(byte[] payload) throws IOException {

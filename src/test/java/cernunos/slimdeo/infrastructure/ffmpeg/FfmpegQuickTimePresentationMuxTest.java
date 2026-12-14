@@ -16,14 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class FfmpegQuickTimeDisplayMuxTest {
+class FfmpegQuickTimePresentationMuxTest {
     @Test
     void refusesToRemuxTheOriginalThroughAHardLink(@TempDir Path directory) throws Exception {
         String original = "Source to preserve";
         Path source = Files.writeString(directory.resolve("original.mp4"), original);
         Path destination = directory.resolve("candidate.mkv");
 
-        assertThrows(IOException.class, () -> FfmpegQuickTimeDisplayMux.encode(source, destination, AudioMode.AUTO,
+        assertThrows(IOException.class, () -> FfmpegQuickTimePresentationMux.encode(source, destination, AudioMode.AUTO,
                 Duration.ofSeconds(1), Optional.empty(), intermediate -> Files.createLink(intermediate, source)));
 
         assertEquals(original, Files.readString(source));

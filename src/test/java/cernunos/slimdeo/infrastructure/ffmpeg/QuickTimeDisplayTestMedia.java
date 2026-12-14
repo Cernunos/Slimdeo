@@ -7,18 +7,14 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
-import java.util.zip.GZIPInputStream;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 import static cernunos.slimdeo.infrastructure.ffmpeg.TimedMetadataTestMedia.indexOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class QuickTimeDisplayTestMedia {
@@ -39,14 +35,7 @@ final class QuickTimeDisplayTestMedia {
     }
 
     Path source(String name, String resource) throws IOException {
-        Path output = directory.resolve(name);
-        try (var fixture = getClass().getResourceAsStream("/media/" + resource)) {
-            assertNotNull(fixture);
-            try (var input = new GZIPInputStream(Base64.getMimeDecoder().wrap(fixture))) {
-                Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING);
-            }
-        }
-        return output;
+        return media.source(resource, name);
     }
 
     void assertGeometryAndTimestamps(Path source, Path candidate) throws Exception {
@@ -86,7 +75,7 @@ final class QuickTimeDisplayTestMedia {
                 "-c:v", "rawvideo", "-f", "framemd5", "-");
     }
 
-    private void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack, int frameCount)
+    void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack, int frameCount)
             throws Exception {
         var before = frames(source, FfmpegTimestamps.timeBase(inputTrack));
         var after = frames(candidate, FfmpegTimestamps.timeBase(outputTrack));

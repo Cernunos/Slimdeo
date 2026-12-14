@@ -3,6 +3,7 @@
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -12,12 +13,15 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
@@ -91,6 +95,59 @@ class PixelTimedMetadataIntegrationTest {
         assertEquals(PublicationDecision.ELIGIBLE, PublicationPolicy.assess(QualityTarget.VMAF_95, evidence));
         assertEquals(Coverage.FULL_FILE, evidence.measurement().orElseThrow().coverage());
         assertEquals(30, evidence.measurement().orElseThrow().frameCount().orElseThrow());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pixelPortraits")
+    void publishesPixelWithItsCompleteRotatedPictureAudioAndTimedData(String fixture, List<String> terminalPayloads)
+            throws Exception {
+        Path source = media.source(fixture + ".mp4.gz.b64", "portrait.mp4");
+        Path destination = directory.resolve("portrait-av1.mkv");
+        byte[] sourceDigest = sha256(source);
+        var converter = media.converter();
+        var estimate = converter.analyze(source, Files.size(source), TARGET, AudioMode.AUTO, converter.validateTools());
+        assertTrue(estimate.reachesSampleTarget(), estimate::toString);
+
+        var result = converter.convert(source, destination, TARGET, AudioMode.AUTO, ignored -> { });
+
+        assertTrue(result.published(), result::toString);
+        assertEquals(Optional.of("aac"), result.outputAudioCodec());
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(TARGET)) >= 0);
+        assertTrue(Files.size(destination) < Files.size(source));
+        assertEquals(media.audioHash(source), media.audioHash(destination));
+        var original = FfmpegTrackLayout.read(source, directory, false).video();
+        var converted = FfmpegTrackLayout.read(destination, directory, true).video();
+        assertEquals(original.field("width"), converted.field("height"));
+        assertEquals(original.field("height"), converted.field("width"));
+        assertEquals("pc", converted.field("color_range"));
+        assertTrue(converted.sideData().isEmpty());
+        var presentation = new QuickTimeDisplayTestMedia(directory);
+        presentation.assertTimestamps(source, original, destination, converted, 30);
+        var independent = presentation.vmaf(source, destination, 30);
+        assertTrue(independent.compareTo(BigDecimal.valueOf(TARGET)) >= 0, independent::toString);
+        try (var archive = media.readArchive(destination)) {
+            media.assertArchive(source, archive, ORIGINAL_MOOV);
+            assertTerminalMetadataPresent(source, archive, terminalPayloads);
+        }
+        assertArrayEquals(sourceDigest, sha256(source));
+    }
+
+    private static Stream<Arguments> pixelPortraits() {
+        return Stream.of(Arguments.of("pixel-portrait", List.of("{\"marker\":\"R4-0\"}")),
+                Arguments.of("pixel-motion-photo", List.of("fixture:last-highres", "fixture:stream-29", "fixture:image")));
+    }
+
+    private static void assertTerminalMetadataPresent(Path source, ZipFile archive, List<String> expected)
+            throws IOException {
+        byte[] original = Files.readAllBytes(source);
+        var entries = archive.stream().filter(entry -> entry.getName().startsWith("data-tracks-raw/")).toList();
+        assertEquals(expected.size(), entries.size());
+        for (String token : expected) {
+            int offset = indexOf(original, token, 0);
+            var entry = entries.stream().filter(item -> item.getName().endsWith("-offset-" + offset + ".bin"))
+                    .findFirst().orElseThrow();
+            assertArrayEquals(token.getBytes(StandardCharsets.US_ASCII), read(archive, entry.getName()));
+        }
     }
 
     @Test

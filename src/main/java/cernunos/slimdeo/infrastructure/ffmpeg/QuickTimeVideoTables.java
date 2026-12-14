@@ -33,11 +33,19 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
 
     record Composition(long shift, long minimumOffset, long maximumOffset, long start, long end) { }
 
+    enum Profile {
+        QUICKTIME, ROTATED_MP4, PIXEL_MP4, PIXEL_MOTION_PHOTO;
+
+        boolean pixel() {
+            return this == PIXEL_MP4 || this == PIXEL_MOTION_PHOTO;
+        }
+    }
+
     private enum Timing { CONSTANT, VARIABLE, FRACTIONAL }
 
     private record MediaClock(long timescale, long duration) { }
 
-    static Optional<QuickTimeVideoTables> read(Path source, boolean rotatedMp4) throws IOException, InterruptedException {
+    static Optional<QuickTimeVideoTables> read(Path source, Profile profile) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var top = boxes(file, 0, file.length());
             var movieBox = required(top, "moov");
@@ -48,7 +56,7 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
             if (optional(top, "moof").isPresent() || optional(movie, "mvex").isPresent()) {
                 throw invalid("A fragmented QuickTime movie does not qualify for variable video timing.");
             }
-            return readTrack(file, movie, videoTrack(file, movie), rotatedMp4);
+            return readTrack(file, movie, videoTrack(file, movie), profile);
         } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = invalid("The QuickTime video timing table is truncated or invalid.");
             refusal.initCause(failure);
@@ -57,25 +65,28 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
     }
 
     private static Optional<QuickTimeVideoTables> readTrack(RandomAccessFile file, List<Box> movie, List<Box> track,
-                                                          boolean rotatedMp4)
+                                                          Profile profile)
             throws IOException, InterruptedException {
         var media = children(file, required(track, "mdia"));
         var information = children(file, required(media, "minf"));
         var samples = children(file, required(information, "stbl"));
-        if (rotatedMp4) {
+        if (profile == Profile.ROTATED_MP4) {
             requireUneditedPresentation(track, samples);
         }
         var decoding = required(samples, "stts");
         var timing = timing(file, decoding);
-        if (timing == Timing.CONSTANT) {
+        if (timing == Timing.CONSTANT && !profile.pixel()) {
             return Optional.empty();
+        }
+        if (profile.pixel()) {
+            requireUneditedPresentation(track, samples);
         }
         var clock = clock(file, required(media, "mdhd"));
         if (timing == Timing.FRACTIONAL && clock.timescale() != QuickTimeFractionalCadence.CLOCK) {
             return Optional.empty();
         }
         int count = sampleCount(file, required(samples, "stsz"));
-        var durations = decodeIntervals(file, decoding, count);
+        var durations = decodeIntervals(file, decoding, count, profile == Profile.PIXEL_MOTION_PHOTO);
         var fractionalPhase = timing == Timing.FRACTIONAL ? QuickTimeFractionalCadence.decodePhase(durations)
                 : Optional.<QuickTimeFractionalCadence.Phase>empty();
         if (timing == Timing.FRACTIONAL && fractionalPhase.isEmpty()) {
@@ -92,10 +103,10 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
 
     private static void requireUneditedPresentation(List<Box> track, List<Box> samples) throws UnsupportedSourceException {
         if (optional(track, "edts").isPresent()) {
-            throw refusal(QUICKTIME_VIDEO_TIMELINE_EDIT, "The rotated MP4 must play the complete video without an edit list.");
+            throw refusal(QUICKTIME_VIDEO_TIMELINE_EDIT, "The qualified MP4 must play the complete video without an edit list.");
         }
         if (optional(samples, "ctts").isPresent() || optional(samples, "cslg").isPresent()) {
-            throw invalid("The rotated MP4 must present video samples in decode order.");
+            throw invalid("The qualified MP4 must present video samples in decode order.");
         }
     }
 
@@ -169,12 +180,12 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         return (int) count;
     }
 
-    private static long[] decodeIntervals(RandomAccessFile file, Box box, int count)
+    private static long[] decodeIntervals(RandomAccessFile file, Box box, int count, boolean terminalStill)
             throws IOException, InterruptedException {
         requireVersionZero(file, box);
         var result = expand(file, box, count, QUICKTIME_VIDEO_TIMELINE_DURATION, false);
-        for (long delta : result) {
-            if (delta <= 0) {
+        for (int index = 0; index < result.length; index++) {
+            if (result[index] == 0 && !(terminalStill && index == result.length - 1 && index > 0)) {
                 throw refusal(QUICKTIME_VIDEO_TIMELINE_DURATION, "A video sample has no positive decode duration.");
             }
         }

@@ -32,8 +32,7 @@ final class FfmpegFrameTiming {
     static Observed inspect(Path source, Path frameReport, Tracks tracks, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
         try {
-            var quickTimeTimeline = display.isPresent() ? QuickTimeVideoTimeline.inspect(source, display.orElseThrow())
-                    : Optional.<QuickTimeVideoTimeline>empty();
+            var quickTimeTimeline = QuickTimeVideoTimeline.inspect(source, tracks, display);
             return quickTimeTimeline.isPresent() ? inspectQuickTime(frameReport, tracks, display, quickTimeTimeline.orElseThrow())
                     : inspectConstant(frameReport, tracks, display);
         } catch (IOException failure) {
@@ -98,8 +97,10 @@ final class FfmpegFrameTiming {
         }
         BigDecimal clock = timeBase(video);
         long endTicks = terminal.pts() + terminal.duration();
-        if (rotatedMp4 && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
-            throw mismatch("The rotated MP4 decoder reports a different duration or frame count than its sample table.");
+        if (timeline.declaredStreamDuration().isPresent()
+                && (video.number("duration_ts") != timeline.declaredStreamDuration().orElseThrow()
+                    || video.number("nb_frames") != expected.size())) {
+            throw mismatch("The MP4 decoder reports a different duration or frame count than its sample table.");
         }
         var end = time(endTicks, clock);
         return new Observed(time(timeline.origin(), clock), duration(end), expected.size(), Optional.of(timeline));
@@ -200,7 +201,13 @@ final class FfmpegFrameTiming {
 
     static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
                                        BigDecimal tolerance) {
-        return actual.filter(span -> span.matches(expected, tolerance)
+        return matchesCandidateSpan(actual, expected, previous, tolerance, false);
+    }
+
+    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
+                                       BigDecimal tolerance, boolean endVerifiedByNextFrame) {
+        return actual.filter(span -> (endVerifiedByNextFrame ? close(span.start(), expected.start(), tolerance)
+                    : span.matches(expected, tolerance))
                 && previous.map(frame -> frame.joins(span, tolerance)).orElse(true)).isPresent();
     }
 

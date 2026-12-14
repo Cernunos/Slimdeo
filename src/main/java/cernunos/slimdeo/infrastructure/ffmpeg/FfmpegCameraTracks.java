@@ -45,7 +45,12 @@ public final class FfmpegCameraTracks {
     }
 
     record Metadata(List<Row> tracks, Optional<String> timecode, Map<String, String> videoTags,
-                    Map<String, String> containerTags) {
+                    Map<String, String> containerTags, boolean hasZeroDurationPixelSamples) {
+        Metadata(List<Row> tracks, Optional<String> timecode, Map<String, String> videoTags,
+                 Map<String, String> containerTags) {
+            this(tracks, timecode, videoTags, containerTags, false);
+        }
+
         boolean needsArchive(boolean lutApplied) {
             return lutApplied || !tracks.isEmpty();
         }
@@ -81,6 +86,11 @@ public final class FfmpegCameraTracks {
     }
 
     static Metadata metadata(Row video, Row container, List<Row> tracks) throws UnsupportedSourceException {
+        return metadata(video, container, tracks, false);
+    }
+
+    private static Metadata metadata(Row video, Row container, List<Row> tracks, boolean hasZeroDurationPixelSamples)
+            throws UnsupportedSourceException {
         var timecode = tag(video, "timecode");
         var timecodeTracks = tracks.stream().filter(row -> "tmcd".equals(row.field("codec_tag_string"))).toList();
         if (timecodeTracks.size() > 1) {
@@ -102,21 +112,24 @@ public final class FfmpegCameraTracks {
                 timecode = Optional.of(cameraLabels.getFirst());
             }
         }
-        return new Metadata(List.copyOf(tracks), timecode, captureTags(video), captureTags(container));
+        return new Metadata(List.copyOf(tracks), timecode, captureTags(video), captureTags(container),
+                hasZeroDurationPixelSamples);
     }
 
     static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks, Optional<Row> audio)
             throws IOException, InterruptedException {
         var tags = dataTags(tracks);
         var timedProfile = TimedMetadataProfile.detect(tags);
+        boolean hasZeroDurationPixelSamples = false;
         if (timedProfile.isPresent()) {
             var profile = timedProfile.orElseThrow();
             if (!profile.matches(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags)) {
                 throw profile.unsupportedLayout();
             }
-            QuickTimeTimedMetadata.read(source, profile);
+            hasZeroDurationPixelSamples = !QuickTimeTimedMetadata.read(source, profile).terminalSamples().isEmpty();
         }
-        return withSonyCaptureTags(metadata(video, container, tracks), sonyMetadata(source, tracks));
+        return withSonyCaptureTags(metadata(video, container, tracks, hasZeroDurationPixelSamples),
+                sonyMetadata(source, tracks));
     }
 
     private static List<String> dataTags(List<Row> tracks) {
@@ -146,7 +159,8 @@ public final class FfmpegCameraTracks {
         }
         var tags = new HashMap<>(metadata.containerTags());
         sony.orElseThrow().captureTags().forEach(tags::putIfAbsent);
-        return new Metadata(metadata.tracks(), metadata.timecode(), metadata.videoTags(), Map.copyOf(tags));
+        return new Metadata(metadata.tracks(), metadata.timecode(), metadata.videoTags(), Map.copyOf(tags),
+                metadata.hasZeroDurationPixelSamples());
     }
 
     static List<Path> addOutputOptions(List<String> command, Path source, Path directory, boolean lutApplied)

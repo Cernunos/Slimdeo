@@ -1,12 +1,61 @@
-# Qualification du MP4 HEVC à deux pistes `mett`
+# Qualification des MP4 Pixel avec pistes `mett`
 
-## Point de départ
+## Extension aux MP4 filmés
+
+La version de la PR #53 sert de référence pour cet incrément. Avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95, le rapport de référence indique neuf refus avant l’encodage pour le motif `UNSUPPORTED_SOURCE_ADDITIONAL_TRACK`. Le premier rejeu a reproduit les huit refus des originaux disponibles. Le neuvième original, un HEVC en portrait, a rejoint la campagne finale. Les fichiers d’origine et leurs identifiants restent hors du dépôt. [PR #53](https://github.com/Cernunos/Slimdeo/pull/53)
+
+| Groupe observé | Témoins disponibles | Profil visé par l’extension |
+| --- | ---: | --- |
+| MP4 HEVC en paysage | 3 | HEVC `hvc1`, SDR BT.709 pleine plage, 4:2:0 sur 8 bits, AAC LC stéréo à 48 kHz. Une piste `application/meta` et une piste `application/microvideo-image-meta`. |
+| MP4 HEVC en portrait | 4 | Même profil, avec pixels carrés et matrice orthogonale exacte de −90° sans translation. Le MKV porte la rotation dans les pixels. |
+| MP4 H.264 issu de Motion Photo | 2 | H.264 High `avc1`, SDR BT.709 pleine plage, 4:2:0 sur 8 bits, AAC LC stéréo à 48 kHz. Trois MIME Android distincts `application/motionphoto-highres`, `application/microvideo-meta-stream` et `application/microvideo-image-meta`. Les témoins font 1 024 × 768 avant la rotation de −90°. |
+
+Dans les sept HEVC filmés, `stts` déclare un seul échantillon de durée nulle pour `application/microvideo-image-meta`. Les tables du MP4 le référencent dans `mdat`, avec des octets présents. FFprobe 8.1.4 l’omet de ses listes de paquets, même sans les éditions du conteneur. Les deux MP4 H.264 contiennent aussi des échantillons terminaux de durée nulle dans d’autres pistes `mett`.
+
+La lecture directe exige que la durée nulle appartienne au dernier échantillon, que la somme des durées précédentes corresponde à la durée déclarée et que les tables placent tous les octets concernés dans `mdat`. Elle exige une piste sans liste d’édition ni décalage entre décodage et présentation. L’archive ZIP conserve les octets du `moov` et place l’échantillon dans `data-tracks-raw/track-{id}-offset-{position}.bin`. Si FFprobe restitue cet échantillon avec une durée déduite, l’identité, l’horloge, l’heure et l’empreinte sont comparées aux tables et octets d’origine. La durée brute reste dans `stts`.
+
+Les neuf sources ont une chronologie vidéo à pas variable. Sur les deux H.264, la dernière image est présente à la fin déclarée de la piste et son intervalle brut est nul. FFprobe expose cette image avec une durée de présentation positive. La recette vérifie que le MKV présente bien toutes les images, tandis que l’archive conserve les tables d’origine. Pour chaque image intermédiaire, l’intervalle entre deux débuts successifs doit correspondre à celui de la source. La durée du bloc MKV doit également rejoindre le début suivant. Ces comparaisons tolèrent au plus 1 ms. Pour la dernière image, le début, la durée et la fin sont vérifiés directement avec la même tolérance. Pour le portrait, les boîtes de la vidéo et du film corroborent la matrice. La géométrie finale et la comparaison de qualité se réfèrent à l’image orientée à la lecture.
+
+Le mode **Audio automatique** conserve les paquets AAC des profils Pixel qualifiés avec échantillons `mett` de durée nulle. Cette copie conserve les intervalles de l’horloge audio observés sur ces fichiers. La preuve compare les paquets, leur calage relatif à l’image et l’intégralité du PCM décodé.
+
+La recette Pixel propose des réglages AV1 plus compressés aux sources qui conservent une marge de qualité. Le calcul de VMAF intégral, les contrôles de conservation et l’exigence d’une sortie strictement plus petite s’appliquent à chaque résultat. Sur un portrait HEVC de 3,83 s, le CRF 38 atteint 99,91 points mais augmente la taille. Le CRF 46 est admissible à 95,37 points avec un gain de 24,44 %. Le CRF 52 perd trop de qualité sur la même source avec 83,47 points.
+
+### Recette de l’extension
+
+1. Rejouer le même lot sur la référence #53 puis sur le candidat avec les réglages ci-dessus et deux dossiers de sortie distincts.
+2. Comparer les états, les motifs, le VMAF intégral, le gain de taille et les empreintes des fichiers protégés. Distinguer une source reconnue et un résultat qui satisfait les conditions de publication.
+3. Vérifier séparément le nombre d’images, les débuts, durées et fins de présentation, la géométrie, la plage vidéo et le PCM décodé. Comparer les échantillons `mett`, y compris ceux que FFprobe omet, à leurs emplacements dans `mdat`. Exercer le rejet des descriptions non qualifiées et des tables incohérentes avec les mires de régression.
+4. Reporter les résultats agrégés par profil, la version des outils et le système testé. Garder les sorties, journaux nominatifs et empreintes des médias d’origine en local.
+
+Le banc utilise Java 25 et les outils vidéo qualifiés. Les tests d’intégration couvrent les deux profils portrait avec des mires synthétiques, qui incluent des échantillons de durée nulle et un audio AAC à intervalles variables. Le dossier du corpus doit contenir les seuls témoins à mesurer et les dossiers de sortie doivent être nouveaux. [Fixtures des tests Maven](../src/test/resources/media/README.md)
+
+```bash
+./mvnw verify -Dmedia.integration=true -Dav1.integration=true
+java -Dslimdeo.media.dir="$SLIMDEO_MEDIA" --class-path target/classes \
+  tools/MeasureTimedMovProfiles.java "$CORPUS_PIXEL" "$SORTIES_PIXEL" .mp4 > "$MESURES_PIXEL"
+```
+
+### Mesures sur les neuf originaux
+
+Sous Linux avec FFmpeg et FFprobe 8.1.4, les neuf sources produisent un MKV avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95. Le lot passe de 361 281 296 à 102 451 053 octets, soit **71,64 % de gain**. Les originaux restent identiques.
+
+| Profil | Sorties enregistrées | VMAF intégral | Gain sur la taille cumulée |
+| --- | ---: | ---: | ---: |
+| HEVC paysage | 3/3 | 95,37–96,59 | 73,14 % |
+| HEVC portrait | 4/4 | 95,37–96,76 | 60,99 % |
+| H.264 Motion Photo | 2/2 | 95,33–98,14 | 42,79 % |
+
+Un second contrôle des MKV par décodage et lecture directe des fichiers compare 4 371 images et vérifie leur chronologie à 1 ms près. Les paquets AAC et le PCM décodé concordent avec les sources. Les archives jointes contiennent les `moov` octet pour octet et les 4 383 échantillons des pistes `mett`, dont 12 de durée nulle. La vérification compare les données, positions et horodatages aux tables du MP4 d’origine. Pour les six portraits, les pixels décodés correspondent mieux à l’orientation attendue qu’à son opposée dans la comparaison SSIM.
+
+## Qualification initiale du HEVC à deux pistes
+
+### Point de départ
 
 La [PR #43](https://github.com/Cernunos/Slimdeo/pull/43) est intégrée à `main` à `4829960433bc0172882173862ad8f31b4e44381f`. Dans le lot filmé, l’inspection du MP4 Pixel affiche une vidéo HEVC `hvc1`, 1 920 × 1 080, BT.709 pleine plage, AAC `mp4a` stéréo à 48 kHz et deux pistes `mett`, dont une avant la vidéo dans la liste des flux. Le fichier d’origine est resté sur le poste de son propriétaire.
 
 La référence de #43 publie une mire HEVC pleine plage avec AAC stéréo. Les mêmes flux sont refusés dès l’ajout de deux pistes `mett`. FFprobe restitue leurs paquets, mais son rapport testé est identique octet pour octet après remplacement du seul MIME d’une description `mett` par un autre de même longueur. Ce constat impose de vérifier la description binaire en plus des données de chaque paquet. [Triage du lot filmé](qualification-quicktime-mebx.md) · [Registre MP4RA](https://mp4ra.org/registered-types/codecs)
 
-## Profil et motifs de refus
+### Profil et motifs de refus
 
 Dans l’aperçu habituel, ajouter le MP4, conserver **Audio automatique** et **Rendu d’origine**, puis lancer **Analyser**. Le profil de réserve exerce HEVC `hvc1` SDR BT.709 pleine plage en 4:2:0 sur 8 bits, à cadence constante, AAC LC stéréo à 48 kHz et exactement deux pistes `mett`. La recette audio automatique produit du FLAC stéréo et contrôle les échantillons décodés et la synchronisation.
 
@@ -23,7 +72,7 @@ Le MP4 non fragmenté doit déclarer une piste `application/meta` et une piste `
 
 La disposition Android à deux chaînes est documentée par le code Android à partir de l’API 29. La forme ISO distingue une valeur vide d’une déclaration d’encodage. La recette conserve les octets propres à la forme qu’elle reçoit. [Écriture Android MPEG4Writer](https://android.googlesource.com/platform/frameworks/av/+/49509200dca7c4a2137f7a0034b6880fad97804e/media/libstagefright/MPEG4Writer.cpp#4105) · [Lecture Android MPEG4Extractor](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/module/extractors/mp4/MPEG4Extractor.cpp#1773)
 
-## Preuve dans le MKV
+### Preuve dans le MKV
 
 La pièce jointe `slimdeo-camera-data.zip` conserve `source-mp4-moov.mp4box` octet pour octet, y compris les deux descriptions `mett`, les horloges et les références. `data-tracks.xml` contient les octets des paquets, leurs positions, PTS, DTS, durées et empreintes sur la chronologie de présentation. `data-tracks-unedited.xml` consigne les paquets et empreintes avant les éditions. Les rapports doivent couvrir l’inventaire déclaré et correspondre par piste, position, durée et empreinte. Les tables `stco` ou `co64` bornent les descriptions de blocs et les positions relevées par FFprobe doivent rester dans les blocs du fichier source.
 
@@ -33,7 +82,7 @@ Les limites du conteneur, des descriptions et de l’inventaire précèdent l’
 
 Une sortie admissible conserve les pistes attendues et passe le décodage intégral, le VMAF demandé, le gain strict et la revalidation lors de la publication. La qualité sur extraits sert à orienter l’analyse. L’estimation de taille du MKV est hors périmètre de cette recette avec métadonnées.
 
-## Réserve et résultats
+### Réserve et résultats
 
 Le générateur produit trois clips de mise au point et quatorze clips de réserve distincts, chacun décliné avec les deux dispositions. La réserve couvre 320 × 240 à 1 920 × 1 080, 24 à 30 images/s (dont 30 000/1 001), des clips de 1,4 à 3,7 s et plusieurs niveaux de mouvement et de détail. Sept cas par disposition placent une piste `mett` avant la vidéo dans l’ordre des flux. Quatre sources de la réserve Android ont des offsets `co64` pour les pistes de données. Le manifeste SHA-256 est `a2e1da3316801284f8387c5f0cae66a54eefd5288de3748edce1b032e1ef487e`.
 
@@ -57,7 +106,7 @@ La vérification indépendante des 24 sorties a décodé intégralement 735 imag
 
 Les cas limites, produits séparément, exercent les refus de MIME inconnu, d’ancienne déclaration Android et de gain insuffisant. Les tests intégrés exercent également deux MIME différents dans une même entrée Android, un encodage ISO non vide, des pistes manquantes ou surnuméraires, une édition qui masque un paquet, la troncature, l’annulation de la vérification et le refus à taille égale. La recette couvre les échantillons à durée positive. Un MP4 extrait de la Motion Photo publique Pixel 8a d’Immich exerce un voisin filmé avec deux pistes vidéo, deux autres MIME `mett` et des durées terminales nulles. Il reste refusé au contrôle des pistes vidéo. Sur ce témoin, FFprobe 8.1.4 omet le paquet de la piste à un seul échantillon de durée nulle, même avant édition. [Témoin public Pixel 8a](https://github.com/immich-app/test-assets/blob/ec56cc6c1d76c45bc9615dc6ea232470a2b0a3a1/formats/motionphoto/pixel-8a.jpg)
 
-## Reproduction et clavier
+### Reproduction et clavier
 
 Générer le corpus avec FFmpeg 7.1.6 `libx265`, puis utiliser Java 25 et le couple FFmpeg 8.1.4 embarqué du DEB qualifié de la PR #40 pour les mesures et la preuve. Pour la référence, lancer le même outil Java avec les classes du `main` intégrant la PR #43, en choisissant un dossier de sorties distinct.
 

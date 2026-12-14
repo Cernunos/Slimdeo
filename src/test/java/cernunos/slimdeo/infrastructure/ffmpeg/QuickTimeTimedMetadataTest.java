@@ -2,18 +2,24 @@
 
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -111,6 +117,99 @@ class QuickTimeTimedMetadataTest {
         assertEquals("mett", failure.detectedTrack().orElseThrow().tag());
         assertTrue(failure.getMessage().contains("media timescale"), failure::getMessage);
     }
+
+    @Test
+    void archivesTheOriginalBytesOfAnInstantaneousImageSample() throws Exception {
+        var fixture = punctualImageSample();
+        var metadata = QuickTimeTimedMetadata.read(fixture.movie(), TimedMetadataProfile.PIXEL_METT);
+        var sample = metadata.terminalSamples().get(4L);
+        int length = fixture.bytes().getInt(fixture.sizes() + 16);
+        int offset = fixture.bytes().getInt(fixture.offsets() + 12);
+        assertEquals(1L, metadata.sampleCounts().get(4L));
+        assertEquals(0, sample.tick());
+        assertEquals(length, sample.size());
+        assertEquals(offset, sample.offset());
+
+        var archive = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(archive)) {
+            metadata.addTo(zip);
+        }
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(archive.toByteArray()))) {
+            assertEquals(QuickTimeTimedMetadata.MP4_ARCHIVE_ENTRY, zip.getNextEntry().getName());
+            assertEquals("data-tracks-raw/track-4-offset-" + offset + ".bin", zip.getNextEntry().getName());
+            assertArrayEquals(Arrays.copyOfRange(fixture.bytes().array(), offset, offset + length), zip.readAllBytes());
+        }
+    }
+
+    @Test
+    void refusesAnInstantaneousSamplePointingOutsideMediaData() throws Exception {
+        var fixture = punctualImageSample();
+        fixture.bytes().putInt(fixture.offsets() + 12, 0);
+        Files.write(fixture.movie(), fixture.bytes().array());
+
+        var failure = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeTimedMetadata.read(fixture.movie(), TimedMetadataProfile.PIXEL_METT));
+        assertTrue(failure.getMessage().contains("outside its local media data"), failure::getMessage);
+    }
+
+    @Test
+    void acceptsAnUnknownMediaHeaderDurationForOrdinaryPositiveSamples() throws Exception {
+        Path movie = new TimedMetadataTestMedia(directory).source("pixel-dual-mett-android.mp4.b64", "unknown-duration.mp4");
+        byte[] source = Files.readAllBytes(movie);
+        var tags = tags(source);
+        int description = tags.lastIndexOf("mett");
+        int media = tags.lastIndexOf("mdia", description) - Integer.BYTES;
+        int track = tags.lastIndexOf("trak", media) - Integer.BYTES;
+        int movieBox = tags.lastIndexOf("moov", track) - Integer.BYTES;
+        int header = tags.lastIndexOf("mdhd", description) - Integer.BYTES;
+        var original = ByteBuffer.wrap(source);
+        var updated = ByteBuffer.allocate(source.length + 12);
+        // The metadata tables follow mdat in this fixture, so the existing chunk offsets remain valid.
+        updated.put(source, 0, header).putInt(original.getInt(header) + 12).putInt(IsoMediaBoxes.type("mdhd"))
+                .putInt(0x01000000).putLong(Integer.toUnsignedLong(original.getInt(header + 12)))
+                .putLong(Integer.toUnsignedLong(original.getInt(header + 16))).putInt(original.getInt(header + 20))
+                .putLong(-1L).put(source, header + 28, source.length - header - 28);
+        for (int box : new int[]{media, track, movieBox}) {
+            updated.putInt(box, original.getInt(box) + 12);
+        }
+        Files.write(movie, updated.array());
+
+        var metadata = QuickTimeTimedMetadata.read(movie, TimedMetadataProfile.PIXEL_METT);
+        assertEquals(Map.of(3L, 3L, 4L, 3L), metadata.sampleCounts());
+        assertTrue(metadata.terminalSamples().isEmpty());
+    }
+
+    private InstantaneousFixture punctualImageSample() throws IOException {
+        Path movie = new TimedMetadataTestMedia(directory).source("pixel-dual-mett-android.mp4.b64", "punctual.mp4");
+        byte[] source = Files.readAllBytes(movie);
+        var bytes = ByteBuffer.wrap(source);
+        var tags = tags(source);
+        int description = tags.lastIndexOf("mett");
+        int edits = tags.lastIndexOf("edts", description);
+        bytes.putInt(edits, IsoMediaBoxes.type("free"));
+        int header = tags.lastIndexOf("mdhd", description);
+        bytes.putInt(header + 20, 0);
+        int times = tags.indexOf("stts", description);
+        shortenTable(bytes, times, 24);
+        bytes.putInt(times + 8, 1).putInt(times + 12, 1).putInt(times + 16, 0);
+        int sizes = tags.indexOf("stsz", description);
+        shortenTable(bytes, sizes, 24);
+        bytes.putInt(sizes + 12, 1);
+        int mapping = tags.indexOf("stsc", description);
+        bytes.putInt(mapping + 16, 1);
+        int offsets = tags.indexOf("stco", description);
+        Files.write(movie, source);
+        return new InstantaneousFixture(movie, bytes, sizes, offsets);
+    }
+
+    private static void shortenTable(ByteBuffer buffer, int tag, int newLength) {
+        int start = tag - Integer.BYTES;
+        int oldLength = buffer.getInt(start);
+        buffer.putInt(start, newLength).putInt(start + newLength, oldLength - newLength)
+                .putInt(start + newLength + Integer.BYTES, IsoMediaBoxes.type("free"));
+    }
+
+    private record InstantaneousFixture(Path movie, ByteBuffer bytes, int sizes, int offsets) { }
 
     private void assertMettLayout(String resource, MettSampleDescription.Layout layout) throws Exception {
         Path movie = new TimedMetadataTestMedia(directory).source(resource, "metadata.mp4");

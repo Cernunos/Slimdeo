@@ -126,7 +126,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         if (tracks.audio().isPresent()) {
             Row audio = tracks.audio().orElseThrow();
-            FfmpegAudio.requireTranscodable(audio, FfmpegAudio.resolvedMode(requestedAudio, audio));
+            var sourceMode = FfmpegAudio.resolveForSource(requestedAudio, tracks.camera().hasZeroDurationPixelSamples());
+            FfmpegAudio.requireTranscodable(audio, FfmpegAudio.resolvedMode(sourceMode, audio));
         }
     }
 
@@ -219,7 +220,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (inspection.isPresent()) {
             return inspection.orElseThrow().quickTimeTimeline();
         }
-        return display.isPresent() ? FfmpegFrameTiming.inspect(source, report, tracks, display).quickTimeTimeline() : Optional.empty();
+        return display.isPresent() || tracks.camera().timedProfile().filter(TimedMetadataProfile::isPixel).isPresent()
+                ? FfmpegFrameTiming.inspect(source, report, tracks, display).quickTimeTimeline() : Optional.empty();
     }
 
     private static VmafScorer.Report measureVideo(Path source, Path candidate, Path directory, Row original,
@@ -241,15 +243,12 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static Optional<MediaCheck> failedAudioCheck(Path source, Path candidate, Path directory, Alignment alignment,
                                                         Tracks original, Tracks converted, AudioMode requestedAudio)
             throws IOException, InterruptedException {
-        if (original.audio().isEmpty()) {
-            return Optional.empty();
+        try {
+            return FfmpegAudio.failedVerification(source, candidate, directory, alignment.sourceOrigin(),
+                    alignment.candidateOrigin(), original, converted, requestedAudio, MEDIA_TIMEOUT);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
-        Row audio = original.audio().orElseThrow();
-        Row outputAudio = converted.audio().orElseThrow();
-        boolean verifyAacCopy = requestedAudio == AudioMode.COPY && (original.matroska() || original.mp4())
-                && FfmpegCopiedAudio.isStereoAac(audio);
-        return compareAudio(source, candidate, directory, alignment, audio, outputAudio, requestedAudio, verifyAacCopy)
-                ? Optional.empty() : Optional.of(verifyAacCopy ? MediaCheck.AUDIO_COPY : MediaCheck.TRACKS);
     }
 
     private static boolean cameraArchiveMatches(Path source, Path directory, FfmpegCameraTracks.Metadata camera,
@@ -360,6 +359,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 return new FrameMismatch(MediaCheck.TIMELINE);
             }
             Optional<FfmpegFrameTiming.PreviousFrame> previous = Optional.empty();
+            long terminalPts = timeline.frames().getLast().pts();
             for (var planned : timeline.frames()) {
                 Row before = originals.next();
                 if (before == null || after == null) {
@@ -371,7 +371,10 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 }
                 var expected = FfmpegFrameTiming.expectedSpan(planned, sourceClock);
                 var actual = FfmpegFrameTiming.candidateSpan(after, candidateOrigin, candidateClock);
-                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance)) {
+                // Pixel presentation intervals end at the next PTS. The block duration and the
+                // neighboring PTS may round independently. The final block still proves its own end.
+                boolean endVerifiedByNextFrame = source.camera().hasZeroDurationPixelSamples() && planned.pts() != terminalPts;
+                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame)) {
                     return new FrameMismatch(MediaCheck.TIMELINE);
                 }
                 previous = Optional.of(new FfmpegFrameTiming.PreviousFrame(actual.orElseThrow(), expected));
@@ -382,22 +385,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     : new FrameMismatch(MediaCheck.TIMELINE);
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
-        }
-    }
-
-    private static boolean compareAudio(Path source, Path candidate, Path directory, Alignment video,
-                                        Row original, Row converted, AudioMode requested, boolean verifyAacCopy)
-            throws IOException, InterruptedException {
-        var mode = FfmpegAudio.resolvedMode(requested, original);
-        try {
-            if (mode != AudioMode.COPY) {
-                return FfmpegAudio.compareTranscoded(source, candidate, directory, original, converted, mode,
-                        video.sourceOrigin(), video.candidateOrigin(), MEDIA_TIMEOUT);
-            }
-            return FfmpegCopiedAudio.matches(source, candidate, directory, original, converted,
-                    video.sourceOrigin(), video.candidateOrigin(), verifyAacCopy, MEDIA_TIMEOUT);
-        } catch (IOException failure) {
-            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
     }
 

@@ -54,7 +54,7 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
         if (display.isPresent()) {
             var geometry = display.orElseThrow();
             if (geometry.rotatedMp4()) {
-                QuickTimeDisplayBoxes.verifyRotatedMp4(source, geometry);
+                QuickTimeDisplayBoxes.verifyRotatedMp4(source, geometry, tracks.video().field("codec_tag_string"));
             } else {
                 QuickTimeDisplayBoxes.verify(source, geometry);
             }

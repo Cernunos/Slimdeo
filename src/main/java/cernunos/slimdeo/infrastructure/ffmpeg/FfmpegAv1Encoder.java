@@ -77,8 +77,9 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var sourcePicture = budget.isPresent() ? BoundedSampleBudget.readSource(source, workDirectory)
                 : FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
-        var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
-        boolean preserveQuickTimeClock = quickTimeTimeline(source, display).isPresent();
+        var presentation = FfmpegSourcePresentation.inspect(source, workDirectory, sourcePicture, treatment);
+        var display = presentation.display();
+        boolean preserveQuickTimeClock = presentation.timeline().isPresent();
         Optional<FfmpegLut> lut = FfmpegLut.prepare(treatment, workDirectory);
         List<Long> sampleStarts = sourceMillis >= 4 * SAMPLE_MILLIS
                 ? List.of(0L, lastStart / 2, lastStart)
@@ -139,9 +140,15 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         String id = "svt-av1-420-lp" + format.encodingParallelism()
                 + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "")
                 + (hasQuickTimeDisplay ? "-encoded-presentation-v1" : "-v1");
+        if (sourcePicture.canCarryPixelTimedVideo()
+                && FfmpegTrackLayout.read(source, workDirectory, false).camera().hasZeroDurationPixelSamples()) {
+            return new Recipe(preset(), Optional.of(id + "-pixel"),
+                    List.of(54, 48, 46, 42, 38, 32, 26, 20, 14));
+        }
         if (hasQuickTimeDisplay && "1/600".equals(video.field("time_base"))) {
             var display = QuickTimeDisplay.inspectSource(source, workDirectory, video, VideoTreatment.PRESERVE);
-            if (quickTimeTimeline(source, display).filter(QuickTimeVideoTimeline::fractionalCadence).isPresent()) {
+            if (QuickTimeVideoTimeline.inspect(source, display.orElse(null))
+                    .filter(QuickTimeVideoTimeline::fractionalCadence).isPresent()) {
                 return new Recipe(preset(), Optional.of(id + "-fractional")).withAdditionalCrf(12);
             }
         }
@@ -277,44 +284,39 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         Path workDirectory = candidate.toAbsolutePath().getParent();
         var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
-        var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
-        if (display.isPresent()) {
-            var terminal = quickTimeTimeline(source, display).map(FfmpegAv1Encoder::terminal);
-            FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), audioMode, ENCODE_TIMEOUT, terminal,
-                    intermediate -> encodePresentation(source, intermediate, crf, format, display.orElseThrow(), encodedFrames));
+        var presentation = FfmpegSourcePresentation.inspect(source, workDirectory, sourcePicture, treatment);
+        var display = presentation.display();
+        var resolvedAudio = FfmpegAudio.resolveForSource(audioMode, presentation.pixelCapture());
+        if (display.isPresent() || presentation.timeline().isPresent()) {
+            var terminal = presentation.terminal();
+            FfmpegQuickTimePresentationMux.encode(source, candidate.toAbsolutePath(), resolvedAudio, ENCODE_TIMEOUT, terminal,
+                    intermediate -> encodePresentation(source, intermediate, crf, format, display, encodedFrames));
             return;
         }
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         Duration timeout = format.isUhd422() ? UHD_422_ENCODE_TIMEOUT : ENCODE_TIMEOUT;
-        encode(source, candidate, crf, audioMode, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
-    }
-
-    private static Optional<QuickTimeVideoTimeline> quickTimeTimeline(Path source, Optional<QuickTimeDisplay> display)
-            throws IOException, InterruptedException {
-        return display.isEmpty() ? Optional.empty() : QuickTimeVideoTimeline.inspect(source, display.orElseThrow());
-    }
-
-    private static FfmpegQuickTimeDisplayMux.Terminal terminal(QuickTimeVideoTimeline timeline) {
-        var last = timeline.frames().getLast();
-        BigDecimal ticksPerSecond = BigDecimal.valueOf(timeline.timescale());
-        BigDecimal offset = BigDecimal.valueOf(last.pts()).divide(ticksPerSecond, MathContext.DECIMAL128);
-        BigDecimal duration = BigDecimal.valueOf(last.duration()).divide(ticksPerSecond, MathContext.DECIMAL128);
-        return new FfmpegQuickTimeDisplayMux.Terminal(offset, duration, timeline.frames().size());
+        encode(source, candidate, crf, resolvedAudio, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
     }
 
     private static void encodePresentation(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
-                                           QuickTimeDisplay display, LongConsumer encodedFrames)
+                                           Optional<QuickTimeDisplay> display, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         requireCrf(crf);
         var command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
                 "-copyts", "-start_at_zero", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-noautorotate"));
-        addPresentationInputOptions(command);
+        if (display.isPresent()) {
+            addPresentationInputOptions(command);
+        }
         command.addAll(List.of("-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-an", "-map_chapters", "-1", "-map_metadata", "-1", "-fps_mode", "passthrough",
                 "-enc_time_base:v", "demux"));
         addEncodingOptions(command, format, crf);
-        addPresentationPictureOptions(command, format, display);
+        if (display.isPresent()) {
+            addPresentationPictureOptions(command, format, display.orElseThrow());
+        } else {
+            format.addOutputOptions(command, format.normalizationFilter());
+        }
         command.addAll(List.of("-f", "mp4", intermediate.toString()));
         runEncoder(intermediate.getParent(), command, ENCODE_TIMEOUT, encodedFrames);
     }

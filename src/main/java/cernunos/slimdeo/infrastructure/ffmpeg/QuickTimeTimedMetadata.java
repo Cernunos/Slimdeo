@@ -16,8 +16,16 @@ import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeMetadataSampleTables.SampleBudget;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeMetadataSampleTables.Samples;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeMetadataSampleTables.TerminalSample;
 
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.invalid;
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.readUint;
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.requireVersionZero;
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.required;
 import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
+import static cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeMetadataSampleTables.checkCancelled;
 
 /** Preserves sample descriptions, timing tables, edits and track references as a raw movie box. */
 final class QuickTimeTimedMetadata {
@@ -25,11 +33,7 @@ final class QuickTimeTimedMetadata {
     static final String MP4_ARCHIVE_ENTRY = "source-mp4-moov.mp4box";
 
     private static final long MAX_MOVIE_BYTES = 16L * 1024 * 1024;
-    private static final long MAX_PAYLOAD_BYTES = 16L * 1024 * 1024;
-    private static final long MAX_SAMPLE_BYTES = 1024 * 1024;
-    private static final long MAX_SAMPLES = 100_000;
     private static final int MAX_SIBLING_BOXES = 4096;
-    private static final int REQUIRED_METADATA_TRACKS = 2;
     private static final Set<Integer> MP4_BRANDS = Set.of(type("isom"), type("mp41"), type("mp42"));
     private static final int FTYP = type("ftyp");
     private static final int MDAT = type("mdat");
@@ -72,7 +76,7 @@ final class QuickTimeTimedMetadata {
             if (contains(movieChildren, MVEX)) {
                 throw invalid("Fragmented timed metadata is not qualified.");
             }
-            var tracks = readTracks(file, movieChildren, profile);
+            var tracks = readTracks(file, movieChildren, profile, mediaData);
             checkCancelled();
             byte[] movieBytes = new byte[Math.toIntExact(movie.length())];
             file.seek(movie.offset());
@@ -90,7 +94,7 @@ final class QuickTimeTimedMetadata {
 
     Map<Long, Long> sampleCounts() {
         return tracks.entrySet().stream()
-                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().sampleCount()));
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().samples().count()));
     }
 
     Map<Long, MettSampleDescription> mettDescriptions() {
@@ -98,9 +102,14 @@ final class QuickTimeTimedMetadata {
                 .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().mett().orElseThrow()));
     }
 
+    Map<Long, TerminalSample> terminalSamples() {
+        return tracks.entrySet().stream().filter(entry -> entry.getValue().samples().terminal().isPresent())
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
+                        entry -> entry.getValue().samples().terminal().orElseThrow()));
+    }
+
     boolean containsMediaBytes(long position, long size) {
-        return size > 0 && mediaData.stream()
-                .anyMatch(data -> position >= data.payload() && position <= data.end() && size <= data.end() - position);
+        return QuickTimeMetadataSampleTables.containsMediaBytes(mediaData, position, size);
     }
 
     void addTo(ZipOutputStream zip) throws IOException, InterruptedException {
@@ -113,6 +122,11 @@ final class QuickTimeTimedMetadata {
             zip.write(movieBox, position, Math.min(bufferSize, movieBox.length - position));
         }
         zip.closeEntry();
+        var terminal = terminalSamples();
+        for (long trackId : terminal.keySet().stream().sorted().toList()) {
+            checkCancelled();
+            terminal.get(trackId).addTo(zip, trackId);
+        }
     }
 
     private static boolean qualifiedBrand(long code, TimedMetadataProfile profile) {
@@ -120,7 +134,7 @@ final class QuickTimeTimedMetadata {
     }
 
     private static Map<Long, MetadataTrack> readTracks(RandomAccessFile file, List<Box> movieChildren,
-                                                       TimedMetadataProfile profile)
+                                                       TimedMetadataProfile profile, List<Box> mediaData)
             throws IOException, InterruptedException {
         var tracks = new HashMap<Long, MetadataTrack>();
         var trackIds = new HashSet<Long>();
@@ -134,17 +148,18 @@ final class QuickTimeTimedMetadata {
             if (trackId == 0 || !trackIds.add(trackId)) {
                 throw invalid("The movie has an absent or duplicate track identifier.");
             }
-            var metadata = readTimedTrack(file, required(trackChildren, type("mdia")), budget, profile);
+            var metadata = readTimedTrack(file, trackChildren, budget, profile, mediaData);
             if (metadata.isPresent()) {
                 checkEdits(file, trackChildren);
                 tracks.put(trackId, metadata.orElseThrow());
             }
         }
-        if (tracks.size() != REQUIRED_METADATA_TRACKS) {
-            throw invalid("The profile requires exactly two qualified timed metadata tracks.");
+        if (tracks.size() != profile.requiredTrackCount()) {
+            throw invalid("The number of timed metadata tracks does not match the qualified profile.");
         }
-        if (profile == TimedMetadataProfile.PIXEL_METT) {
-            MettSampleDescription.requireQualifiedPair(tracks.values().stream().map(t -> t.mett().orElseThrow()).toList());
+        if (profile.isPixel()) {
+            MettSampleDescription.requireQualifiedLayout(
+                    tracks.values().stream().map(track -> track.mett().orElseThrow()).toList(), profile);
         }
         return tracks;
     }
@@ -157,10 +172,10 @@ final class QuickTimeTimedMetadata {
         };
     }
 
-    private static Optional<MetadataTrack> readTimedTrack(RandomAccessFile file, Box media, SampleBudget budget,
-                                                          TimedMetadataProfile profile)
+    private static Optional<MetadataTrack> readTimedTrack(RandomAccessFile file, List<Box> track, SampleBudget budget,
+                                                          TimedMetadataProfile profile, List<Box> mediaData)
             throws IOException, InterruptedException {
-        var mediaChildren = children(file, media);
+        var mediaChildren = children(file, required(track, type("mdia")));
         var handler = required(mediaChildren, type("hdlr"));
         if (readUint(file, handler, 8) != type("meta")) {
             return Optional.empty();
@@ -175,49 +190,26 @@ final class QuickTimeTimedMetadata {
             throw invalid("The timed metadata sample description is outside the qualified profile.");
         }
         var entry = entries.getFirst();
-        Optional<MettSampleDescription> mett = Optional.empty();
-        if (profile == TimedMetadataProfile.QUICKTIME_MEBX) {
-            required(information, type("gmhd"));
-            checkKeys(file, entry);
-        } else {
-            requireVersionZero(file, required(information, type("nmhd")));
-            checkMediaClock(file, required(mediaChildren, type("mdhd")));
-            mett = Optional.of(MettSampleDescription.read(file, entry));
-        }
+        var mett = readDescription(file, profile, entry, information);
+        var clock = profile.isPixel()
+                ? Optional.of(QuickTimeMetadataSampleTables.readClock(file, required(mediaChildren, type("mdhd"))))
+                : Optional.<QuickTimeMetadataSampleTables.Clock>empty();
         checkLocalDataReference(file, information);
-        long count = readSampleSizes(file, required(table, type("stsz")), budget);
-        checkSampleTimes(file, required(table, type("stts")), count);
-        if (mett.isPresent()) {
-            checkChunkOffsets(file, table, count);
-        }
-        return Optional.of(new MetadataTrack(count, mett));
+        var samples = QuickTimeMetadataSampleTables.read(file, table, budget, clock, mett, profile, mediaData,
+                contains(track, EDTS));
+        return Optional.of(new MetadataTrack(samples, mett));
     }
 
-    private static void checkMediaClock(RandomAccessFile file, Box header) throws IOException {
-        int offset = switch ((int) readUint(file, header, 0)) {
-            case 0 -> 12;
-            case 0x01000000 -> 20;
-            default -> throw invalid("The MP4 timed metadata media header version is not qualified.");
-        };
-        if (readUint(file, header, offset) == 0) {
-            throw invalid("The MP4 timed metadata has no valid media timescale.");
+    private static Optional<MettSampleDescription> readDescription(RandomAccessFile file, TimedMetadataProfile profile,
+                                                                  Box entry, List<Box> information)
+            throws IOException, InterruptedException {
+        if (profile.isPixel()) {
+            requireVersionZero(file, required(information, type("nmhd")));
+            return Optional.of(MettSampleDescription.read(file, entry));
         }
-    }
-
-    private static void checkChunkOffsets(RandomAccessFile file, List<Box> table, long samples) throws IOException {
-        int offset32 = type("stco");
-        int offset64 = type("co64");
-        var offsets = table.stream().filter(box -> box.type() == offset32 || box.type() == offset64).toList();
-        if (offsets.size() != 1) {
-            throw invalid("The MP4 timed metadata requires one chunk offset table.");
-        }
-        var chunks = offsets.getFirst();
-        requireVersionZero(file, chunks);
-        long count = readUint(file, chunks, 4);
-        int width = chunks.type() == offset64 ? Long.BYTES : Integer.BYTES;
-        if (count == 0 || count > samples || chunks.payloadLength() != 8 + count * width) {
-            throw invalid("The MP4 timed metadata chunk offset table is incomplete.");
-        }
+        required(information, type("gmhd"));
+        checkKeys(file, entry);
+        return Optional.empty();
     }
 
     private static void checkKeys(RandomAccessFile file, Box sample) throws IOException, InterruptedException {
@@ -288,63 +280,6 @@ final class QuickTimeTimedMetadata {
         }
     }
 
-    private static long readSampleSizes(RandomAccessFile file, Box sizes, SampleBudget budget)
-            throws IOException, InterruptedException {
-        requireVersionZero(file, sizes);
-        long fixedSize = readUint(file, sizes, 4);
-        long count = readUint(file, sizes, 8);
-        long sizeEntries = fixedSize == 0 ? count : 0;
-        if (count == 0 || sizes.payloadLength() != 12 + sizeEntries * 4) {
-            throw invalid("The QuickTime timed metadata sample sizes are incomplete.");
-        }
-        budget.addSamples(count);
-        if (fixedSize != 0) {
-            budget.addPayload(fixedSize, count);
-            return count;
-        }
-        for (long index = 0; index < sizeEntries; index++) {
-            checkCancelled();
-            budget.addPayload(Integer.toUnsignedLong(file.readInt()), 1);
-        }
-        return count;
-    }
-
-    private static void checkSampleTimes(RandomAccessFile file, Box times, long expectedCount)
-            throws IOException, InterruptedException {
-        requireVersionZero(file, times);
-        long entries = readUint(file, times, 4);
-        if (entries == 0 || times.payloadLength() != 8 + entries * 8) {
-            throw invalid("The QuickTime timed metadata timing table is incomplete.");
-        }
-        long count = 0;
-        for (long index = 0; index < entries; index++) {
-            checkCancelled();
-            long samples = Integer.toUnsignedLong(file.readInt());
-            long delta = Integer.toUnsignedLong(file.readInt());
-            if (samples == 0 || delta == 0 || samples > expectedCount - count) {
-                throw invalid("The QuickTime timed metadata timing table does not match the sample count.");
-            }
-            count += samples;
-        }
-        if (count != expectedCount) {
-            throw invalid("The QuickTime timed metadata timing table does not match the sample count.");
-        }
-    }
-
-    private static void requireVersionZero(RandomAccessFile file, Box box) throws IOException {
-        if (readUint(file, box, 0) != 0) {
-            throw invalid("A QuickTime timed metadata table has an unsupported version or flags.");
-        }
-    }
-
-    private static long readUint(RandomAccessFile file, Box box, long offset) throws IOException {
-        if (offset > box.payloadLength() - Integer.BYTES) {
-            throw invalid("A QuickTime timed metadata field is truncated.");
-        }
-        file.seek(box.payload() + offset);
-        return Integer.toUnsignedLong(file.readInt());
-    }
-
     private static List<Box> children(RandomAccessFile file, Box box) throws IOException, InterruptedException {
         return boxes(file, box.payload(), box.end());
     }
@@ -363,49 +298,9 @@ final class QuickTimeTimedMetadata {
         return result;
     }
 
-    private static Box required(List<Box> boxes, int type) throws IsoMediaBoxes.InvalidBox {
-        var matches = boxes.stream().filter(box -> box.type() == type).toList();
-        if (matches.size() != 1) {
-            throw invalid("A required QuickTime metadata box is missing or duplicated.");
-        }
-        return matches.getFirst();
-    }
-
     private static boolean contains(List<Box> boxes, int type) {
         return boxes.stream().anyMatch(box -> box.type() == type);
     }
 
-    private static IsoMediaBoxes.InvalidBox invalid(String message) {
-        return new IsoMediaBoxes.InvalidBox(message);
-    }
-
-    private record MetadataTrack(long sampleCount, Optional<MettSampleDescription> mett) { }
-
-    private static void checkCancelled() throws InterruptedException {
-        if (Thread.interrupted()) {
-            throw new InterruptedException("QuickTime timed metadata processing cancelled");
-        }
-    }
-
-    private static final class SampleBudget {
-        private long sampleCount;
-        private long payloadBytes;
-
-        private void addSamples(long count) throws IsoMediaBoxes.InvalidBox {
-            sampleCount += count;
-            if (sampleCount > MAX_SAMPLES) {
-                throw invalid("The QuickTime timed metadata exceeds the total sample count limit.");
-            }
-        }
-
-        private void addPayload(long size, long count) throws IsoMediaBoxes.InvalidBox {
-            if (size == 0 || size > MAX_SAMPLE_BYTES) {
-                throw invalid("A QuickTime timed metadata sample exceeds the size limit or is empty.");
-            }
-            payloadBytes += size * count;
-            if (payloadBytes > MAX_PAYLOAD_BYTES) {
-                throw invalid("The QuickTime timed metadata exceeds the total sample size limit.");
-            }
-        }
-    }
+    private record MetadataTrack(Samples samples, Optional<MettSampleDescription> mett) { }
 }

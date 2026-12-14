@@ -2,12 +2,14 @@
 
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
@@ -37,6 +39,9 @@ class QuickTimeDisplayTest {
     private static final Row AAC = row("stream", Map.of("codec_name", "aac", "profile", "LC", "channels", "1",
             "sample_rate", "44100"), List.of());
     private static final Row MEBX = row("stream", Map.of("codec_type", "data", "codec_tag_string", "mebx"), List.of());
+    private static final Row METT = row("stream", Map.of("codec_type", "data", "codec_tag_string", "mett"), List.of());
+    private static final Row PIXEL_AUDIO = row("stream", Map.of("codec_name", "aac", "codec_tag_string", "mp4a",
+            "profile", "LC", "channels", "2", "sample_rate", "48000", "channel_layout", "stereo"), List.of());
 
     @Test
     void requiresThePresentationInTheStoredPixelsWithoutAContainerTransform() throws Exception {
@@ -139,6 +144,31 @@ class QuickTimeDisplayTest {
         assertTrue(source.allowsSourceFrame(frame(sei, inputFrame)));
     }
 
+    @ParameterizedTest
+    @CsvSource({"hevc,hvc1,Main,1920,1080,2", "h264,avc1,High,1024,768,3"})
+    void acceptsOnlyTheQualifiedPixelDisplayMatrix(String codec, String tag, String profile, int width, int height, int trackCount)
+            throws Exception {
+        var fields = Map.ofEntries(Map.entry("codec_name", codec), Map.entry("codec_tag_string", tag),
+                Map.entry("profile", profile), Map.entry("width", Integer.toString(width)), Map.entry("height", Integer.toString(height)),
+                Map.entry("pix_fmt", "yuvj420p"), Map.entry("sample_aspect_ratio", "1:1"), Map.entry("color_range", "pc"),
+                Map.entry("color_primaries", "bt709"), Map.entry("color_transfer", "bt709"), Map.entry("color_space", "bt709"));
+        var exact = row("stream", fields, List.of(matrix("Display Matrix", OUTPUT_MATRIX)));
+        var display = QuickTimeDisplay.inspectTrack(pixelTracks(exact, trackCount), VideoTreatment.PRESERVE).orElseThrow();
+        assertEquals("transpose=clock", display.filter());
+        assertTrue(display.allowsSourceFrame(row("frame", fields, List.of(matrix("3x3 displaymatrix", OUTPUT_MATRIX)))));
+        assertTrue(display.matchesCandidate(row("stream", Map.of("width", Integer.toString(height),
+                "height", Integer.toString(width), "sample_aspect_ratio", "1:1"), List.of())));
+
+        var translated = row("stream", fields, List.of(STREAM_MATRIX));
+        var invalidMatrix = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeDisplay.inspectTrack(pixelTracks(translated, trackCount), VideoTreatment.PRESERVE));
+        assertEquals(Reason.MP4_DISPLAY_MATRIX, invalidMatrix.reason());
+
+        var wrongProfile = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeDisplay.inspectTrack(pixelTracks(exact, 0), VideoTreatment.PRESERVE));
+        assertEquals(Reason.MP4_DISPLAY_PROFILE, wrongProfile.reason());
+    }
+
     private static QuickTimeDisplay inspect(List<Map<String, String>> sideData) throws UnsupportedSourceException {
         var withDisplay = row("stream", VIDEO, sideData);
         return QuickTimeDisplay.inspectTrack(tracks(withDisplay, AAC, List.of(MEBX, MEBX)), VideoTreatment.PRESERVE)
@@ -153,6 +183,12 @@ class QuickTimeDisplayTest {
     private static Tracks tracks(Row video, Row audio, List<Row> data) {
         return new Tracks(video, Optional.of(audio), Optional.empty(), false, false, Optional.empty(), "0",
                 new FfmpegCameraTracks.Metadata(data, Optional.empty(), Map.of(), Map.of()), List.of());
+    }
+
+    private static Tracks pixelTracks(Row video, int count) {
+        return new Tracks(video, Optional.of(PIXEL_AUDIO), Optional.empty(), false, true, Optional.empty(), "0",
+                new FfmpegCameraTracks.Metadata(Collections.nCopies(count, METT), Optional.empty(), Map.of(), Map.of()),
+                List.of());
     }
 
     @SafeVarargs

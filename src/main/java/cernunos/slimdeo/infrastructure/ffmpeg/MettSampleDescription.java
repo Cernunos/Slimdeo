@@ -8,15 +8,23 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
 
-/** Recognizes the two Pixel metadata MIME types and their qualified sample-entry layouts. */
+/** Recognizes the Pixel metadata MIME types and their qualified sample-entry layouts. */
 record MettSampleDescription(String mimeType, Layout layout) {
     enum Layout { ISO, ANDROID_DUAL_MIME }
 
+    private static final String META = "application/meta";
     private static final String MICROVIDEO_IMAGE = "application/microvideo-image-meta";
-    private static final List<String> PIXEL_MIME_TYPES = List.of("application/meta", MICROVIDEO_IMAGE);
-    private static final int MAX_DESCRIPTION_BYTES = 2 * (MICROVIDEO_IMAGE.length() + 1);
+    private static final String MOTIONPHOTO_HIGHRES = "application/motionphoto-highres";
+    private static final String MICROVIDEO_STREAM = "application/microvideo-meta-stream";
+    private static final Set<String> VIDEO_MIME_TYPES = Set.of(META, MICROVIDEO_IMAGE);
+    private static final Set<String> MOTION_PHOTO_MIME_TYPES = Set.of(MOTIONPHOTO_HIGHRES, MICROVIDEO_STREAM, MICROVIDEO_IMAGE);
+    private static final List<String> PIXEL_MIME_TYPES = List.of(META, MICROVIDEO_IMAGE, MOTIONPHOTO_HIGHRES, MICROVIDEO_STREAM);
+    private static final int MAX_DESCRIPTION_BYTES = PIXEL_MIME_TYPES.stream().mapToInt(String::length)
+            .map(length -> 2 * (length + 1)).max().orElseThrow();
 
     static MettSampleDescription read(RandomAccessFile file, Box entry) throws IOException {
         if (entry.payloadLength() > MAX_DESCRIPTION_BYTES) {
@@ -37,11 +45,22 @@ record MettSampleDescription(String mimeType, Layout layout) {
         throw invalid("The MP4 timed metadata requires a qualified MIME and unencoded sample description.");
     }
 
-    static void requireQualifiedPair(List<MettSampleDescription> descriptions) throws IOException {
-        if (descriptions.size() != 2 || descriptions.getFirst().mimeType().equals(descriptions.getLast().mimeType())
-                || descriptions.getFirst().layout() != descriptions.getLast().layout()) {
-            throw invalid("The MP4 timed metadata requires two distinct qualified MIME types in the same layout.");
+    static void requireQualifiedLayout(List<MettSampleDescription> descriptions, TimedMetadataProfile profile)
+            throws IOException {
+        boolean motionPhoto = profile == TimedMetadataProfile.PIXEL_MOTION_PHOTO;
+        var expectedMimeTypes = motionPhoto ? MOTION_PHOTO_MIME_TYPES : VIDEO_MIME_TYPES;
+        var mimeTypes = descriptions.stream().map(MettSampleDescription::mimeType).collect(Collectors.toSet());
+        if (descriptions.size() != expectedMimeTypes.size() || !mimeTypes.equals(expectedMimeTypes)) {
+            throw invalid("The MP4 timed metadata does not have the qualified set of MIME types.");
         }
+        Layout expectedLayout = motionPhoto ? Layout.ANDROID_DUAL_MIME : descriptions.getFirst().layout();
+        if (descriptions.stream().anyMatch(description -> description.layout() != expectedLayout)) {
+            throw invalid("The MP4 timed metadata does not use a qualified sample-entry layout for every track.");
+        }
+    }
+
+    boolean isPunctual() {
+        return MICROVIDEO_IMAGE.equals(mimeType);
     }
 
     private static byte[] isoDescription(byte[] mime) {

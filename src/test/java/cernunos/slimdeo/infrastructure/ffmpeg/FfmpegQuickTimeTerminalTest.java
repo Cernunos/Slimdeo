@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegQuickTimeDisplayMux.Terminal;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegQuickTimePresentationMux.Terminal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

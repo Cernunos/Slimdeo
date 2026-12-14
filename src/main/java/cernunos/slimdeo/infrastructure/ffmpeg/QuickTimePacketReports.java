@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeMetadataSampleTables.TerminalSample;
 
 /** Proves that the presentation archive accounts for each original timed sample. */
 final class QuickTimePacketReports {
@@ -38,15 +39,16 @@ final class QuickTimePacketReports {
         var clocks = new HashMap<Long, TrackClock>();
         var packets = new HashMap<PacketLocation, PacketData>();
         var progress = new HashMap<Long, TrackProgress>();
+        var terminal = new TerminalPackets(source);
         try (var rows = ProbeRows.cameraPacketReport(file)) {
             for (Row row; (row = rows.next()) != null; ) {
                 if ("stream".equals(row.name())) {
                     addStream(row, profile, clocks);
-                } else {
+                } else if (!terminal.accountFor(row, payloadRequired)) {
                     addPacket(row, source, payloadRequired, packets, progress);
                 }
             }
-            verifyCoverage(clocks, progress, source);
+            verifyCoverage(clocks, progress, terminal, source);
         } catch (UnsupportedSourceException failure) {
             throw failure;
         } catch (IOException | NumberFormatException badReport) {
@@ -86,17 +88,61 @@ final class QuickTimePacketReports {
         progress.put(track, new TrackProgress(pts, dts, count));
     }
 
-    private static void verifyCoverage(Map<Long, TrackClock> clocks, Map<Long, TrackProgress> progress,
+    private static void verifyCoverage(Map<Long, TrackClock> clocks, Map<Long, TrackProgress> progress, TerminalPackets terminal,
                                        QuickTimeTimedMetadata source) throws UnsupportedSourceException {
         var observed = new HashMap<Long, Long>();
         for (var entry : clocks.entrySet()) {
             var packets = progress.get(entry.getKey());
-            if (packets == null || observed.putIfAbsent(entry.getValue().id(), packets.count()) != null) {
+            long represented = (packets == null ? 0 : packets.count()) + terminal.covers(entry.getKey(), entry.getValue());
+            if (represented == 0 || observed.putIfAbsent(entry.getValue().id(), represented) != null) {
                 throw source.profile().ineligible("A timed metadata track is missing its samples or has a repeated identifier.");
             }
         }
-        if (!clocks.keySet().equals(progress.keySet()) || !observed.equals(source.sampleCounts())) {
+        if (!clocks.keySet().containsAll(progress.keySet()) || !observed.equals(source.sampleCounts())) {
             throw source.profile().ineligible("The timed metadata samples do not cover the declared sample tables.");
+        }
+    }
+
+    /** FFprobe may omit a zero-duration final sample or infer a duration unavailable in the original sample table. */
+    private static final class TerminalPackets {
+        private final TimedMetadataProfile profile;
+        private final Map<Long, TerminalSample> byTrack;
+        private final Map<Long, Long> trackByOffset = new HashMap<>();
+        private final Map<Long, Long> streamByTrack = new HashMap<>();
+
+        private TerminalPackets(QuickTimeTimedMetadata source) throws UnsupportedSourceException {
+            profile = source.profile();
+            byTrack = source.terminalSamples();
+            for (var entry : byTrack.entrySet()) {
+                if (trackByOffset.putIfAbsent(entry.getValue().offset(), entry.getKey()) != null) {
+                    throw profile.ineligible("Two zero-duration metadata samples share the same source location.");
+                }
+            }
+        }
+
+        private boolean accountFor(Row row, boolean payloadRequired) throws IOException {
+            var track = trackByOffset.get(row.number("pos"));
+            if (track == null) {
+                return false;
+            }
+            var sample = byTrack.get(track);
+            if (sample.size() != row.number("size") || sample.tick() != row.number("pts") || sample.tick() != row.number("dts")
+                    || !sample.hash().equals(row.field("data_hash")) || (payloadRequired && row.field("data").isBlank())
+                    || streamByTrack.putIfAbsent(track, row.number("stream_index")) != null) {
+                throw profile.ineligible("A reported zero-duration MP4 metadata sample differs from its original data or time.");
+            }
+            return true;
+        }
+
+        private long covers(long stream, TrackClock clock) throws UnsupportedSourceException {
+            var sample = byTrack.get(clock.id());
+            if (sample == null) {
+                return 0;
+            }
+            if (streamByTrack.getOrDefault(clock.id(), stream) != stream || !clock.timeBase().equals("1/" + sample.timescale())) {
+                throw profile.ineligible("A reported zero-duration MP4 metadata sample has a different stream or clock.");
+            }
+            return 1;
         }
     }
 
