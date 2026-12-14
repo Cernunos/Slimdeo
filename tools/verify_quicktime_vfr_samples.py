@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Prove that each actual analysis reference contains the expected complete raster frames and timestamps."""
+"""Prove that each analysis reference presents the expected portrait frames and timestamps."""
 
 import argparse
 from fractions import Fraction
 from pathlib import Path
 
 from verify_pixel_mett_outputs import probe_json, require, run, track
-from verify_quicktime_display_outputs import input_arguments, normalization, video_frames
+from verify_quicktime_display_outputs import DISPLAY_FILTER, input_arguments, normalization, video_frames
 
 
-def read_frames(ffmpeg, ffprobe, path):
+def read_frames(ffmpeg, ffprobe, path, *, source=False):
+    filters = normalization(True)
+    if source:
+        filters += "," + DISPLAY_FILTER
     fingerprints = run([ffmpeg, "-nostdin", "-v", "error", "-xerror", *input_arguments(path, False),
-                        "-map", "0:v:0", "-vf", normalization(True), "-c:v", "rawvideo", "-threads:v", "1",
+                        "-map", "0:v:0", "-vf", filters, "-c:v", "rawvideo", "-threads:v", "1",
                         "-fps_mode", "passthrough", "-f", "framehash", "-hash", "sha256", "-"]).decode("ascii")
     hashes = [line.rsplit(",", 1)[1].strip() for line in fingerprints.splitlines() if not line.startswith("#")]
     video = track(probe_json(ffprobe, path, "-show_streams")["streams"], "video")
@@ -27,13 +30,13 @@ def main():
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     args = parser.parse_args()
-    source = read_frames(args.ffmpeg, args.ffprobe, args.source)
+    source = read_frames(args.ffmpeg, args.ffprobe, args.source, source=True)
     print("reference_offset_ms\tframes\tlast_pts_ms\tmax_timing_drift_ms")
     for milliseconds in (0, 4600, 9200):
         start = Fraction(milliseconds, 1000)
         actual = read_frames(args.ffmpeg, args.ffprobe, args.references / f"reference-{milliseconds}.mkv")
         expected = [(pts - start, digest) for pts, digest in source if start <= pts < start + 3]
-        require(actual == expected, f"The source raster or frame times changed in the reference at {milliseconds} ms")
+        require(actual == expected, f"The portrait pixels or frame times changed in the reference at {milliseconds} ms")
         print(milliseconds, len(actual), int(actual[-1][0] * 1000), 0, sep="\t")
 
 

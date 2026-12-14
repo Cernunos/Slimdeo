@@ -96,7 +96,12 @@ final class FfmpegFrameTiming {
         }
         BigDecimal clock = timeBase(video);
         var last = expected.getLast();
-        var end = time(last.pts(), clock).add(time(last.duration(), clock));
+        long endTicks = last.pts() + last.duration();
+        if (display.filter(QuickTimeDisplay::portraitMp4).isPresent()
+                && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
+            throw mismatch("The rotated MP4 decoder reports a different duration or frame count than its sample table.");
+        }
+        var end = time(endTicks, clock);
         return new Observed(time(timeline.origin(), clock), duration(end), expected.size(), Optional.of(timeline));
     }
 

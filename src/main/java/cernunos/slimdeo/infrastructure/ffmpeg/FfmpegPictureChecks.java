@@ -2,7 +2,6 @@
 
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -22,7 +21,7 @@ final class FfmpegPictureChecks {
             throw new UnsupportedSourceException(Reason.VIDEO_FORMAT_CHANGES,
                     "The picture format or color parameters change during the input.");
         }
-        boolean recognized = display.map(value -> value.allowsFrame(frame, true)).orElseGet(() -> onlyIdentification(frame));
+        boolean recognized = display.map(value -> value.allowsSourceFrame(frame)).orElseGet(() -> onlyIdentification(frame));
         if (!recognized) {
             throw new UnsupportedSourceException(display.isPresent() ? Reason.QUICKTIME_DISPLAY_MATRIX : Reason.UNSUPPORTED_VIDEO_METADATA,
                     "The input frames have additional video signal metadata outside the qualified profile.");
@@ -30,29 +29,19 @@ final class FfmpegPictureChecks {
     }
 
     static boolean sameStreamGeometry(Row original, Row converted, Optional<QuickTimeDisplay> display) {
-        if (!geometry(original).equals(geometry(converted))) {
-            return false;
-        }
-        if (display.isEmpty()) {
-            return true;
-        }
-        try {
-            return display.orElseThrow().matchesCandidate(QuickTimeDisplay.readCandidate(converted));
-        } catch (IOException invalidGeometry) {
-            return false;
-        }
+        return display.map(value -> value.matchesCandidate(converted))
+                .orElseGet(() -> geometry(original).equals(geometry(converted)));
     }
 
-    static boolean sameStreamColor(Row original, Row converted, boolean implicitLimitedRange, boolean lutApplied,
-                                   Optional<QuickTimeDisplay> display) {
-        return (display.isPresent() || converted.sideData().isEmpty())
+    static boolean sameStreamColor(Row original, Row converted, boolean implicitLimitedRange, boolean lutApplied) {
+        return converted.sideData().isEmpty()
                 && sameColor(original, converted, implicitLimitedRange, lutApplied);
     }
 
     static Optional<MediaCheck> failedFrameCheck(Row original, Row converted, boolean implicitLimitedRange,
                                                  boolean lutApplied, Optional<QuickTimeDisplay> display) {
-        if (!geometry(original).equals(geometry(converted))
-                || display.filter(value -> !value.allowsFrame(original, true) || !value.allowsFrame(converted, false)).isPresent()) {
+        if (!sameStreamGeometry(original, converted, display)
+                || display.filter(value -> !value.allowsSourceFrame(original)).isPresent()) {
             return Optional.of(MediaCheck.DIMENSIONS);
         }
         if ((display.isEmpty() && !onlyIdentification(converted))

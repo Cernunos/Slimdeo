@@ -1,5 +1,7 @@
 # MOV QuickTime proches de 29,97 images/s
 
+Cette qualification historique documente la chronologie du raster et du rendu porté par les métadonnées. Le rendu actuel inscrit l’orientation dans le raster AV1. Utiliser le code et les outils du lot historique pour reproduire exactement les mesures ci-dessous. [Recette portrait actuelle](qualification-portrait-telephones.md)
+
 La référence est `main` après la fusion de la PR #47 (`78a3f67`). Le dernier des six MOV remis est reconnu, puis refusé à l’analyse et à la conversion. Il cumule 90 durées de 20 ticks et deux de 21 ticks sur une horloge à 600 Hz. Le précédent contrôle compare les 35 ms des deux images longues au pas de 33,367 ms. L’écart de 1,633 ms entraîne le refus.
 
 ## Chronologie démontrée

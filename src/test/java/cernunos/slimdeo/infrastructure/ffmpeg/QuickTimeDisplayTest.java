@@ -39,17 +39,19 @@ class QuickTimeDisplayTest {
     private static final Row MEBX = row("stream", Map.of("codec_type", "data", "codec_tag_string", "mebx"), List.of());
 
     @Test
-    void preservesTheRasterAndNormalizesOnlyTheKnownMatroskaMatrixTranslation() throws Exception {
+    void requiresThePresentationInTheStoredPixelsWithoutAContainerTransform() throws Exception {
         var source = inspect(List.of(CROP, STREAM_MATRIX));
         var asMatroska = row("stream", GEOMETRY, List.of(matrix("Display Matrix", OUTPUT_MATRIX), CROP));
-        var candidate = QuickTimeDisplay.readCandidate(asMatroska);
+        var physicalPixels = Map.of("width", "980", "height", "1308", "sample_aspect_ratio", "1:1");
 
         assertEquals(1440, source.rasterWidth());
         assertEquals(1080, source.rasterHeight());
         assertEquals(List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824), source.matrix());
         assertEquals("crop=1308:980:66:50:exact=1,transpose=clock", source.filter());
-        assertTrue(source.matchesCandidate(candidate));
-        assertFalse(source.matchesCandidate(Optional.empty()));
+        assertTrue(source.matchesCandidate(row("stream", physicalPixels, List.of())));
+        assertFalse(source.matchesCandidate(asMatroska));
+        assertFalse(source.matchesCandidate(row("stream", physicalPixels, List.of(matrix("Display Matrix", OUTPUT_MATRIX)))));
+        assertFalse(source.matchesCandidate(row("stream", Map.of("width", "1308", "height", "980"), List.of())));
         assertThrows(UnsupportedOperationException.class, () -> source.matrix().add(1));
     }
 
@@ -58,7 +60,6 @@ class QuickTimeDisplayTest {
         var source = row("stream", VIDEO, List.of());
         assertFalse(QuickTimeDisplay.hasDisplayData(source));
         assertTrue(QuickTimeDisplay.inspectTrack(tracks(source, AAC, List.of()), VideoTreatment.PRESERVE).isEmpty());
-        assertTrue(QuickTimeDisplay.readCandidate(source).isEmpty());
     }
 
     @ParameterizedTest
@@ -91,9 +92,6 @@ class QuickTimeDisplayTest {
         }
         var unknownAngle = Map.of("side_data_type", "Display Matrix", "rotation", "90", "displaymatrix", ORIGINAL_MATRIX);
         assertRefusal(Reason.QUICKTIME_DISPLAY_MATRIX, List.of(CROP, unknownAngle));
-        var sourceMatrixInMatroska = row("stream", GEOMETRY, List.of(CROP, STREAM_MATRIX));
-        var refusal = assertThrows(UnsupportedSourceException.class, () -> QuickTimeDisplay.readCandidate(sourceMatrixInMatroska));
-        assertEquals(Reason.QUICKTIME_DISPLAY_MATRIX, refusal.reason());
     }
 
     @Test
@@ -116,21 +114,19 @@ class QuickTimeDisplayTest {
     }
 
     @Test
-    void eachFrameNeedsTheMatrixForItsContainerAndNoAdditionalDisplayOverrides() throws Exception {
+    void eachSourceFrameNeedsTheQualifiedMatrixAndNoAdditionalDisplayOverrides() throws Exception {
         var source = inspect(List.of(CROP, STREAM_MATRIX));
         var inputFrame = matrix("3x3 displaymatrix", ORIGINAL_MATRIX);
         var outputFrame = matrix("3x3 displaymatrix", OUTPUT_MATRIX);
 
-        assertTrue(source.allowsFrame(frame(inputFrame), true));
-        assertTrue(source.allowsFrame(frame(outputFrame), false));
-        assertFalse(source.allowsFrame(frame(inputFrame), false));
-        assertFalse(source.allowsFrame(frame(outputFrame), true));
-        assertFalse(source.allowsFrame(frame(), false));
-        assertFalse(source.allowsFrame(frame(outputFrame, outputFrame), false));
-        assertFalse(source.allowsFrame(frame(outputFrame, CROP), false));
-        assertFalse(source.allowsFrame(row("frame", Map.of("width", "1308", "height", "980"), List.of(outputFrame)), false));
+        assertTrue(source.allowsSourceFrame(frame(inputFrame)));
+        assertFalse(source.allowsSourceFrame(frame(outputFrame)));
+        assertFalse(source.allowsSourceFrame(frame()));
+        assertFalse(source.allowsSourceFrame(frame(inputFrame, inputFrame)));
+        assertFalse(source.allowsSourceFrame(frame(inputFrame, CROP)));
+        assertFalse(source.allowsSourceFrame(row("frame", Map.of("width", "1308", "height", "980"), List.of(inputFrame))));
         var sei = Map.of("side_data_type", "H.26[45] User Data Unregistered SEI message");
-        assertTrue(source.allowsFrame(frame(sei, inputFrame), true));
+        assertTrue(source.allowsSourceFrame(frame(sei, inputFrame)));
     }
 
     private static QuickTimeDisplay inspect(List<Map<String, String>> sideData) throws UnsupportedSourceException {

@@ -16,6 +16,8 @@ La CI exécute `verify -Dmedia.integration=true -Dav1.integration=true` sur Ubun
 
 La [note de fidélité vidéo](qualite-video.md) montre comment un défaut local peut être visible malgré un score global élevé. La [recette sur une vidéo filmée](recette-video-filmee.md) complète les séquences synthétiques et consigne la provenance, la préparation, les mesures et la comparaison des images décodées.
 
+La [recette portrait MOV et MP4](qualification-portrait-telephones.md) qualifie une sortie AV1/MKV dont les pixels restent orientés lorsque le lecteur ignore les métadonnées de rotation.
+
 ## Recette du traitement par lot
 
 1. Importer plusieurs fichiers par le sélecteur puis un dossier avec et sans sous-dossiers. Tester également le dépôt de fichiers et de dossiers. Utiliser des noms accentués et un fichier présent dans deux imports.

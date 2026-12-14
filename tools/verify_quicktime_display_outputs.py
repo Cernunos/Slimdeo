@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Check both QuickTime display views, native tracks and the archived camera data."""
+"""Check physical portrait presentation, native tracks and archived QuickTime camera data."""
 
 import argparse
 import csv
@@ -21,11 +21,11 @@ from verify_pixel_mett_outputs import (MAX_DRIFT, VIDEO_SIGNAL, atom, atoms, aud
 RASTER = (WIDTH, HEIGHT)
 DISPLAYED = (980, 1308)
 CROP = {"crop_top": 50, "crop_bottom": 50, "crop_left": 66, "crop_right": 66}
-OUTPUT_MATRIX = (*CLOCKWISE_MATRIX[:6], 0, *CLOCKWISE_MATRIX[7:])
 DISPLAY_FILTER = "crop=1308:980:66:50:exact=1,transpose=clock"
 
 
-def geometry(video, matrix):
+def source_geometry(video):
+    require((video["width"], video["height"]) == RASTER, "The source raster differs from the qualified profile")
     descriptors = {entry["side_data_type"]: entry for entry in video["side_data_list"]}
     require(len(video["side_data_list"]) == len(descriptors) == 2, "Expected separate cropping and display matrix")
     require(all(descriptors["Frame Cropping"][key] == value for key, value in CROP.items()),
@@ -33,13 +33,20 @@ def geometry(video, matrix):
     transform = descriptors["Display Matrix"]
     values = tuple(int(value) for row in transform["displaymatrix"].strip().splitlines()
                    for value in row.split(":", 1)[1].split())
-    require(transform["rotation"] == -90 and values == matrix, "Display rotation or translation differs")
+    require(transform["rotation"] == -90 and values == CLOCKWISE_MATRIX, "Display rotation or translation differs")
+
+
+def portrait_geometry(video):
+    require((video["width"], video["height"]) == DISPLAYED, "The coded raster must be portrait")
+    require(not any(entry["side_data_type"] in {"Frame Cropping", "Display Matrix"}
+                    for entry in video.get("side_data_list", [])), "The portrait must not depend on the container")
 
 
 def video_frames(ffprobe, path, video):
     frames = probe_json(ffprobe, path, "-select_streams", "v:0", "-show_frames", "-show_entries",
                         "frame=pts,duration,width,height,interlaced_frame")["frames"]
-    require(frames and all((frame["width"], frame["height"]) == RASTER and frame["interlaced_frame"] == 0
+    dimensions = video["width"], video["height"]
+    require(frames and all((frame["width"], frame["height"]) == dimensions and frame["interlaced_frame"] == 0
                            for frame in frames), "Decoded raster or scan order changed")
     time_base = Fraction(video["time_base"])
     return [(frame["pts"] * time_base, frame["duration"] * time_base) for frame in frames]
@@ -72,9 +79,7 @@ def normalization(full_range):
     return "scale=in_range=pc:out_range=pc,format=yuv420p" if full_range else "format=yuv420p"
 
 
-def visible_frames(ffmpeg, path, full_range, automatic):
-    normal = normalization(full_range)
-    filters = normal if automatic else normal + "," + DISPLAY_FILTER
+def visible_frames(ffmpeg, path, filters, automatic):
     fingerprints = run([ffmpeg, "-nostdin", "-v", "error", "-xerror", *input_arguments(path, automatic),
                         "-map", "0:v:0", "-vf", filters, "-c:v", "rawvideo", "-threads:v", "1",
                         "-fps_mode", "passthrough", "-f", "framemd5", "-"]).decode("ascii").splitlines()
@@ -83,16 +88,16 @@ def visible_frames(ffmpeg, path, full_range, automatic):
     return [line.rsplit(",", 1)[1].strip() for line in fingerprints if line and not line.startswith("#")]
 
 
-def measure_vmaf(ffmpeg, source, output, frame_count, full_range, displayed):
+def measure_vmaf(ffmpeg, source, output, frame_count, full_range):
     # Align corresponding frames after comparing their original clocks independently.
     normal = normalization(full_range)
     filters = (f"[0:v]{normal},settb=1/25,setpts=N[dist];"
-               f"[1:v]{normal},settb=1/25,setpts=N[ref];"
+               f"[1:v]{normal},{DISPLAY_FILTER},settb=1/25,setpts=N[ref];"
                "[dist][ref]libvmaf=model=version=vmaf_v0.6.1:feature=name=psnr:n_subsample=1:shortest=1:"
                "repeatlast=0:n_threads=4:log_fmt=json:log_path=measurement.json")
     with tempfile.TemporaryDirectory() as work:
-        result = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-xerror", *input_arguments(output, displayed),
-                                 *input_arguments(source, displayed), "-lavfi", filters, "-an", "-fps_mode", "passthrough",
+        result = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-xerror", *input_arguments(output, False),
+                                 *input_arguments(source, False), "-lavfi", filters, "-an", "-fps_mode", "passthrough",
                                  "-enc_time_base", "filter", "-f", "null", "-"], cwd=work, capture_output=True,
                                 check=True, timeout=180)
         require(not result.stderr, result.stderr.decode(errors="replace"))
@@ -139,9 +144,9 @@ def verify_publication(ffmpeg, ffprobe, source, output, fixture, row, timing=ins
     output_audio = track(converted, "audio")
     require(source_video["codec_name"] == "h264" and source_video["codec_tag_string"] == "avc1"
             and output_video["codec_name"] == "av1" and output_video["pix_fmt"] == "yuv420p"
-            and all(source_video[key] == output_video[key] for key in VIDEO_SIGNAL)
+            and all(source_video[key] == output_video[key] for key in VIDEO_SIGNAL if key not in {"width", "height"})
             and source_video["sample_aspect_ratio"] == output_video["sample_aspect_ratio"] == "1:1",
-            "Video layout, dimensions or colour signal changed")
+            "Video format, pixel aspect ratio or colour signal changed")
     source_data = [stream["codec_tag_string"] for stream in original if stream["codec_type"] == "data"]
     require(len(original) == 4 and source_data == ["mebx", "mebx"] and len(converted) == 3
             and track(converted, "attachment")["tags"]["filename"] == "slimdeo-camera-data.zip",
@@ -150,8 +155,8 @@ def verify_publication(ffmpeg, ffprobe, source, output, fixture, row, timing=ins
             and output_audio["codec_name"] == "flac" and output_audio["bits_per_raw_sample"] == "24"
             and all(item["channels"] == 1 and item["sample_rate"] == "44100" for item in (source_audio, output_audio)),
             "Expected AAC LC and FLAC 24-bit at mono 44.1 kHz")
-    geometry(source_video, CLOCKWISE_MATRIX)
-    geometry(output_video, OUTPUT_MATRIX)
+    source_geometry(source_video)
+    portrait_geometry(output_video)
     frame_count, source_start, output_start, maximum_drift = timing(ffprobe, source, output, source_video, output_video)
     start_a, samples_a = audio_frames(ffprobe, source, source_audio, True)
     start_b, samples_b = audio_frames(ffprobe, output, output_audio, False)
@@ -159,18 +164,21 @@ def verify_publication(ffmpeg, ffprobe, source, output, fixture, row, timing=ins
             and pcm_digest(ffmpeg, source, samples_a) == pcm_digest(ffmpeg, output),
             "Audio samples or video-relative timing differ")
     full_range = source_video["color_range"] == "pc"
-    for path in (source, output):
-        automatic = visible_frames(ffmpeg, path, full_range, True)
-        require(len(automatic) == frame_count and automatic == visible_frames(ffmpeg, path, full_range, False),
-                "Automatically displayed samples differ from a centred crop and clockwise quarter turn")
-    raster, raster_chroma = measure_vmaf(ffmpeg, source, output, frame_count, full_range, False)
-    displayed, displayed_chroma = measure_vmaf(ffmpeg, source, output, frame_count, full_range, True)
+    normal = normalization(full_range)
+    source_frames = visible_frames(ffmpeg, source, normal, True)
+    require(len(source_frames) == frame_count
+            and source_frames == visible_frames(ffmpeg, source, normal + "," + DISPLAY_FILTER, False),
+            "The source presentation differs from the qualified crop and quarter turn")
+    portrait_frames = visible_frames(ffmpeg, output, normal, False)
+    require(len(portrait_frames) == frame_count and portrait_frames == visible_frames(ffmpeg, output, normal, True),
+            "The decoder does not show the same portrait without automatic orientation")
+    displayed, displayed_chroma = measure_vmaf(ffmpeg, source, output, frame_count, full_range)
     require(output.stat().st_size < source.stat().st_size and Fraction(row["vmaf_full"]) >= 95,
             "Publication requires a strict size gain and an integral VMAF score at target")
     packets, archive_bytes = verify_archive(ffmpeg, ffprobe, source, output, source_start,
                                             int(fixture["metadata_sequence"]), movie_clock)
     print(row["file"], frame_count, samples_a, packets, archive_bytes, f"{float(maximum_drift) * 1000:.6f}",
-          f"{raster:.6f}", f"{displayed:.6f}", f"{min(raster_chroma, displayed_chroma):.6f}", sep="\t", flush=True)
+          f"{displayed:.6f}", f"{displayed_chroma:.6f}", sep="\t", flush=True)
 
 
 def main(verify=verify_publication, description=__doc__):
@@ -189,7 +197,7 @@ def main(verify=verify_publication, description=__doc__):
     require(fixtures and sorted(row["file"] for row in rows) == sorted(fixtures), "Bench and frozen corpus differ")
     occupied = sha256(args.outputs / "occupied.mkv")
     print("file\tvideo_frames\taudio_samples_per_channel\tmetadata_packets\tarchive_bytes\tmax_timing_drift_ms"
-          "\tvmaf_raster\tvmaf_displayed\tmin_chroma_psnr", flush=True)
+          "\tvmaf_displayed\tmin_chroma_psnr", flush=True)
     for row in rows:
         fixture = fixtures[row["file"]]
         source = args.corpus / args.group / row["file"]
