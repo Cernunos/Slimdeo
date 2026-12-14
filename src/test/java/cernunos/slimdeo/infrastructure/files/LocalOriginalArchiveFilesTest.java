@@ -29,6 +29,7 @@ class LocalOriginalArchiveFilesTest {
     void verifiesTheCopyWhileTheSourceStillExistsAndPreservesCollidingNames() throws Exception {
         Path first = createSource("first", "Premier clip");
         Path second = createSource("second", "Deuxième clip");
+        Path firstLocation = first.toRealPath();
         Path parent = Files.createDirectory(directory.resolve("archives"));
         Path archive = files.createArchive(parent);
         String firstProof = WorkspaceSource.sha256OfRegularFile(first);
@@ -61,8 +62,8 @@ class LocalOriginalArchiveFilesTest {
         try (var input = Files.newInputStream(receipt)) {
             properties.load(input);
         }
-        assertEquals(first.toString(), properties.getProperty("source"));
-        assertEquals(firstCopy.toString(), properties.getProperty("archive"));
+        assertEquals(firstLocation, Path.of(properties.getProperty("source")));
+        assertEquals(firstCopy, Path.of(properties.getProperty("archive")));
         assertEquals(firstProof, properties.getProperty("sha256"));
         assertFalse(Files.exists(Path.of(properties.getProperty("holding"))));
     }
