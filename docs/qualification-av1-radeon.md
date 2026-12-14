@@ -1,5 +1,7 @@
 # Qualification AV1 sur Radeon
 
+Ce banc qualifie un premier parcours AMD. La [qualification publique](feuille-de-route.md#qualification-pour-la-diffusion-publique) prévoit aussi un parcours CPU de référence et des recettes NVIDIA vérifiées sur leurs propres configurations. Celles-ci peuvent réutiliser le vérificateur de production et le protocole de comparaison des candidats.
+
 ## Où la RX 7900 XTX peut intervenir
 
 La RX 7900 XTX dispose d’un moteur vidéo VCN 4.0. AMD annonce l’encodage AV1 en 4:2:0 sur 8 et 10 bits. Les 24 Go de mémoire vidéo ne changent pas les formats pris en charge. Windows expose un accès avec `av1_amf` dans FFmpeg. Sur Ubuntu, `av1_vaapi` est un autre chemin à vérifier avec le pilote Mesa et un essai d’encodage réel. Les deux utilisent le profil AV1 Main. [Fiche AMD](https://www.amd.com/en/products/graphics/desktops/radeon/7000-series/amd-radeon-rx-7900xtx.html) · [Matrice VCN](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/GPU%20and%20APU%20HW%20Features%20and%20Support) · [AMF dans FFmpeg 8.1](https://ffmpeg.org/doxygen/8.1/amfenc__av1_8c_source.html) · [VA-API dans FFmpeg 8.1](https://ffmpeg.org/doxygen/8.1/vaapi__encode__av1_8c_source.html)
