@@ -4,12 +4,12 @@ package cernunos.slimdeo.exposition.javafx;
 
 import java.util.EnumMap;
 import java.util.Map;
+import cernunos.slimdeo.application.batch.BatchSavings;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 
-/** Counts recorded decisions and sums the measured savings of outputs confirmed to be present. */
-record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs, double savedBytes) {
+/** Combines the result statuses and the measured savings shown in the shared batch view. */
+record BatchReport(int total, Map<Outcome, Integer> counts, BatchSavings savings) {
     enum Outcome { SAVED, MISSING, REPLACED, UNAVAILABLE, UNVERIFIED, REJECTED, CONFLICT, FAILED, INCOMPLETE, BLOCKED }
 
     BatchReport {
@@ -26,22 +26,15 @@ record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs,
         var counts = new EnumMap<Outcome, Integer>(Outcome.class);
         counts.put(Outcome.BLOCKED, total - ready);
         int complete = 0;
-        int measured = 0;
-        double saved = 0;
         for (var update : snapshot.updates()) {
             Outcome outcome = outcome(update);
             if (outcome != Outcome.INCOMPLETE) {
                 counts.merge(outcome, 1, Integer::sum);
                 complete++;
             }
-            if (outcome == Outcome.SAVED && update.result().filter(BatchReport::hasMeasuredSavings).isPresent()) {
-                var result = update.result().orElseThrow();
-                measured++;
-                saved += result.sourceBytes() - result.candidateBytes();
-            }
         }
         counts.put(Outcome.INCOMPLETE, ready - complete);
-        return new BatchReport(total, counts, measured, saved);
+        return new BatchReport(total, counts, snapshot.savings());
     }
 
     static Outcome outcome(Update update) {
@@ -57,9 +50,5 @@ record BatchReport(int total, Map<Outcome, Integer> counts, int measuredOutputs,
             case FAILED -> Outcome.FAILED;
             case RUNNING, INTERRUPTED, NOT_RUN -> Outcome.INCOMPLETE;
         };
-    }
-
-    private static boolean hasMeasuredSavings(Av1ConversionResult result) {
-        return result.candidateBytes() > 0 && result.candidateBytes() < result.sourceBytes();
     }
 }

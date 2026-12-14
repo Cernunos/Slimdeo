@@ -76,7 +76,8 @@ final class BatchHistoryDialog {
     private Snapshot displayed;
 
     BatchHistoryDialog(Window owner, Messages messages, DurableAv1Batch batch, PassagePreview preview,
-                       boolean allowRetry, BooleanSupplier replaceDraft, Consumer<RetryDraft> showRetryDraft) {
+                       boolean allowRetry, BooleanSupplier replaceDraft, Consumer<RetryDraft> showRetryDraft,
+                       ArchiveOriginalsDialog archives) {
         this.messages = messages;
         this.batch = batch;
         this.preview = preview;
@@ -85,7 +86,7 @@ final class BatchHistoryDialog {
         this.showRetryDraft = showRetryDraft;
         reportRows = new BatchTable(messages);
         reportResults = new BatchResults(messages);
-        reportActions = new BatchResultControls(messages, reportRows,
+        reportActions = new BatchResultControls(messages, reportRows, archives,
                 id -> fileAction(id, batch::openSource),
                 id -> fileAction(id, batch::openPublished),
                 id -> fileAction(id, batch::showDestinationFolder),
@@ -391,7 +392,7 @@ final class BatchHistoryDialog {
         refresh.setDisable(busy);
         origin.setDisable(busy);
         reportActions.refresh(busy || displayed == null, allowRetry,
-                displayed != null && displayed.videoTreatment().lut().isPresent(), Optional.ofNullable(displayed).map(Snapshot::id));
+                displayed != null && displayed.videoTreatment().lut().isPresent(), Optional.ofNullable(displayed));
     }
 
     private Window dialogWindow() {

@@ -22,12 +22,14 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.util.StringConverter;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
 /** Result actions follow the selected plan identities whenever the table is sorted or filtered. */
 final class BatchResultControls {
     private final Messages messages;
     private final BatchTable rows;
+    private final ArchiveOriginalsDialog originalArchive;
     private final ChoiceBox<Optional<Outcome>> filter = new ChoiceBox<>();
     private final MenuButton actions = new MenuButton();
     private final MenuItem source = new MenuItem();
@@ -37,15 +39,18 @@ final class BatchResultControls {
     private final MenuItem copyOutput = new MenuItem();
     private final MenuItem retry = new MenuItem();
     private final MenuItem exportReport = new MenuItem();
+    private final MenuItem archiveOriginals = new MenuItem();
     private final Button compare = new Button();
     private final HBox bar;
     private Optional<UUID> batchId = Optional.empty();
 
-    BatchResultControls(Messages messages, BatchTable rows, Consumer<UUID> openSource, Consumer<UUID> openOutput,
+    BatchResultControls(Messages messages, BatchTable rows, ArchiveOriginalsDialog originalArchive,
+                        Consumer<UUID> openSource, Consumer<UUID> openOutput,
                         Consumer<UUID> showFolder, Consumer<List<UUID>> prepareRetry, Runnable comparePassage,
                         Consumer<Boolean> clipboardFeedback, Consumer<UUID> exportBatchReport) {
         this.messages = messages;
         this.rows = rows;
+        this.originalArchive = originalArchive;
         var choices = new ArrayList<Optional<Outcome>>();
         choices.add(Optional.empty());
         for (var outcome : Outcome.values()) {
@@ -73,12 +78,15 @@ final class BatchResultControls {
         exportReport.setId("batch-result-export-report");
         exportReport.setText(messages.text("batch.report.export"));
         exportReport.setOnAction(event -> batchId.ifPresent(exportBatchReport));
+        archiveOriginals.setId("batch-result-archive-originals");
+        archiveOriginals.setText(messages.text("batch.originals.action"));
+        archiveOriginals.setOnAction(event -> batchId.ifPresent(id -> originalArchive.show(actions.getScene().getWindow(), id)));
         actions.setText(messages.text("batch.action.menu"));
         actions.setId("batch-result-actions");
         actions.setAccessibleText(messages.text("batch.action.help"));
         actions.setTooltip(new Tooltip(messages.text("batch.action.help")));
         actions.getItems().setAll(open, source, folder, new SeparatorMenuItem(), copySource, copyOutput,
-                new SeparatorMenuItem(), retry, exportReport);
+                new SeparatorMenuItem(), retry, exportReport, new SeparatorMenuItem(), archiveOriginals);
 
         compare.setId("batch-compare-passage");
         compare.setText(messages.text("passage.compare"));
@@ -124,12 +132,15 @@ final class BatchResultControls {
         return compare;
     }
 
+    ArchiveOriginalsDialog originalArchive() {
+        return originalArchive;
+    }
+
     void resetFilter() {
         filter.getSelectionModel().selectFirst();
     }
 
-    void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo, Optional<UUID> batchId) {
-        this.batchId = batchId;
+    void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo, Optional<Snapshot> snapshot) {
         var selected = rows.selectedResults();
         var primary = primarySelection();
         boolean usesLut = primary.flatMap(row -> row.entry().recipeOverride())
@@ -141,8 +152,7 @@ final class BatchResultControls {
         copyOutput.setDisable(busy || primary.flatMap(row -> row.entry().destination()).isEmpty());
         retry.setDisable(busy || !allowsRetry || selected.isEmpty()
                 || selected.stream().anyMatch(row -> !retryable(row.outcome())));
-        exportReport.setDisable(busy || batchId.isEmpty());
-        actions.setDisable(exportReport.isDisable());
+        refreshReportActions(busy, snapshot);
         filter.setDisable(busy);
         var passage = rows.selectedPassage();
         compare.setVisible(!usesLut);
@@ -150,6 +160,13 @@ final class BatchResultControls {
         compare.setDisable(busy || usesLut || passage.isEmpty());
         compare.setAccessibleText(passage.map(selection -> compare.getText() + " " + messages.passageRange(selection.report()))
                 .orElse(compare.getText()));
+    }
+
+    private void refreshReportActions(boolean busy, Optional<Snapshot> snapshot) {
+        batchId = snapshot.map(Snapshot::id);
+        exportReport.setDisable(busy || batchId.isEmpty());
+        archiveOriginals.setDisable(busy || snapshot.filter(ArchiveOriginalsDialog::available).isEmpty());
+        actions.setDisable(exportReport.isDisable());
     }
 
     private Optional<BatchTable.SelectedRow> primarySelection() {

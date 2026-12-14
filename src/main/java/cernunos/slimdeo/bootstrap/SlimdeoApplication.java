@@ -40,7 +40,7 @@ public final class SlimdeoApplication extends Application {
         Locale locale = named.containsKey("language") ? options.locale() : configured.orElse(options.locale());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
                 locale, MediaExecutables.usesBundledTools(), app.files(), languagePreferences, configured,
-                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections);
+                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections, app.originals());
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
         if (report != null) {

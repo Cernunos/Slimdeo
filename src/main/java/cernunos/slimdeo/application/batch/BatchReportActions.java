@@ -33,6 +33,15 @@ final class BatchReportActions {
         this.desktop = desktop;
     }
 
+    static StoredBatch report(BatchStore.Locked locked, UUID batchId) throws IOException {
+        var archived = locked.loadArchived(batchId);
+        if (archived.isPresent()) {
+            return archived.orElseThrow();
+        }
+        return locked.load().filter(batch -> batch.id().equals(batchId))
+                .orElseThrow(() -> new BatchStoreException(BatchStoreException.Reason.CHANGED));
+    }
+
     static Row selectedRow(StoredBatch batch, UUID rowId) throws BatchStoreException {
         int index = batch.rowIds().indexOf(rowId);
         if (index < 0) {
@@ -63,22 +72,25 @@ final class BatchReportActions {
     }
 
     void openPublished(Row row) throws IOException, InterruptedException {
+        openVideo(requirePublishedOutput(row));
+    }
+
+    Path requirePublishedOutput(Row row) throws BatchActionException, InterruptedException {
         if (row.state().phase() != Phase.PUBLISHED) {
             throw new BatchActionException(Reason.OUTPUT_UNAVAILABLE);
         }
         Path destination = row.entry().destination().orElseThrow();
         var before = outputIdentity(destination);
         switch (inspectOutput(row)) {
-            case MATCHES -> {
-                if (before.isEmpty() || !before.equals(outputIdentity(destination))) {
-                    throw new BatchActionException(Reason.OUTPUT_UNAVAILABLE);
-                }
-                openVideo(destination);
-            }
+            case MATCHES -> { }
             case MISSING -> throw new BatchActionException(Reason.OUTPUT_MISSING);
             case REPLACED -> throw new BatchActionException(Reason.OUTPUT_REPLACED);
             case UNAVAILABLE -> throw new BatchActionException(Reason.OUTPUT_UNAVAILABLE);
         }
+        if (before.isEmpty() || !before.equals(outputIdentity(destination))) {
+            throw new BatchActionException(Reason.OUTPUT_UNAVAILABLE);
+        }
+        return destination;
     }
 
     void openSource(Row row) throws IOException, InterruptedException {

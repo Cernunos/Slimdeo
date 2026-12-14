@@ -128,6 +128,11 @@ final class BatchDialogs {
         return answer.equals(interrupt) ? CloseDuringBatch.INTERRUPT : CloseDuringBatch.KEEP_OPEN;
     }
 
+    boolean confirmOriginalArchive(Path folder) {
+        return confirm("batch.originals.action", messages.format("batch.originals.confirm", folder),
+                "batch.originals.move", "batch-originals-confirm");
+    }
+
     private boolean confirm(String title, String body, String action, String id) {
         var confirm = new ButtonType(messages.text(action), ButtonBar.ButtonData.OK_DONE);
         var cancel = new ButtonType(messages.text("batch.keep"), ButtonBar.ButtonData.CANCEL_CLOSE);

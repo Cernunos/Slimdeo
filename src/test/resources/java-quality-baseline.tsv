@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Initial scan: main c240c37. Ceilings decrease as the code is simplified.
 # metric	maximum	symbol
-COMPLEXITY	13	cernunos.slimdeo.application.batch.DurableAv1Batch#snapshot(StoredBatch,boolean)
 COMPLEXITY	15	cernunos.slimdeo.application.batch.PlanAv1Batch#planDestinations(BatchRequest,Optional<Path>,DraftInventory,boolean)
 COMPLEXITY	16	cernunos.slimdeo.application.batch.PlanAv1Batch#preview(Source,Optional<FileIdentity>,BatchRequest,Optional<Path>,boolean,Optional<Av1OutputNaming.Template>,BatchRequest.RowOptions,int,Optional<Problem>)
 COMPLEXITY	14	cernunos.slimdeo.application.batch.StoredRow#<init>(Phase,Optional<Av1ConversionResult>,Optional<String>,Optional<String>,Optional<String>,Optional<String>)
@@ -28,12 +27,11 @@ METHOD_LINES	64	cernunos.slimdeo.exposition.javafx.PassageDialog#show(PassageRep
 METHOD_LINES	65	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte[])
 METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
-TYPE_LINES	449	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_LINES	439	cernunos.slimdeo.exposition.javafx.BatchTable
-TYPE_LINES	580	cernunos.slimdeo.exposition.javafx.Messages
+TYPE_LINES	566	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_LINES	1253	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_LINES	431	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier
 TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
-TYPE_METHODS	40	cernunos.slimdeo.application.batch.DurableAv1Batch
-TYPE_METHODS	66	cernunos.slimdeo.exposition.javafx.Messages
+TYPE_METHODS	36	cernunos.slimdeo.application.batch.DurableAv1Batch
+TYPE_METHODS	65	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_METHODS	77	cernunos.slimdeo.exposition.javafx.SlimdeoView

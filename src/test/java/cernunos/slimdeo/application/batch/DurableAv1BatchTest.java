@@ -4,6 +4,7 @@ package cernunos.slimdeo.application.batch;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -328,6 +329,12 @@ class DurableAv1BatchTest {
         assertEquals("verified", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
         assertEquals(1, fixture.encoder.encodes);
+        var profile = archived.savings().profiles().getFirst();
+        assertEquals(Optional.of("ffv1"), profile.codec());
+        assertEquals(BatchSavings.Orientation.LANDSCAPE, profile.orientation());
+        assertEquals(BigInteger.valueOf(Files.size(fixture.source) - Files.size(fixture.output)), profile.summary().savedBytes());
+        Files.delete(fixture.source);
+        assertEquals(archived.savings(), restarted.restoreArchived(id).savings());
     }
 
     @Test

@@ -4,6 +4,7 @@ package cernunos.slimdeo.exposition.javafx;
 
 import java.util.Locale;
 import javafx.geometry.Pos;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.FlowPane;
@@ -13,23 +14,33 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
-/** A proportional outcome bar with a readable count beside each color. */
+/** The shared batch outcomes and savings summary. */
 final class BatchResults {
     private final Messages messages;
+    private final BatchSavingsMessages savingsMessages;
     private final Label title = new Label();
+    private final Button profiles = new Button();
     private final Label savings = new Label();
+    private final Label scope = new Label();
+    private final Label coverage = new Label();
     private final GridPane bar = new GridPane();
     private final FlowPane legend = new FlowPane(16, 5);
-    private final VBox panel = new VBox(7, title, savings, bar, legend);
+    private final VBox panel = new VBox(7, new FlowPane(12, 4, title, profiles), savings, scope, coverage, bar, legend);
 
     BatchResults(Messages messages) {
         this.messages = messages;
+        savingsMessages = new BatchSavingsMessages(messages);
         panel.setId("batch-results");
         panel.getStyleClass().add("batch-results");
         title.getStyleClass().add("detail-title");
-        savings.setWrapText(true);
-        savings.visibleProperty().bind(savings.textProperty().isNotEmpty());
-        savings.managedProperty().bind(savings.visibleProperty());
+        profiles.setId("batch-savings-profiles");
+        profiles.setText(messages.text("batch.savings.profiles"));
+        profiles.managedProperty().bind(profiles.visibleProperty());
+        savings.setId("batch-savings-total");
+        savings.getStyleClass().add("batch-savings-highlight");
+        optionalLine(savings);
+        optionalLine(scope);
+        optionalLine(coverage);
         bar.setId("batch-results-chart");
         bar.setMinHeight(Region.USE_PREF_SIZE);
         bar.getStyleClass().add("batch-results-chart");
@@ -41,7 +52,7 @@ final class BatchResults {
 
     void show(BatchReport report) {
         title.setText(messages.format("batch.results.title", report.total()));
-        savings.setText(messages.batchSavings(report));
+        showSavings(report);
         bar.getChildren().clear();
         bar.getColumnConstraints().clear();
         legend.getChildren().clear();
@@ -51,6 +62,24 @@ final class BatchResults {
                 addOutcome(outcome, count, 100.0 * count / report.total());
             }
         }
+    }
+
+    private void showSavings(BatchReport report) {
+        var summary = report.savings().overall();
+        savings.setText(summary.available() == 0 ? "" : savingsMessages.gain(summary));
+        scope.setText(summary.measured() == 0 ? "" : messages.text("batch.savings.scope"));
+        coverage.setText(summary.measured() == 0 ? "" : savingsMessages.coverage(summary));
+        profiles.setVisible(!report.savings().profiles().isEmpty());
+        profiles.setOnAction(event -> {
+            BatchStatisticsDialog.show(profiles.getScene().getWindow(), messages, report.savings());
+            profiles.requestFocus();
+        });
+    }
+
+    private static void optionalLine(Label label) {
+        label.setWrapText(true);
+        label.visibleProperty().bind(label.textProperty().isNotEmpty());
+        label.managedProperty().bind(label.visibleProperty());
     }
 
     private void addOutcome(Outcome outcome, int count, double percent) {

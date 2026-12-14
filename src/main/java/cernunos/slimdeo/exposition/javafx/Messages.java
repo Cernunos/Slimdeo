@@ -344,19 +344,6 @@ final class Messages {
         return error instanceof UnsupportedSourceException ? conversionError(error) : text("batch.rendering.error");
     }
 
-    String batchSavings(BatchReport report) {
-        int saved = report.count(BatchReport.Outcome.SAVED);
-        if (saved == 0) {
-            return "";
-        }
-        if (report.measuredOutputs() == 0) {
-            return text("batch.results.savingsUnavailable");
-        }
-        String total = format("batch.results.savings", fileSize(report.savedBytes()));
-        return report.measuredOutputs() == saved ? total
-                : format("batch.results.savingsPartial", total, report.measuredOutputs(), saved);
-    }
-
     String queueError(Throwable error) {
         if (error instanceof BatchStoreException failure) {
             return text("batch.error." + failure.reason().name());

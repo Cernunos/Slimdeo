@@ -3,6 +3,7 @@
 package cernunos.slimdeo.exposition.javafx;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import cernunos.slimdeo.application.batch.BatchSavings;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -48,11 +50,14 @@ class BatchReportTest {
         assertEquals(9, report.total());
         assertEquals(Map.of(Outcome.SAVED, 3, Outcome.REJECTED, 1, Outcome.CONFLICT, 1,
                 Outcome.FAILED, 1, Outcome.INCOMPLETE, 2, Outcome.BLOCKED, 1), report.counts());
-        assertEquals(2, report.measuredOutputs());
-        assertEquals(1524.0, report.savedBytes());
+        var savings = report.savings().overall();
+        assertEquals(2, savings.measured());
+        assertEquals(BigInteger.valueOf(1524), savings.savedBytes());
         var french = new Messages(Locale.FRENCH);
         assertEquals("Bilan du lot · 9 fichiers", french.format("batch.results.title", report.total()));
-        assertEquals("Gain de taille  1,49 Kio · Sorties mesurées 2/3", french.batchSavings(report));
+        var display = new BatchSavingsMessages(french);
+        assertEquals("37,65 % · < 0,01 Mo économisés", display.gain(savings));
+        assertEquals("Tailles mesurées 2/3", display.coverage(savings));
     }
 
     @Test
@@ -63,7 +68,7 @@ class BatchReportTest {
 
         var english = new Messages(Locale.ENGLISH);
         assertEquals("Batch results · 1 file", english.format("batch.results.title", report.total()));
-        assertEquals("The size reduction is unavailable for this batch.", english.batchSavings(report));
+        assertEquals("Size reduction unavailable", new BatchSavingsMessages(english).gain(report.savings().overall()));
     }
 
     @Test
@@ -85,9 +90,27 @@ class BatchReportTest {
             assertEquals(1, report.count(outcome), outcome.name());
         }
         assertEquals(0, report.count(Outcome.INCOMPLETE));
-        assertEquals(1, report.measuredOutputs());
-        assertEquals(1024.0, report.savedBytes());
-        assertEquals("Gain de taille  1 Kio", new Messages(Locale.FRENCH).batchSavings(report));
+        var savings = report.savings().overall();
+        assertEquals(1, savings.measured());
+        assertEquals(BigInteger.valueOf(1024), savings.savedBytes());
+        assertEquals("50 % · < 0,01 Mo économisés", new BatchSavingsMessages(new Messages(Locale.FRENCH)).gain(savings));
+    }
+
+    @Test
+    void showsTheWeightedPercentageAndMegabytesTogetherForThePixelLot() {
+        var summary = new BatchSavings.Summary(9, 9, 9, BigInteger.valueOf(361_281_296), BigInteger.valueOf(102_451_053),
+                Optional.of(new BatchSavings.ScoreRange(new BigDecimal("95.325229"), new BigDecimal("98.142325"))));
+        var display = new BatchSavingsMessages(new Messages(Locale.FRENCH));
+
+        assertEquals("71,64 % · 258,83 Mo économisés", display.gain(summary));
+        assertEquals("361,28 Mo avant · 102,45 Mo en MKV", display.sizes(summary));
+        assertEquals("MKV vérifiés 9/9", display.count(summary));
+        assertEquals("VMAF intégral 95,33–98,14", display.vmaf(summary));
+        assertEquals("", display.coverage(summary));
+        assertEquals("HEVC · Portrait", display.profile(
+                new BatchSavings.Profile(Optional.of("hevc"), BatchSavings.Orientation.PORTRAIT, summary)));
+        assertEquals("Type de fichier non renseigné", display.profile(
+                new BatchSavings.Profile(Optional.empty(), BatchSavings.Orientation.UNSPECIFIED, summary)));
     }
 
     private static BatchPlan.Entry ready(int index) {
