@@ -2,19 +2,19 @@
 
 ## Extension aux MP4 filmés
 
-La [PR #53](https://github.com/Cernunos/Slimdeo/pull/53) sert de référence pour cet incrément. Dans le parcours avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95, les huit originaux disponibles sont refusés avant l’encodage pour le motif `UNSUPPORTED_SOURCE_ADDITIONAL_TRACK`. Le rapport de neuf lignes confirme ces huit refus et décrit un neuvième HEVC en portrait dont l’original reste à rejouer. Les fichiers d’origine et leurs identifiants restent hors du dépôt.
+La version de la PR #53 sert de référence pour cet incrément. Avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95, le rapport de référence indique neuf refus avant l’encodage pour le motif `UNSUPPORTED_SOURCE_ADDITIONAL_TRACK`. Le premier rejeu a reproduit les huit refus des originaux disponibles. Le neuvième original, un HEVC en portrait, a rejoint la campagne finale. Les fichiers d’origine et leurs identifiants restent hors du dépôt. [PR #53](https://github.com/Cernunos/Slimdeo/pull/53)
 
 | Groupe observé | Témoins disponibles | Profil visé par l’extension |
 | --- | ---: | --- |
 | MP4 HEVC en paysage | 3 | HEVC `hvc1`, SDR BT.709 pleine plage, 4:2:0 sur 8 bits, AAC LC stéréo à 48 kHz. Une piste `application/meta` et une piste `application/microvideo-image-meta`. |
-| MP4 HEVC en portrait | 3 | Même profil, avec pixels carrés et matrice orthogonale exacte de −90° sans translation. Le MKV porte la rotation dans les pixels. |
+| MP4 HEVC en portrait | 4 | Même profil, avec pixels carrés et matrice orthogonale exacte de −90° sans translation. Le MKV porte la rotation dans les pixels. |
 | MP4 H.264 issu de Motion Photo | 2 | H.264 High `avc1`, SDR BT.709 pleine plage, 4:2:0 sur 8 bits, AAC LC stéréo à 48 kHz. Trois MIME Android distincts `application/motionphoto-highres`, `application/microvideo-meta-stream` et `application/microvideo-image-meta`. Les témoins font 1 024 × 768 avant la rotation de −90°. |
 
-Dans les six HEVC filmés, `stts` déclare un seul échantillon de durée nulle pour `application/microvideo-image-meta`. Les tables du MP4 le référencent dans `mdat`, avec des octets présents. FFprobe 8.1.4 l’omet de ses listes de paquets, même sans les éditions du conteneur. Dans les deux MP4 H.264, des échantillons terminaux d’autres pistes `mett` peuvent aussi avoir une durée nulle.
+Dans les sept HEVC filmés, `stts` déclare un seul échantillon de durée nulle pour `application/microvideo-image-meta`. Les tables du MP4 le référencent dans `mdat`, avec des octets présents. FFprobe 8.1.4 l’omet de ses listes de paquets, même sans les éditions du conteneur. Les deux MP4 H.264 contiennent aussi des échantillons terminaux de durée nulle dans d’autres pistes `mett`.
 
 La lecture directe exige que la durée nulle appartienne au dernier échantillon, que la somme des durées précédentes corresponde à la durée déclarée et que les tables placent tous les octets concernés dans `mdat`. Elle exige une piste sans liste d’édition ni décalage entre décodage et présentation. L’archive ZIP conserve les octets du `moov` et place l’échantillon dans `data-tracks-raw/track-{id}-offset-{position}.bin`. Si FFprobe restitue cet échantillon avec une durée déduite, l’identité, l’horloge, l’heure et l’empreinte sont comparées aux tables et octets d’origine. La durée brute reste dans `stts`.
 
-Les huit sources ont une chronologie vidéo à pas variable. Sur les deux H.264, la dernière image est présente à la fin déclarée de la piste et son intervalle brut est nul. FFprobe expose cette image avec une durée de présentation positive. La recette vérifie que le MKV présente bien toutes les images, tandis que l’archive conserve les tables d’origine. Pour chaque image intermédiaire, l’intervalle entre deux débuts successifs doit correspondre à celui de la source. La durée du bloc MKV doit également rejoindre le début suivant. Ces comparaisons tolèrent au plus 1 ms. Pour la dernière image, le début, la durée et la fin sont vérifiés directement avec la même tolérance. Pour le portrait, les boîtes de la vidéo et du film corroborent la matrice. La géométrie finale et la comparaison de qualité se réfèrent à l’image orientée à la lecture.
+Les neuf sources ont une chronologie vidéo à pas variable. Sur les deux H.264, la dernière image est présente à la fin déclarée de la piste et son intervalle brut est nul. FFprobe expose cette image avec une durée de présentation positive. La recette vérifie que le MKV présente bien toutes les images, tandis que l’archive conserve les tables d’origine. Pour chaque image intermédiaire, l’intervalle entre deux débuts successifs doit correspondre à celui de la source. La durée du bloc MKV doit également rejoindre le début suivant. Ces comparaisons tolèrent au plus 1 ms. Pour la dernière image, le début, la durée et la fin sont vérifiés directement avec la même tolérance. Pour le portrait, les boîtes de la vidéo et du film corroborent la matrice. La géométrie finale et la comparaison de qualité se réfèrent à l’image orientée à la lecture.
 
 Le mode **Audio automatique** conserve les paquets AAC des profils Pixel qualifiés avec échantillons `mett` de durée nulle. Cette copie conserve les intervalles de l’horloge audio observés sur ces fichiers. La preuve compare les paquets, leur calage relatif à l’image et l’intégralité du PCM décodé.
 
@@ -35,9 +35,17 @@ java -Dslimdeo.media.dir="$SLIMDEO_MEDIA" --class-path target/classes \
   tools/MeasureTimedMovProfiles.java "$CORPUS_PIXEL" "$SORTIES_PIXEL" .mp4 > "$MESURES_PIXEL"
 ```
 
-### Mesures sur les originaux disponibles
+### Mesures sur les neuf originaux
 
-Sous Linux avec FFmpeg et FFprobe 8.1.4, la reconstruction des archives des huit sources passe un contrôle indépendant des tables et des octets. Les `moov` sont identiques aux originaux. Les huit ZIP couvrent 4 276 échantillons de données, dont 11 à durée nulle. Ce contrôle isole l’archivage des métadonnées. Le bilan de conversion applique en plus la preuve vidéo et audio, la cible de qualité et le gain de taille.
+Sous Linux avec FFmpeg et FFprobe 8.1.4, les neuf sources produisent un MKV avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95. Le lot passe de 361 281 296 à 102 451 053 octets, soit **71,64 % de gain**. Les originaux restent identiques.
+
+| Profil | Sorties enregistrées | VMAF intégral | Gain sur la taille cumulée |
+| --- | ---: | ---: | ---: |
+| HEVC paysage | 3/3 | 95,37–96,59 | 73,14 % |
+| HEVC portrait | 4/4 | 95,37–96,76 | 60,99 % |
+| H.264 Motion Photo | 2/2 | 95,33–98,14 | 42,79 % |
+
+Un second contrôle des MKV par décodage et lecture directe des fichiers compare 4 371 images et vérifie leur chronologie à 1 ms près. Les paquets AAC et le PCM décodé concordent avec les sources. Les archives jointes contiennent les `moov` octet pour octet et les 4 383 échantillons des pistes `mett`, dont 12 de durée nulle. La vérification compare les données, positions et horodatages aux tables du MP4 d’origine. Pour les six portraits, les pixels décodés correspondent mieux à l’orientation attendue qu’à son opposée dans la comparaison SSIM.
 
 ## Qualification initiale du HEVC à deux pistes
 
