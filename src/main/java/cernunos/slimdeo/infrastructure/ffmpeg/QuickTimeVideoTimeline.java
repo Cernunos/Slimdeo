@@ -17,11 +17,18 @@ import static cernunos.slimdeo.application.conversion.UnsupportedSourceException
 
 /** Video presentation times established from the original QuickTime sample tables. */
 record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, boolean fractionalCadence) {
+    private static final long PORTRAIT_MP4_CLOCK = 90_000;
+    private static final long PORTRAIT_MP4_TERMINAL_TRIM_TICKS = 2;
+
     QuickTimeVideoTimeline {
         frames = List.copyOf(frames);
     }
 
-    record Frame(long pts, long duration, long declaredDuration) { }
+    record Frame(long pts, long duration, long expectedDecodeDuration) {
+        boolean matchesDecodedDuration(long value, boolean mayReportPresentationDuration) {
+            return value == expectedDecodeDuration || (mayReportPresentationDuration && value == duration);
+        }
+    }
 
     static Optional<QuickTimeVideoTimeline> inspect(Path source, QuickTimeDisplay display)
             throws IOException, InterruptedException {
@@ -62,17 +69,31 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
             dts += delta;
         }
         if (!matchesDuration(dts, tables, portraitMp4)) {
+            reconcileTerminalDuration(frames, dts - tables.mediaDuration(), tables, portraitMp4);
+        }
+        return frames;
+    }
+
+    private static void reconcileTerminalDuration(List<Frame> frames, long trim, QuickTimeVideoTables tables,
+                                                  boolean portraitMp4) throws UnsupportedSourceException {
+        var terminal = frames.getLast();
+        if (!portraitMp4 || tables.mediaClock() != PORTRAIT_MP4_CLOCK || trim <= 0
+                || trim > PORTRAIT_MP4_TERMINAL_TRIM_TICKS || trim >= terminal.duration()) {
             throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_DURATION,
                     "The video decode intervals do not account for the declared media duration.");
         }
-        return frames;
+        // The unedited MP4 media header can end a few ticks inside its final sample. Keep
+        // the earlier intervals from stts and require the decoder to corroborate this end.
+        long effectiveDuration = terminal.duration() - trim;
+        frames.set(frames.size() - 1, new Frame(terminal.pts(), effectiveDuration, terminal.expectedDecodeDuration()));
     }
 
     private static boolean matchesDuration(long summed, QuickTimeVideoTables tables, boolean portraitMp4) {
         long declared = tables.mediaDuration();
         // The qualified 90 kHz MP4 clock can declare one extra tick in mdhd. The actual interval
         // still comes from every stts sample and is independently compared with the decoder.
-        return summed == declared || (portraitMp4 && tables.mediaClock() == 90_000 && summed == declared - 1);
+        return summed == declared
+                || (portraitMp4 && tables.mediaClock() == PORTRAIT_MP4_CLOCK && summed == declared - 1);
     }
 
     private static void verifyComposition(QuickTimeVideoTables tables, long start, long end) throws IOException {
@@ -105,7 +126,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
             // Only the last displayed frame keeps its decode duration. Earlier frames end at the next PTS.
             long duration = i + 1 == frames.size() ? frame.duration() : frames.get(i + 1).pts() - frame.pts();
             verifyInterval(duration, maxDecodeInterval);
-            intervals.add(new Frame(frame.pts() - start, duration, frame.declaredDuration()));
+            intervals.add(new Frame(frame.pts() - start, duration, frame.expectedDecodeDuration()));
             minimum = Math.min(minimum, duration);
             maximum = Math.max(maximum, duration);
         }

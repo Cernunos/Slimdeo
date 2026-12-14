@@ -5,6 +5,7 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,7 +40,26 @@ class Mp4PortraitIntegrationTest {
     @ParameterizedTest
     @EnumSource(value = AudioMode.class, names = {"AUTO", "COPY"})
     void analyzesAndPublishesAnUneditedPortraitWithVariablePresentationTimes(AudioMode audioMode) throws Exception {
-        Path source = portrait(90, 1);
+        assertAnalyzesAndPublishes(portrait(Presentation.MANY_GAPS, 90, 1), audioMode, 48);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = AudioMode.class, names = {"AUTO", "COPY"})
+    void publishesAnAlmostConstantPortraitWithAShorterVideoHeaderAndLongerAudio(AudioMode audioMode) throws Exception {
+        Path source = portrait(Presentation.SINGLE_GAP, 90, -2);
+
+        Path destination = assertAnalyzesAndPublishes(source, audioMode, 62);
+
+        var videoEnd = frames(destination).getLast().end();
+        assertWithinTolerance(new BigDecimal("2.071400"), videoEnd);
+        var expectedAudioEnd = new BigDecimal("2.112000");
+        assertWithinTolerance(expectedAudioEnd, audioEnd(source));
+        var convertedAudioEnd = audioEnd(destination);
+        assertWithinTolerance(expectedAudioEnd, convertedAudioEnd);
+        assertTrue(convertedAudioEnd.compareTo(videoEnd) > 0);
+    }
+
+    private Path assertAnalyzesAndPublishes(Path source, AudioMode audioMode, int expectedFrames) throws Exception {
         byte[] sourceDigest = sha256(source);
         Path destination = directory.resolve("portrait-av1.mkv");
         var converter = BoundedH264AnalysisIntegrationTest.converter();
@@ -52,7 +72,7 @@ class Mp4PortraitIntegrationTest {
         assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(95)) >= 0, result::toString);
         assertEquals(Optional.of(audioMode == AudioMode.COPY ? "aac" : "flac"), result.outputAudioCodec());
         assertPortrait(destination);
-        assertTimeline(source, destination);
+        assertTimeline(source, destination, expectedFrames);
         assertEquals(audioPcm(source, audioMode), audioPcm(destination, audioMode));
 
         byte[] destinationDigest = sha256(destination);
@@ -60,11 +80,20 @@ class Mp4PortraitIntegrationTest {
                 () -> converter.convert(source, destination, 95, audioMode, ignored -> { }));
         assertArrayEquals(sourceDigest, sha256(source));
         assertArrayEquals(destinationDigest, sha256(destination));
+        return destination;
     }
 
     @Test
     void refusesAVideoDurationInconsistentWithTheUneditedSampleTimes() throws Exception {
-        Path source = portrait(90, 2);
+        assertRefusesDuration(portrait(Presentation.MANY_GAPS, 90, 2));
+    }
+
+    @Test
+    void refusesAShorterVideoHeaderOutsideTheQualifiedOffset() throws Exception {
+        assertRefusesDuration(portrait(Presentation.SINGLE_GAP, 90, -3));
+    }
+
+    private static void assertRefusesDuration(Path source) throws Exception {
         var converter = BoundedH264AnalysisIntegrationTest.converter();
         var failure = assertThrows(UnsupportedSourceException.class,
                 () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
@@ -73,23 +102,29 @@ class Mp4PortraitIntegrationTest {
 
     @Test
     void refusesAnUnqualifiedOrientationMatrix() throws Exception {
-        Path source = portrait(180, 0);
+        Path source = portrait(Presentation.MANY_GAPS, 180, 0);
         var converter = BoundedH264AnalysisIntegrationTest.converter();
         var failure = assertThrows(UnsupportedSourceException.class,
                 () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
         assertEquals(Reason.UNSUPPORTED_VIDEO_METADATA, failure.reason());
     }
 
-    private Path portrait(int rotation, int extraHeaderTicks) throws Exception {
+    private Path portrait(Presentation presentation, int rotation, int extraHeaderTicks) throws Exception {
         Path video = directory.resolve("raster.mp4");
-        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
-                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
-                "-f", "lavfi", "-i", "aevalsrc=0.25*sin(2*PI*440*t)|0.1*sin(2*PI*700*t):s=48000:d=1.6",
-                "-map", "0:v:0", "-map", "1:a:0", "-vf", "select=not(eq(mod(n\\,5)\\,1)),"
-                        + "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+        var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=" + presentation.videoSeconds,
+                "-f", "lavfi", "-i", "aevalsrc=0.25*sin(2*PI*440*t)|0.1*sin(2*PI*700*t):s=48000:d="
+                        + presentation.audioSeconds,
+                "-map", "0:v:0", "-map", "1:a:0", "-vf", presentation.schedule
+                        + ",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-threads:v", "2", "-bf", "0", "-pix_fmt", "yuv420p",
-                "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k", "-use_editlist", "0",
-                "-video_track_timescale", "90000", video.toString()), TOOL_TIMEOUT);
+                "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k", "-use_editlist", "0"));
+        if (presentation == Presentation.SINGLE_GAP) {
+            // The AAC delay packet starts at zero and the 428-tick video gap survives encoding.
+            command.addAll(List.of("-af", "asetpts=PTS+1024", "-enc_time_base:v", "filter"));
+        }
+        command.addAll(List.of("-video_track_timescale", "90000", video.toString()));
+        MediaCommands.run(directory, command, TOOL_TIMEOUT);
         Path source = directory.resolve("portrait à cadence variable.mp4");
         MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
                 "-display_rotation:v:0", Integer.toString(rotation), "-i", video.toString(), "-map", "0", "-c", "copy",
@@ -103,6 +138,9 @@ class Mp4PortraitIntegrationTest {
             assertEquals(0, file.readInt());
             file.seek(header.payload() + 16);
             int duration = file.readInt();
+            if (presentation == Presentation.SINGLE_GAP) {
+                assertEquals(186_428, duration);
+            }
             file.seek(header.payload() + 16);
             file.writeInt(duration + extraHeaderTicks);
         }
@@ -128,10 +166,10 @@ class Mp4PortraitIntegrationTest {
         assertTrue(video.sideData().isEmpty(), video::toString);
     }
 
-    private void assertTimeline(Path source, Path destination) throws Exception {
+    private void assertTimeline(Path source, Path destination, int expectedFrames) throws Exception {
         var before = frames(source);
         var after = frames(destination);
-        assertEquals(48, before.size());
+        assertEquals(expectedFrames, before.size());
         assertEquals(before.size(), after.size());
         assertTrue(before.stream().map(FrameTime::duration).distinct().count() > 1);
         for (int index = 0; index < before.size(); index++) {
@@ -155,6 +193,22 @@ class Mp4PortraitIntegrationTest {
         return result;
     }
 
+    private BigDecimal audioEnd(Path path) throws Exception {
+        var probe = FfmpegTrackLayout.probe(path, "-select_streams", "a:0", "-show_entries", "frame=pts_time,nb_samples");
+        try (var rows = new ProbeRows(MediaCommands.run(directory, probe, TOOL_TIMEOUT), "frame")) {
+            ProbeRows.Row last = null;
+            for (var row = rows.next(); row != null; row = rows.next()) {
+                last = row;
+            }
+            if (last == null) {
+                throw new IOException("No decoded audio in fixture: " + path);
+            }
+            var duration = new BigDecimal(last.field("nb_samples"))
+                    .divide(BigDecimal.valueOf(48_000), 9, RoundingMode.HALF_UP);
+            return new BigDecimal(last.field("pts_time")).add(duration);
+        }
+    }
+
     private static void assertWithinTolerance(BigDecimal source, BigDecimal candidate) {
         assertTrue(source.subtract(candidate).abs().compareTo(MAX_DIFFERENCE) <= 0, () -> source + " / " + candidate);
     }
@@ -169,6 +223,21 @@ class Mp4PortraitIntegrationTest {
     private record FrameTime(BigDecimal start, BigDecimal duration) {
         BigDecimal end() {
             return start.add(duration);
+        }
+    }
+
+    private enum Presentation {
+        MANY_GAPS("2", "1.6", "select=not(eq(mod(n\\,5)\\,1))"),
+        SINGLE_GAP("2.0666666667", "2.090666666666667", "settb=1/90000,setpts=PTS+if(gt(N\\,0)\\,428\\,0)");
+
+        final String videoSeconds;
+        final String audioSeconds;
+        final String schedule;
+
+        Presentation(String videoSeconds, String audioSeconds, String schedule) {
+            this.videoSeconds = videoSeconds;
+            this.audioSeconds = audioSeconds;
+            this.schedule = schedule;
         }
     }
 }

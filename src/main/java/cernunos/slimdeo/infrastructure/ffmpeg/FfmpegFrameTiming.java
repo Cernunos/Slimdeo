@@ -82,11 +82,13 @@ final class FfmpegFrameTiming {
             throw mismatch("The decoded QuickTime frame clock disagrees with the source track timescale.");
         }
         boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(tracks);
+        boolean portraitMp4 = display.filter(QuickTimeDisplay::portraitMp4).isPresent();
         var expected = timeline.frames();
+        var terminal = expected.getLast();
         try (var frames = new ProbeRows(report, "frame")) {
             Row observed = firstFrame(frames, tracks);
             for (var planned : expected) {
-                requireQuickTimeFrame(observed, planned, timeline.origin());
+                requireQuickTimeFrame(observed, planned, timeline.origin(), portraitMp4 && planned.pts() == terminal.pts());
                 requirePicture(observed, video, implicitLimitedRange, display);
                 observed = frames.next();
             }
@@ -95,27 +97,26 @@ final class FfmpegFrameTiming {
             }
         }
         BigDecimal clock = timeBase(video);
-        var last = expected.getLast();
-        long endTicks = last.pts() + last.duration();
-        if (display.filter(QuickTimeDisplay::portraitMp4).isPresent()
-                && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
+        long endTicks = terminal.pts() + terminal.duration();
+        if (portraitMp4 && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
             throw mismatch("The rotated MP4 decoder reports a different duration or frame count than its sample table.");
         }
         var end = time(endTicks, clock);
         return new Observed(time(timeline.origin(), clock), duration(end), expected.size(), Optional.of(timeline));
     }
 
-    private static void requireQuickTimeFrame(Row frame, QuickTimeVideoTimeline.Frame expected, long origin)
+    private static void requireQuickTimeFrame(Row frame, QuickTimeVideoTimeline.Frame expected, long origin,
+                                              boolean terminalPortraitMp4)
             throws IOException {
-        // The decoded duration corroborates the sample table's declaration for this frame.
-        // Presentation durations come from the sorted timestamps and the terminal interval.
+        // FFprobe versions can report the last MP4 frame's whole decode interval or its
+        // duration clipped at the media header. The qualified stream end is checked separately.
         if (frame == null || frame.number("pts") != origin + expected.pts() || !"0".equals(frame.field("repeat_pict"))) {
             throw mismatch("A decoded QuickTime frame disagrees with the qualified presentation timestamps.");
         }
         if ((frame.field("duration").isEmpty() && frame.field("pkt_duration").isEmpty())
-                || frame.duration() != expected.declaredDuration()) {
+                || !expected.matchesDecodedDuration(frame.duration(), terminalPortraitMp4)) {
             throw new UnsupportedSourceException(Reason.QUICKTIME_VIDEO_TIMELINE_DURATION,
-                    "A decoded QuickTime frame lacks the positive duration declared in the sample table.");
+                    "A decoded video frame has no duration or disagrees with the verified source timeline.");
         }
     }
 

@@ -16,12 +16,15 @@ import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason
 import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVideoTimeline.Frame;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuickTimeVideoTimelineTest {
     private static final QuickTimeDisplay DISPLAY = new QuickTimeDisplay(1440, 1080, 50, 50, 66, 66, -90,
             List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824));
+    private static final QuickTimeDisplay PORTRAIT_MP4 = new QuickTimeDisplay(1920, 1080, 0, 0, 0, 0, 90,
+            Mp4PortraitDisplay.MATRIX);
     private static final byte[] ABSENT = new byte[0];
     private static final int CLOCK = 600;
     private static final int[] DURATIONS = {20, 35, 30};
@@ -35,6 +38,31 @@ class QuickTimeVideoTimelineTest {
         assertEquals(0, timeline.origin());
         assertEquals(CLOCK, timeline.timescale());
         assertEquals(List.of(new Frame(0, 20, 20), new Frame(20, 35, 35), new Frame(55, 30, 30)), timeline.frames());
+    }
+
+    @Test
+    void reconcilesThePortraitMp4TerminalPresentationAndKeepsTheDecodeIntervals() throws Exception {
+        byte[] sizes = atom("stsz", ints(0, 128, 3));
+        byte[] times = runs("stts", 0, new int[] {3428, 3000, 3000});
+        var source = movieWithClocks(sizes, times, 1000, 90_000, 9426, ABSENT);
+        var timeline = QuickTimeVideoTimeline.inspect(source, PORTRAIT_MP4).orElseThrow();
+        assertEquals(List.of(new Frame(0, 3428, 3428), new Frame(3428, 3000, 3000),
+                new Frame(6428, 2998, 3000)), timeline.frames());
+        var terminal = timeline.frames().getLast();
+        assertTrue(terminal.matchesDecodedDuration(3000, true));
+        assertTrue(terminal.matchesDecodedDuration(2998, true));
+        assertFalse(terminal.matchesDecodedDuration(2999, true));
+        assertFalse(terminal.matchesDecodedDuration(2998, false));
+    }
+
+    @Test
+    void refusesToHideTheOnlyTicksOfTheFinalPortraitMp4Frame() throws Exception {
+        byte[] sizes = atom("stsz", ints(0, 128, 3));
+        byte[] times = runs("stts", 0, new int[] {3428, 3000, 2});
+        var source = movieWithClocks(sizes, times, 1000, 90_000, 6428, ABSENT);
+        var refusal = assertThrows(UnsupportedSourceException.class,
+                () -> QuickTimeVideoTimeline.inspect(source, PORTRAIT_MP4));
+        assertEquals(Reason.QUICKTIME_VIDEO_TIMELINE_DURATION, refusal.reason());
     }
 
     @Test
@@ -218,7 +246,12 @@ class QuickTimeVideoTimelineTest {
 
     private Path movieWithTables(byte[] sizes, byte[] stts, int movieClock, int mediaDuration, byte[] edit,
                                  byte[]... extraTiming) throws IOException {
-        byte[] clock = atom("mdhd", ints(0, 0, 0, CLOCK, mediaDuration));
+        return movieWithClocks(sizes, stts, movieClock, CLOCK, mediaDuration, edit, extraTiming);
+    }
+
+    private Path movieWithClocks(byte[] sizes, byte[] stts, int movieClock, int mediaClock, int mediaDuration,
+                                 byte[] edit, byte[]... extraTiming) throws IOException {
+        byte[] clock = atom("mdhd", ints(0, 0, 0, mediaClock, mediaDuration));
         byte[] handler = atom("hdlr", ints(0, 0, IsoMediaBoxes.type("vide")));
         byte[][] children = new byte[2 + extraTiming.length][];
         children[0] = sizes;
