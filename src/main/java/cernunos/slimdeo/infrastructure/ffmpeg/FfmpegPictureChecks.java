@@ -16,12 +16,18 @@ final class FfmpegPictureChecks {
 
     static void requireSourceFrame(Row frame, Row video, boolean implicitLimitedRange, Optional<QuickTimeDisplay> display)
             throws UnsupportedSourceException {
+        requireSourceFrame(frame, video, implicitLimitedRange, display, false);
+    }
+
+    static void requireSourceFrame(Row frame, Row video, boolean implicitLimitedRange, Optional<QuickTimeDisplay> display,
+                                   boolean pendingH264ClockProof) throws UnsupportedSourceException {
         if (!geometry(frame).equals(geometry(video))
                 || !color(frame, implicitLimitedRange).equals(color(video, implicitLimitedRange))) {
             throw new UnsupportedSourceException(Reason.VIDEO_FORMAT_CHANGES,
                     "The picture format or color parameters change during the input.");
         }
-        boolean recognized = display.map(value -> value.allowsSourceFrame(frame)).orElseGet(() -> onlyIdentification(frame));
+        boolean recognized = display.map(value -> value.allowsSourceFrame(frame))
+                .orElseGet(() -> allowedFrameSideData(frame, pendingH264ClockProof));
         if (!recognized) {
             var reason = display.map(value -> value.rotatedMp4() ? Reason.MP4_DISPLAY_MATRIX : Reason.QUICKTIME_DISPLAY_MATRIX)
                     .orElse(Reason.UNSUPPORTED_VIDEO_FRAME_METADATA);
@@ -46,7 +52,7 @@ final class FfmpegPictureChecks {
                 || display.filter(value -> !value.allowsSourceFrame(original)).isPresent()) {
             return Optional.of(MediaCheck.DIMENSIONS);
         }
-        if ((display.isEmpty() && !onlyIdentification(converted))
+        if ((display.isEmpty() && !allowedFrameSideData(converted, false))
                 || !sameColor(original, converted, implicitLimitedRange, lutApplied)) {
             return Optional.of(MediaCheck.COLOR);
         }
@@ -87,10 +93,11 @@ final class FfmpegPictureChecks {
         return color(original, implicitLimitedRange);
     }
 
-    private static boolean onlyIdentification(Row row) {
+    private static boolean allowedFrameSideData(Row row, boolean pendingH264ClockProof) {
         // The usual x264/x265 encoder identification SEI is not video format or color signaling.
-        return row.sideData().stream().allMatch(data -> "H.26[45] User Data Unregistered SEI message"
-                .equals(data.get("side_data_type")));
+        return row.sideData().stream().map(data -> data.get("side_data_type"))
+                .allMatch(type -> "H.26[45] User Data Unregistered SEI message".equals(type)
+                        || (pendingH264ClockProof && H264FrameClock.DECODED_CLOCK.equals(type)));
     }
 
     private record PictureColor(String pixels, String range, String matrix, String transfer, String primaries, String chroma) { }

@@ -74,8 +74,15 @@ final class MediaCommands {
     static DiagnosticReport runWithDiagnostics(Path workingDirectory, List<String> command, Duration timeout)
             throws IOException, InterruptedException {
         var diagnostics = new AtomicReference<String>();
-        byte[] output = execute(workingDirectory, command, timeout, MediaCommands::readOutput, null, diagnostics::set);
+        byte[] output = execute(workingDirectory, command, timeout, MediaCommands::readOutput, null, diagnostics::set,
+                false);
         return new DiagnosticReport(new String(output, StandardCharsets.UTF_8), diagnostics.getPlain());
+    }
+
+    /** Streams native output and trace lines together under the same process lifetime and cancellation rules. */
+    static <T> T readCombinedOutput(Path workingDirectory, List<String> command, Duration timeout,
+                                    OutputReader<T> outputReader) throws IOException, InterruptedException {
+        return execute(workingDirectory, command, timeout, outputReader, null, null, true);
     }
 
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
@@ -96,18 +103,19 @@ final class MediaCommands {
     }
 
     @FunctionalInterface
-    private interface OutputReader<T> {
+    interface OutputReader<T> {
         T read(InputStream input) throws IOException;
     }
 
     private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
                                  OutputReader<T> outputReader, FrameUpdates updates)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeout, outputReader, updates, null);
+        return execute(workingDirectory, command, timeout, outputReader, updates, null, false);
     }
 
     private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
-                                 OutputReader<T> outputReader, FrameUpdates updates, Consumer<String> diagnostics)
+                                 OutputReader<T> outputReader, FrameUpdates updates, Consumer<String> diagnostics,
+                                 boolean mergeErrorStream)
             throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
@@ -116,6 +124,7 @@ final class MediaCommands {
         try (var workspaceCommand = WorkspaceMediaCommand.open(workingDirectory)) {
             Process process = new ProcessBuilder(absoluteCommand(command))
                     .directory(workingDirectory.toFile())
+                    .redirectErrorStream(mergeErrorStream)
                     .start();
             try {
                 workspaceCommand.started(process);

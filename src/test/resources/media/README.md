@@ -191,3 +191,22 @@ Les variantes défavorables gardent les mêmes données vidéo. Deux tables `ctt
 La ressource `quicktime-fractional.mov.gz.b64` reprend la mire de recadrage avec 92 images et une horloge vidéo et film de 600 ticks/s. Pour la régénérer, reprends la commande ci-dessus avec `rate=30000/1001`, `-t 3.07` et ajoute `-movie_timescale 600`. Le reste du signal reste identique. Dans le script Python, écris la ressource `quicktime-fractional.mov.gz.b64` avec `sequence=0`. La taille du MOV décompressé est de 128 458 octets et son SHA-256 est `647d6b55b1943f841fe026aee2c95c04800589805c1717cbb176e5b059a50e20`.
 
 Le test reprend les données et le calendrier audio et `mebx` de cette ressource. Il place les intervalles de 21 ticks aux indices 23 et 72 pour exercer les deux arrondis au pair. La variante de dérive place ces deux intervalles l’un après l’autre avec la même durée totale. Les autres variantes doublent un PTS, retirent la durée terminale ou raccourcissent l’édition vidéo. Les recettes de remplacement de source et de reprise après annulation exercent aussi ce profil.
+
+## Fixtures AVC avec horloge de cadencement Sony
+
+Quatre MP4 synthétiques contiennent les mêmes 30 images progressives H.264 à 25 images/s et deux sinusoïdes en PCM stéréo à 48 kHz. Trois déclarent une piste auxiliaire `rtmd` synthétique et la marque XAVC. La quatrième fournit le même marqueur vidéo sans piste caméra. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+
+Le message Picture Timing répète `pic_struct=0`, `clock_timestamp_flag=1`, `ct_type=0`, `nuit_field_based_flag=1`, `counting_type=3`, `discontinuity_flag=1`, `cnt_dropped_flag=0`, `n_frames=0` et un `time_offset` nul codé sur 24 bits. La mire nominale omet toute heure, minute ou seconde à chaque image. La mire « minuit » déclare explicitement 00:00:00:00 à la première image. FFprobe affiche le même libellé pour ces deux mires. La mire tardive déclare explicitement 00:00:01:00 à la trentième image. La piste auxiliaire contient uniquement un échantillon synthétique dont le test compare les octets et le minutage avec l’archive de la sortie.
+
+Reproduire les ressources depuis la racine du dépôt avec FFmpeg `n8.1.4-18-g22b33bc196-20261210`, son encodeur `libx264` et Python 3.
+
+```bash
+python3 tools/generate_sony_picture_timing_fixtures.py src/test/resources/media
+```
+
+| Mire | SHA-256 du MP4 décodé |
+| --- | --- |
+| Horloge vide Sony | `426c12b4b05b0a6cd6f6025715ecbbebb67a82543effc9d1fab57be170bee64d` |
+| Minuit explicite | `7a761f550d7bedf41ea5a3c4d917f553bb4bd25948b6bf98d9e40606aa05bebf` |
+| Horloge tardive | `9016c795a92372d9bdc36705561f26b0ebfda79c484b62712db8c2010e4a1079` |
+| Horloge vide sans piste caméra | `2defaa489bb018ab06b9375e346b071986213f90ae21adefcd355ca4cb23a1ba` |

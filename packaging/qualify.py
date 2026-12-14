@@ -4,7 +4,9 @@
 """Qualify exact distributable files on a fresh Windows or Ubuntu runner."""
 
 import argparse
+import base64
 import configparser
+import gzip
 import hashlib
 import json
 import os
@@ -448,6 +450,36 @@ def exercise_publication_refusals(desktop, launcher, work, state):
     return lines
 
 
+def exercise_h264_camera_clock(desktop, launcher, work):
+    fixtures = ROOT.parent / "src" / "test" / "resources" / "media"
+    marker = work / "sony-empty-clock.mp4"
+    midnight = work / "sony-midnight.mp4"
+    for source in (marker, midnight):
+        resource = fixtures / f"{source.name}.gz.b64"
+        source.write_bytes(gzip.decompress(base64.b64decode(resource.read_bytes())))
+
+    state = work / "h264-camera-state"
+    output = work / "h264-camera-AV1.mkv"
+    receipt = convert(desktop, launcher, state, marker, output, work / "h264-camera.txt", previous=False)
+    verify_camera_data(desktop.media_executable(launcher, "ffmpeg"),
+                       desktop.media_executable(launcher, "ffprobe"), marker, output)
+
+    protected = file_hashes((midnight, output))
+    refused_output = work / "h264-midnight-AV1.mkv"
+    refused_report = work / "h264-midnight.txt"
+    process = desktop.launch(launcher, f"--qualify-input={midnight}", f"--qualify-output={refused_output}",
+                             f"--qualify-report={refused_report}", state=state, require_success=False)
+    desktop.app_receipt(launcher, refused_report, "rejected")
+    generation = uuid.UUID(read_receipt(state / "batch.properties")["batch.generation"])
+    row = read_receipt(state / f"row-{generation}-0.properties")
+    check(process.returncode != 0 and not refused_output.exists()
+          and row.get("row.issue.videoMetadataReason") == "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_FRAME_METADATA",
+          "A genuine H.264 midnight clock must be refused before encoding")
+    verify_preserved(protected)
+    return (f"The installed app qualified H.264 Picture Timing with VMAF {receipt['vmaf']} and unchanged rtmd packet data. "
+            "It refused a complete midnight clock before publication and preserved both the source and the prior output.")
+
+
 def verify_camera_timecode(ffmpeg, ffprobe, source, output):
     raw = run(ffprobe, "-v", "error", "-show_entries",
               f"stream=codec_type:stream_tags=TIMECODE,filename,mimetype:format_tags={CAPTURE_TAG}",
@@ -462,11 +494,15 @@ def verify_camera_timecode(ffmpeg, ffprobe, source, output):
     attachments = [track.get("tags", {}) for track in tracks if track.get("codec_type") == "attachment"]
     check(attachments == [{"filename": "slimdeo-camera-data.zip", "mimetype": "application/zip"}],
           "The published video is missing its camera data attachment")
+    verify_camera_data(ffmpeg, ffprobe, source, output)
+
+
+def verify_camera_data(ffmpeg, ffprobe, source, output):
     original_data = run(ffprobe, "-v", "error", "-show_optional_fields", "always", "-select_streams", "d",
                         "-show_streams", "-show_packets", "-show_data", "-of", "xml", source,
                         capture_output=True).stdout
     check(read_camera_archive(ffmpeg, output, "data-tracks.xml") == original_data,
-          "The archived report changed the timecode packets or stream metadata")
+          "The archived report changed the camera data packets or stream metadata")
 
 
 def read_camera_archive(ffmpeg, output, member):
@@ -717,6 +753,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     verify_float_audio_pipe(ffmpeg)
     lines.append("The installed FFmpeg returned the complete native-rate F32LE stereo signal on stdout.")
     lines.extend(exercise_publication_refusals(desktop, launcher, work, work / "refusals-state"))
+    lines.append(exercise_h264_camera_clock(desktop, launcher, work))
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)
@@ -836,10 +873,12 @@ def arm_cycle(desktop, installer, directory):
                     previous=False, expected_video=PROFESSIONAL_VIDEO)
             verify_camera_timecode(desktop.media_executable(launcher, "ffmpeg"),
                                   desktop.media_executable(launcher, "ffprobe"), source, output)
+            clock = exercise_h264_camera_clock(desktop, launcher, work)
         finally:
             desktop.uninstall(work / "uninstall.log")
     lines = record_environment(desktop, windows_arm=True)
     lines.append("Verified SHA-256, installed, launched in French, converted 4:2:2 10-bit with timecode and uninstalled.")
+    lines.append(clock)
     for line in lines:
         print(line)
 
