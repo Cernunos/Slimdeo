@@ -1,0 +1,26 @@
+# Prompt du prochain lot Slimdeo
+
+Travaille sur **`Cernunos/Slimdeo`**. Lis `AGENTS.md`, `docs/architecture.md`, `docs/modele-metier.md`, `docs/feuille-de-route.md` et `docs/qualification-videotheque-multiappareils.md`. Utilise la feuille de route comme référence de priorité et livre **un seul incrément cohérent**.
+
+## Choisir la branche à traiter
+
+Vérifie l’état réel de `main`, de la **PR #56**, de son SHA de tête et de ses vérifications. Le point de départ documenté est `main` à `3cd9978` et #56 à `cca5f90e`. Utilise le SHA effectivement vérifié au démarrage.
+
+- **Si #56 est ouverte**, termine cette PR. Suis la CI et les installateurs Windows et Ubuntu jusqu’au résultat, traite les échecs récupérables, puis lie les paquets et leur révision. Exerce le bilan et l’historique, les durées disponibles et manquantes, l’archivage, la mise à la corbeille après confirmation et la restauration sur fichiers synthétiques. Vérifie le comportement si la sortie a changé ou si la corbeille est indisponible. Consigne ce qui reste à exercer sur un poste physique. Laisse la décision de fusion et de diffusion à Alexandre. Passe ensuite à la clause de passation.
+- **Si #56 est intégrée**, repars de `main` au SHA vérifié et engage le lot Sony ci-dessous. Si elle a été fermée sans intégration, consigne le motif et résous ce point de départ avant d’engager un autre lot.
+
+## Premier lot de développement après #56
+
+**Permettre à Slimdeo de traiter les deux originaux Sony H.264 témoins.** Le Sony α7 III UHD 25p et l’α7 V 1080p50 refusent avant l’encodage pour `UNSUPPORTED_VIDEO_FRAME_METADATA`. L’examen des deux flux a trouvé le même marqueur H.264 Picture Timing incomplet. Les champs d’heure, minute et seconde sont absents. Le décodeur signale tout de même du SMPTE 12‑1. La piste caméra `rtmd` est distincte. La qualification de ces deux fichiers rend aussi possible une future mesure de performance sur de gros rushs Sony.
+
+1. Reproduis le refus par le parcours normal. Vérifie la forme du marqueur sur tout le flux, le timecode caméra réellement présent, le lien temporel avec les images et les preuves déjà disponibles dans l’archive caméra. Distingue la reconnaissance d’un profil, la production d’un candidat et sa publication.
+2. Conçois l’admission de la forme établie à partir des champs du flux, dans la filière existante. Réemploie les preuves de chronologie, de couleur et de données caméra. Sépare dans le code la lecture H.264 et la règle de qualification du traitement. Détermine le sort des marqueurs selon la preuve obtenue. Conserve un refus explicite lorsque la conservation d’un timecode réel ou de données inconnues ne peut être démontrée.
+3. Crée des mires synthétiques pour la forme incomplète observée, un timecode réel y compris `00:00:00:00`, une variante incohérente en cours de vidéo et une source déjà compatible. Vérifie la conservation du timecode réel quand la recette sait le prouver. Vérifie aussi les régressions sur les familles AVC/HEVC, la reprise et la non-publication en cas de preuve incomplète.
+4. Rejoue les deux originaux à 95 VMAF en rendu d’origine lorsqu’ils sont accessibles. Compare l’identité des originaux avant et après. Vérifie cadence et temps de présentation, géométrie, signal et audio, ainsi que l’archive des données Sony. Une sortie doit être strictement plus petite et passer la preuve intégrale. Un refus restant doit porter son motif exact. Mesure les durées par étape, le temps total et les octets. Laisse les médias, noms, chemins, empreintes et données privées hors du dépôt et du rapport partagé.
+5. Pour le parcours utilisateur touché, vérifier l’inspection, la présentation du motif, le rapport anonymisé et les interactions pertinentes au clavier, en taille minimale et dans les langues de recette. Exécuter les tests ciblés, puis `./mvnw verify -Dmedia.integration=true -Dav1.integration=true` avec les outils qualifiés. Conserver ArchUnit et les seuils de qualité Java. Qualifier les paquets selon `docs/qualification.md`.
+
+Fournis une seule PR testée et documentée, avec le SHA de départ, les résultats des deux témoins ou la cause de leur indisponibilité, les régressions, la CI, les liens des paquets qualifiés et les limites. Le périmètre de ce lot est la compatibilité Sony H.264. La piste `mett` unique, le HDR et l’intégration GPU ont leurs propres étapes dans la feuille de route.
+
+## Passation à appliquer à chaque lot
+
+À la fin du lot, vérifie `main`, la PR active, sa révision, la feuille de route et les preuves réellement obtenues. Mets la feuille de route à jour et justifie le choix du prochain lot par un besoin utilisateur, ses dépendances et les résultats observés. Si une preuve indispensable manque, prépare un prompt de reprise du même lot. Rédige dans `docs/prompt-prochain-lot.md` un prompt autonome prêt à copier avec le dépôt, la révision de départ vérifiée, le but, le parcours, le périmètre, les invariants, les cas limites, les mesures, les critères d’acceptation et les livrables. Distingue les faits qualifiés, les limites et les actions qui relèvent d’Alexandre. Termine le nouveau prompt en recopiant mot pour mot cette section de passation. Clôture le lot courant avec ses preuves et ce prompt. Engage le lot suivant à la demande d’Alexandre.

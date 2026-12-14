@@ -13,6 +13,6 @@
 
 ## Préparation du lot suivant
 
-À la fin de chaque lot, vérifie l’état de `main`, de la PR et de la feuille de route. Propose un prompt prêt à copier pour le prochain lot et explique la priorité retenue à partir des besoins et des résultats observés.
+Consulte [l’ordre des lots](docs/feuille-de-route.md#ordre-des-prochains-lots) et le [prompt courant](docs/prompt-prochain-lot.md) avant de démarrer. Termine la PR de travail en cours avant d’en ouvrir une autre. Relie les tests et paquets à leur révision. Si une preuve indispensable reste indisponible, indique ce qui bloque et prépare la reprise.
 
-Un bon prompt précise le dépôt et la révision de départ, le problème à résoudre, le parcours attendu, le périmètre et les critères d’acceptation. Il énonce les invariants de sûreté et de compatibilité, les cas limites à tester, les preuves à consigner et les livrables attendus. Il demande de distinguer les essais réalisés, leurs mesures et les limites de qualification. Termine le prompt par la même demande pour le lot qui le suivra, en rappelant ces critères.
+À la fin de chaque lot, vérifie l’état de `main`, de la PR et de la feuille de route. Actualise le statut et les preuves. Écris un prompt autonome pour le prochain lot ou la reprise du lot bloqué, puis place-le dans le document du prompt courant. Le prompt donne la priorité et sa justification, le dépôt et la révision de départ, le parcours, le périmètre, les invariants, les mesures, les cas limites, les critères d’acceptation et les livrables. Il distingue les preuves observées des limites. Recopie sa clause de passation en dernière section du nouveau prompt pour appliquer la même démarche lors du lot suivant.
