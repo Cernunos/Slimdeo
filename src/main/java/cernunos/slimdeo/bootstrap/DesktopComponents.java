@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.batch.ArchiveOriginals;
+import cernunos.slimdeo.application.batch.OriginalFileActions;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch;
 import cernunos.slimdeo.application.batch.DurableAv1Batch;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
@@ -29,12 +29,13 @@ import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 import cernunos.slimdeo.infrastructure.files.LocalDesktopFiles;
 import cernunos.slimdeo.infrastructure.files.LocalOriginalArchiveFiles;
+import cernunos.slimdeo.infrastructure.files.LocalOriginalTrashFiles;
 import cernunos.slimdeo.infrastructure.power.LinuxSleepInhibitor;
 import cernunos.slimdeo.infrastructure.power.WindowsSleepInhibitor;
 
 record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, BatchFiles files,
                          PlanAv1Batch planner, DurableAv1Batch batches, PassagePreview preview, AnalyzeAv1Batch analyzer,
-                         ArchiveOriginals originals) {
+                         OriginalFileActions originals) {
     static DesktopComponents create(Optional<Path> stateDirectory) {
         var tools = new FfmpegToolsProbe();
         var workspace = new LocalConversionWorkspace(stateDirectory);
@@ -46,7 +47,7 @@ record DesktopComponents(VideoInspector inspector, EncodingToolsProbe tools, Bat
                 new LocalDesktopFiles());
         return new DesktopComponents(inspector, tools, files, new PlanAv1Batch(files, new FfprobeDiscovery(), store), batches,
                 new FfmpegPassagePreview(), new AnalyzeAv1Batch(converter, files, new LocalDestinationSpace()),
-                new ArchiveOriginals(store, files, new LocalOriginalArchiveFiles()));
+                new OriginalFileActions(store, files, new LocalOriginalArchiveFiles(), new LocalOriginalTrashFiles()));
     }
 
     record DesktopPower(KeepAwake keepAwake, boolean mayDeferLock) {

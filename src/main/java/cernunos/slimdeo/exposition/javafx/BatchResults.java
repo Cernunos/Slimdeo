@@ -12,6 +12,7 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import cernunos.slimdeo.application.batch.BatchProcessingTime;
 import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 
 /** The shared batch outcomes and savings summary. */
@@ -23,9 +24,10 @@ final class BatchResults {
     private final Label savings = new Label();
     private final Label scope = new Label();
     private final Label coverage = new Label();
+    private final Label processingTime = new Label();
     private final GridPane bar = new GridPane();
     private final FlowPane legend = new FlowPane(16, 5);
-    private final VBox panel = new VBox(7, new FlowPane(12, 4, title, profiles), savings, scope, coverage, bar, legend);
+    private final VBox panel = new VBox(7, new FlowPane(12, 4, title, profiles), savings, scope, coverage, processingTime, bar, legend);
 
     BatchResults(Messages messages) {
         this.messages = messages;
@@ -41,6 +43,8 @@ final class BatchResults {
         optionalLine(savings);
         optionalLine(scope);
         optionalLine(coverage);
+        processingTime.setId("batch-processing-time");
+        optionalLine(processingTime);
         bar.setId("batch-results-chart");
         bar.setMinHeight(Region.USE_PREF_SIZE);
         bar.getStyleClass().add("batch-results-chart");
@@ -53,6 +57,7 @@ final class BatchResults {
     void show(BatchReport report) {
         title.setText(messages.format("batch.results.title", report.total()));
         showSavings(report);
+        showProcessingTime(report.processingTime());
         bar.getChildren().clear();
         bar.getColumnConstraints().clear();
         legend.getChildren().clear();
@@ -74,6 +79,13 @@ final class BatchResults {
             BatchStatisticsDialog.show(profiles.getScene().getWindow(), messages, report.savings());
             profiles.requestFocus();
         });
+    }
+
+    private void showProcessingTime(BatchProcessingTime timing) {
+        processingTime.setText(timing.elapsed().map(messages::formatDuration).map(elapsed ->
+                timing.measured() == timing.completed() ? messages.format("batch.timing.total", elapsed)
+                        : messages.format("batch.timing.partial", elapsed, timing.measured(), timing.completed()))
+                .orElseGet(() -> timing.completed() == 0 ? "" : messages.text("batch.timing.unavailable")));
     }
 
     private static void optionalLine(Label label) {

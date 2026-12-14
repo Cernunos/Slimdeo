@@ -29,7 +29,7 @@ import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
 final class BatchResultControls {
     private final Messages messages;
     private final BatchTable rows;
-    private final ArchiveOriginalsDialog originalArchive;
+    private final OriginalsDialog originals;
     private final ChoiceBox<Optional<Outcome>> filter = new ChoiceBox<>();
     private final MenuButton actions = new MenuButton();
     private final MenuItem source = new MenuItem();
@@ -40,17 +40,18 @@ final class BatchResultControls {
     private final MenuItem retry = new MenuItem();
     private final MenuItem exportReport = new MenuItem();
     private final MenuItem archiveOriginals = new MenuItem();
+    private final MenuItem trashOriginals = new MenuItem();
     private final Button compare = new Button();
     private final HBox bar;
     private Optional<UUID> batchId = Optional.empty();
 
-    BatchResultControls(Messages messages, BatchTable rows, ArchiveOriginalsDialog originalArchive,
+    BatchResultControls(Messages messages, BatchTable rows, OriginalsDialog originals,
                         Consumer<UUID> openSource, Consumer<UUID> openOutput,
                         Consumer<UUID> showFolder, Consumer<List<UUID>> prepareRetry, Runnable comparePassage,
                         Consumer<Boolean> clipboardFeedback, Consumer<UUID> exportBatchReport) {
         this.messages = messages;
         this.rows = rows;
-        this.originalArchive = originalArchive;
+        this.originals = originals;
         var choices = new ArrayList<Optional<Outcome>>();
         choices.add(Optional.empty());
         for (var outcome : Outcome.values()) {
@@ -78,15 +79,13 @@ final class BatchResultControls {
         exportReport.setId("batch-result-export-report");
         exportReport.setText(messages.text("batch.report.export"));
         exportReport.setOnAction(event -> batchId.ifPresent(exportBatchReport));
-        archiveOriginals.setId("batch-result-archive-originals");
-        archiveOriginals.setText(messages.text("batch.originals.action"));
-        archiveOriginals.setOnAction(event -> batchId.ifPresent(id -> originalArchive.show(actions.getScene().getWindow(), id)));
+        configureOriginalActions();
         actions.setText(messages.text("batch.action.menu"));
         actions.setId("batch-result-actions");
         actions.setAccessibleText(messages.text("batch.action.help"));
         actions.setTooltip(new Tooltip(messages.text("batch.action.help")));
         actions.getItems().setAll(open, source, folder, new SeparatorMenuItem(), copySource, copyOutput,
-                new SeparatorMenuItem(), retry, exportReport, new SeparatorMenuItem(), archiveOriginals);
+                new SeparatorMenuItem(), retry, exportReport, new SeparatorMenuItem(), archiveOriginals, trashOriginals);
 
         compare.setId("batch-compare-passage");
         compare.setText(messages.text("passage.compare"));
@@ -97,6 +96,15 @@ final class BatchResultControls {
         bar = new HBox(8, filterLabel, filter, spacer, actions, compare);
         bar.setId("batch-result-controls");
         bar.setAlignment(Pos.CENTER_LEFT);
+    }
+
+    private void configureOriginalActions() {
+        archiveOriginals.setId("batch-result-archive-originals");
+        archiveOriginals.setText(messages.text("batch.originals.action"));
+        archiveOriginals.setOnAction(event -> batchId.ifPresent(id -> originals.showArchive(actions.getScene().getWindow(), id)));
+        trashOriginals.setId("batch-result-trash-originals");
+        trashOriginals.setText(messages.text("batch.originals.trash.action"));
+        trashOriginals.setOnAction(event -> batchId.ifPresent(id -> originals.showTrash(actions.getScene().getWindow(), id)));
     }
 
     private void configureSelectedActions(Consumer<UUID> openSource, Consumer<UUID> openOutput, Consumer<UUID> showFolder,
@@ -132,8 +140,8 @@ final class BatchResultControls {
         return compare;
     }
 
-    ArchiveOriginalsDialog originalArchive() {
-        return originalArchive;
+    OriginalsDialog originals() {
+        return originals;
     }
 
     void resetFilter() {
@@ -165,7 +173,9 @@ final class BatchResultControls {
     private void refreshReportActions(boolean busy, Optional<Snapshot> snapshot) {
         batchId = snapshot.map(Snapshot::id);
         exportReport.setDisable(busy || batchId.isEmpty());
-        archiveOriginals.setDisable(busy || snapshot.filter(ArchiveOriginalsDialog::available).isEmpty());
+        boolean originalsDisabled = busy || snapshot.filter(OriginalsDialog::available).isEmpty();
+        archiveOriginals.setDisable(originalsDisabled);
+        trashOriginals.setDisable(originalsDisabled);
         actions.setDisable(exportReport.isDisable());
     }
 

@@ -4,12 +4,13 @@ package cernunos.slimdeo.exposition.javafx;
 
 import java.util.EnumMap;
 import java.util.Map;
+import cernunos.slimdeo.application.batch.BatchProcessingTime;
 import cernunos.slimdeo.application.batch.BatchSavings;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 
-/** Combines the result statuses and the measured savings shown in the shared batch view. */
-record BatchReport(int total, Map<Outcome, Integer> counts, BatchSavings savings) {
+/** Combines the results, savings and processing time shown in the shared batch view. */
+record BatchReport(int total, Map<Outcome, Integer> counts, BatchSavings savings, BatchProcessingTime processingTime) {
     enum Outcome { SAVED, MISSING, REPLACED, UNAVAILABLE, UNVERIFIED, REJECTED, CONFLICT, FAILED, INCOMPLETE, BLOCKED }
 
     BatchReport {
@@ -34,7 +35,7 @@ record BatchReport(int total, Map<Outcome, Integer> counts, BatchSavings savings
             }
         }
         counts.put(Outcome.INCOMPLETE, ready - complete);
-        return new BatchReport(total, counts, snapshot.savings());
+        return new BatchReport(total, counts, snapshot.savings(), BatchProcessingTime.from(snapshot.updates()));
     }
 
     static Outcome outcome(Update update) {

@@ -133,6 +133,11 @@ final class BatchDialogs {
                 "batch.originals.move", "batch-originals-confirm");
     }
 
+    boolean confirmOriginalTrash() {
+        return confirm("batch.originals.trash.action", messages.text("batch.originals.trash.confirm"),
+                "batch.originals.trash.move", "batch-originals-trash-confirm");
+    }
+
     private boolean confirm(String title, String body, String action, String id) {
         var confirm = new ButtonType(messages.text(action), ButtonBar.ButtonData.OK_DONE);
         var cancel = new ButtonType(messages.text("batch.keep"), ButtonBar.ButtonData.CANCEL_CLOSE);

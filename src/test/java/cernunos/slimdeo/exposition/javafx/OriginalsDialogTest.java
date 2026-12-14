@@ -12,9 +12,9 @@ import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Item;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Outcome;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Result;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Item;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Outcome;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Result;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -25,17 +25,17 @@ import cernunos.slimdeo.domain.batch.FileIdentity;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ArchiveOriginalsDialogTest {
+class OriginalsDialogTest {
     @Test
     void enablesTheActionOnlyForCompletedBatchesWithACurrentlyVerifiedOutput() {
         var saved = update(0, State.PUBLISHED, PublishedOutputStatus.MATCHES);
-        assertTrue(ArchiveOriginalsDialog.available(snapshot(false, saved)));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(true, saved)));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(false, saved, update(1, State.NOT_RUN, null))));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(false, saved, update(1, State.INTERRUPTED, null))));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(false, update(0, State.PUBLISHED, PublishedOutputStatus.REPLACED))));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(false, update(0, State.PUBLISHED, null))));
-        assertFalse(ArchiveOriginalsDialog.available(snapshot(false, update(0, State.REJECTED, null))));
+        assertTrue(OriginalsDialog.available(snapshot(false, saved)));
+        assertFalse(OriginalsDialog.available(snapshot(true, saved)));
+        assertFalse(OriginalsDialog.available(snapshot(false, saved, update(1, State.NOT_RUN, null))));
+        assertFalse(OriginalsDialog.available(snapshot(false, saved, update(1, State.INTERRUPTED, null))));
+        assertFalse(OriginalsDialog.available(snapshot(false, update(0, State.PUBLISHED, PublishedOutputStatus.REPLACED))));
+        assertFalse(OriginalsDialog.available(snapshot(false, update(0, State.PUBLISHED, null))));
+        assertFalse(OriginalsDialog.available(snapshot(false, update(0, State.REJECTED, null))));
     }
 
     @Test
@@ -48,7 +48,7 @@ class ArchiveOriginalsDialogTest {
                 new Item(Path.of("source", "second.mp4"), Outcome.RECOVERY_REQUIRED, Optional.of(receipt)),
                 new Item(Path.of("source", "third.mp4"), Outcome.SOURCE_IN_USE, Optional.empty())), true);
 
-        String report = ArchiveOriginalsDialog.describe(result, new Messages(Locale.FRENCH));
+        String report = OriginalsDialog.describe(result, new Messages(Locale.FRENCH));
         assertTrue(report.contains("Originaux déplacés 1 · Déplacements non confirmés 2"));
         assertTrue(report.contains("L’archivage a été arrêté."));
         assertTrue(report.contains(archivedVideo.toString()));
@@ -57,7 +57,7 @@ class ArchiveOriginalsDialogTest {
     }
 
     private static Snapshot snapshot(boolean resumable, Update... updates) {
-        var entries = IntStream.range(0, updates.length).mapToObj(ArchiveOriginalsDialogTest::entry).toList();
+        var entries = IntStream.range(0, updates.length).mapToObj(OriginalsDialogTest::entry).toList();
         return new Snapshot(UUID.randomUUID(), new BatchPlan(entries), 95, List.of(updates), resumable);
     }
 

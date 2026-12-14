@@ -43,7 +43,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
-import cernunos.slimdeo.application.batch.ArchiveOriginals;
+import cernunos.slimdeo.application.batch.OriginalFileActions;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Report;
 import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
@@ -155,7 +155,7 @@ public final class SlimdeoView {
                        boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
                        Optional<Locale> configuredLanguage, KeepAwake keepAwake, SleepPreference sleepPreference,
                        boolean keepAwakeEnabled, boolean awakeMayDeferLock, FolderCollections folderCollections,
-                       ArchiveOriginals originals) {
+                       OriginalFileActions originals) {
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -174,7 +174,7 @@ public final class SlimdeoView {
                 this::showPreview, this::previewFailed);
         rows = new BatchTable(messages);
         batchResults = new BatchResults(messages);
-        resultControls = new BatchResultControls(messages, rows, new ArchiveOriginalsDialog(messages, originals),
+        resultControls = new BatchResultControls(messages, rows, new OriginalsDialog(messages, originals),
                 id -> savedFileAction(id, batch::openSource), id -> savedFileAction(id, batch::openPublished),
                 id -> savedFileAction(id, batch::showDestinationFolder), this::prepareRetry, this::showPassageComparison,
                 this::clipboardStatus, id -> exportFile(dialogs.chooseBatchReportExport(path -> batch.exportDiagnosticReport(id, path))));
@@ -308,7 +308,7 @@ public final class SlimdeoView {
 
     private void showHistory(Optional<UUID> initialReport) {
         new BatchHistoryDialog(window, messages, batch, passagePreview, savedBatch == null || !savedBatch.resumable(),
-                this::hasUnsavedDraft, this::showRetryDraft, resultControls.originalArchive()).show(initialReport);
+                this::hasUnsavedDraft, this::showRetryDraft, resultControls.originals()).show(initialReport);
     }
 
     private void savedFileAction(UUID rowId, SavedFileAction action) {
