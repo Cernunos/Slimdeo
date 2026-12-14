@@ -24,6 +24,10 @@ Les sorties doivent préserver les couleurs, la chronologie et les données atte
 
 ## Reproduction
 
+Dans **Inspecter une vidéo…**, comparer une source tournée de 90° et une vidéo encodée directement en portrait. Pour la première, le rapport expose les dimensions encodées, l’angle déclaré et les dimensions après rotation. Les tests exercent les deux formes du XML de ffprobe, dont les valeurs imbriquées produites par la version embarquée. Le rapport décrit les métadonnées déclarées. Le bilan de conversion fournit le verdict après vérification.
+
+Sur les deux MP4 Android de référence, ffprobe 8.1.4 renvoie une matrice de +90° pour un flux de 1 920 × 1 080. Le rapport affiche aussi 1 080 × 1 920 après rotation. Sous Linux, la fenêtre JavaFX à 760 × 660 a été exercée en français et en allemand avec copie du rapport au clavier, contrôle du texte accessible, fermeture par Échap et retour du focus au bouton. Le rejeu du dialogue sur le poste Windows reste à effectuer.
+
 Avec les outils de la CI et le JDK 25, les mires exercent la vidéo portrait, les chronologies MOV qualifiées et le MP4 Android. Les scénarios négatifs vérifient notamment une matrice hors périmètre, un écart de durée au-delà du profil et une destination occupée.
 
 ```bash

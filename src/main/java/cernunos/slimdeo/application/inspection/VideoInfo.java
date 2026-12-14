@@ -24,8 +24,8 @@ public record VideoInfo(
 
     /** Properties reported by the container and decoder. They do not prove frame-by-frame compatibility. */
     public record Details(String profile, Optional<BigDecimal> averageFrameRate, String fieldOrder, String primaries,
-                          String transfer, String matrix, String range, List<String> videoSideData, List<Track> tracks,
-                          int chapterCount) {
+                          String transfer, String matrix, String range, List<String> videoSideData,
+                          OptionalInt displayRotation, List<Track> tracks, int chapterCount) {
         public Details {
             videoSideData = List.copyOf(videoSideData);
             tracks = List.copyOf(tracks);

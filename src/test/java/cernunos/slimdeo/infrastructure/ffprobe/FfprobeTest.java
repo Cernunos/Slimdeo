@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -55,7 +56,7 @@ class FfprobeTest {
                         </stream>
                         <stream codec_type="video" codec_name="h264" width="3840" height="2160" pix_fmt="yuv420p"
                                 avg_frame_rate="50/1" field_order="progressive" color_transfer="bt709">
-                            <side_data_list><side_data side_data_type="Display Matrix"/></side_data_list>
+                            <side_data_list><side_data side_data_type="Display Matrix" rotation="-90"/></side_data_list>
                         </stream>
                         <stream codec_type="audio" codec_name="pcm_s16le" channels="2" sample_rate="48000"
                                 bits_per_sample="16"/>
@@ -73,10 +74,35 @@ class FfprobeTest {
         assertEquals("progressive", details.fieldOrder());
         assertEquals("bt709", details.transfer());
         assertEquals(List.of("Display Matrix"), details.videoSideData());
+        assertEquals(OptionalInt.of(-90), details.displayRotation());
         assertEquals(4, details.tracks().size());
         assertEquals(OptionalInt.of(48000), details.tracks().get(2).sampleRate());
         assertEquals("tmcd", details.tracks().getLast().tag());
         assertEquals(1, details.chapterCount());
+    }
+
+    @Test
+    void reportsDisplayMetadataFromTheBundledFfprobeXmlLayout() throws IOException {
+        VideoInfo info = parse("""
+                <ffprobe>
+                    <streams>
+                        <stream codec_type="video" codec_name="h264" width="1920" height="1080">
+                            <side_data_list>
+                                <side_data type="Display Matrix">
+                                    <side_datum key="side_data_type" value="Display Matrix"/>
+                                    <side_datum key="rotation" value="90"/>
+                                </side_data>
+                                <side_data type="Frame Cropping"/>
+                            </side_data_list>
+                        </stream>
+                    </streams>
+                </ffprobe>
+                """);
+
+        assertEquals(1920, info.width());
+        assertEquals(1080, info.height());
+        assertEquals(List.of("Display Matrix", "Frame Cropping"), info.details().orElseThrow().videoSideData());
+        assertEquals(OptionalInt.of(90), info.details().orElseThrow().displayRotation());
     }
 
     @Test
@@ -133,19 +159,10 @@ class FfprobeTest {
     @Test
     @EnabledIfSystemProperty(named = "media.integration", matches = "true")
     void inspectsARealVideoWithoutChangingIt(@TempDir Path temp) throws Exception {
+        Path unrotated = temp.resolve("raster.mp4");
         Path video = temp.resolve("entrée vidéo 01.mp4");
-        Process ffmpeg = new ProcessBuilder("ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
-                "testsrc2=size=128x72:rate=25", "-t", "0.4", "-c:v", "mpeg4", video.toString())
-                .inheritIO()
-                .start();
-        try {
-            assertTrue(ffmpeg.waitFor(20, TimeUnit.SECONDS), "La génération du média a expiré");
-            assertEquals(0, ffmpeg.exitValue(), "FFmpeg n’a pas généré le média de test");
-        } finally {
-            if (ffmpeg.isAlive()) {
-                ffmpeg.destroyForcibly();
-            }
-        }
+        runFfmpeg("-f", "lavfi", "-i", "testsrc2=size=128x72:rate=25", "-t", "0.4", "-c:v", "mpeg4", unrotated.toString());
+        runFfmpeg("-display_rotation:v:0", "90", "-i", unrotated.toString(), "-c", "copy", video.toString());
         byte[] source = Files.readAllBytes(video);
 
         VideoInfo info = new Ffprobe().inspect(video);
@@ -159,7 +176,23 @@ class FfprobeTest {
         var details = info.details().orElseThrow();
         assertEquals(Optional.of(BigDecimal.valueOf(25)), details.averageFrameRate());
         assertEquals("video", details.tracks().getFirst().type());
+        assertEquals(List.of("Display Matrix"), details.videoSideData());
+        assertEquals(OptionalInt.of(90), details.displayRotation());
         assertArrayEquals(source, Files.readAllBytes(video));
+    }
+
+    private static void runFfmpeg(String... arguments) throws Exception {
+        var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin"));
+        command.addAll(List.of(arguments));
+        Process ffmpeg = new ProcessBuilder(command).inheritIO().start();
+        try {
+            assertTrue(ffmpeg.waitFor(20, TimeUnit.SECONDS), "La génération du média a expiré");
+            assertEquals(0, ffmpeg.exitValue(), "FFmpeg n’a pas généré le média de test");
+        } finally {
+            if (ffmpeg.isAlive()) {
+                ffmpeg.destroyForcibly();
+            }
+        }
     }
 
     private static VideoInfo parse(String report) throws IOException {

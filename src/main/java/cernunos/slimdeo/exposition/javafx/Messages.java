@@ -41,8 +41,6 @@ import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
 import cernunos.slimdeo.application.history.AttemptHistory.RecipeGroup;
 import cernunos.slimdeo.application.history.AttemptHistory.Report;
 import cernunos.slimdeo.application.inspection.VideoInfo;
-import cernunos.slimdeo.application.inspection.VideoInfo.Details;
-import cernunos.slimdeo.application.inspection.VideoInfo.Track;
 import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.conversion.AudioMode;
@@ -54,6 +52,7 @@ final class Messages {
     private final boolean bundledTools;
     private final ResourceBundle bundle;
     private final AnalysisMessages analysis;
+    private final InspectionMessages inspection;
 
     Messages(Locale locale) {
         this(locale, false);
@@ -64,6 +63,7 @@ final class Messages {
         this.bundledTools = bundledTools;
         bundle = DesktopLanguages.catalog(locale);
         analysis = new AnalysisMessages(this);
+        inspection = new InspectionMessages(this, locale);
     }
 
     String text(String key) {
@@ -86,63 +86,14 @@ final class Messages {
     }
 
     String videoInformation(VideoInfo video) {
-        String duration = video.duration().map(this::formatDuration)
-                .orElseGet(() -> text("report.unknownDuration"));
-        String pixels = video.pixelFormat().isBlank() ? text("report.unknownPixelFormat") : video.pixelFormat();
-        var lines = new ArrayList<>(List.of(
-                format("report.codec", video.codec()),
-                format("report.dimensions", Integer.toString(video.width()), Integer.toString(video.height())),
-                format("report.pixelFormat", pixels),
-                format("report.duration", duration),
-                format("report.fileSize", video.fileSizeBytes())));
-        video.details().ifPresent(details -> describeTracks(details, lines));
-        return String.join("\n", lines);
+        return inspection.describe(video);
     }
 
-    private void describeTracks(Details details, List<String> lines) {
-        if (!details.profile().isBlank()) {
-            lines.add(format("report.profile", details.profile()));
-        }
-        var frameRate = NumberFormat.getNumberInstance(locale);
-        frameRate.setMaximumFractionDigits(3);
-        details.averageFrameRate().ifPresent(rate -> lines.add(format("report.frameRate", frameRate.format(rate))));
-        switch (details.fieldOrder()) {
-            case "progressive" -> lines.add(format("report.fieldOrder", text("report.progressive")));
-            case "tt", "bb", "tb", "bt" -> lines.add(format("report.fieldOrder", text("report.interlaced")));
-            default -> { }
-        }
-        lines.add(format("report.colorTags", declared(details.primaries()), declared(details.transfer()),
-                declared(details.matrix()), declared(details.range())));
-        if (!details.videoSideData().isEmpty()) {
-            lines.add(format("report.videoSideData", String.join(", ", details.videoSideData())));
-        }
-        lines.add("");
-        lines.add(text("report.tracks"));
-        for (Track track : details.tracks()) {
-            lines.add(describeTrack(track));
-        }
-        if (details.chapterCount() > 0) {
-            lines.add(format("report.chapters", details.chapterCount()));
-        }
+    String textOr(String key, String fallbackKey) {
+        return text(bundle.containsKey(key) ? key : fallbackKey);
     }
 
-    private String describeTrack(Track track) {
-        String key = "report.track." + track.type();
-        String type = bundle.containsKey(key) ? text(key) : text("report.track.other");
-        var properties = new ArrayList<String>();
-        if (!track.codec().isBlank()) {
-            properties.add(track.codec());
-        }
-        if (!track.tag().isBlank() && !"[0][0][0][0]".equals(track.tag()) && !track.tag().equals(track.codec())) {
-            properties.add(track.tag());
-        }
-        track.channels().ifPresent(value -> properties.add(format("report.track.channels", value)));
-        track.sampleRate().ifPresent(value -> properties.add(format("report.track.sampleRate", value)));
-        track.bitsPerSample().ifPresent(value -> properties.add(format("report.track.bits", value)));
-        return properties.isEmpty() ? type : format("report.track.properties", type, String.join(" · ", properties));
-    }
-
-    private String declared(String property) {
+    String declared(String property) {
         return property.isBlank() || "unknown".equals(property) ? text("report.notDeclared") : property;
     }
 
@@ -538,7 +489,7 @@ final class Messages {
             }
         }
         String key = "conversion.rejection." + rejection;
-        return text(bundle.containsKey(key) ? key : "conversion.rejection.unknown");
+        return textOr(key, "conversion.rejection.unknown");
     }
 
     private String sizeSaving(long sourceBytes, long candidateBytes) {

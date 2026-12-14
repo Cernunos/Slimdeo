@@ -575,7 +575,7 @@ class MessagesTest {
     @Test
     void reportsTheTrackInventoryAndDeclaredColorInTheInspector() {
         var details = new VideoInfo.Details("High", Optional.of(BigDecimal.valueOf(50)), "progressive", "", "bt709",
-                "", "tv", List.of(), List.of(new VideoInfo.Track("data", "", "tmcd", OptionalInt.empty(),
+                "", "tv", List.of(), OptionalInt.empty(), List.of(new VideoInfo.Track("data", "", "tmcd", OptionalInt.empty(),
                 OptionalInt.empty(), OptionalInt.empty())), 0);
         var video = new VideoInfo("h264", 3840, 2160, "yuv420p", Optional.of(Duration.ofSeconds(2)), 1000,
                 Optional.of(details));
@@ -584,6 +584,19 @@ class MessagesTest {
         assertTrue(report.contains("50 images/s"));
         assertTrue(report.contains("Transfert bt709"));
         assertTrue(report.contains("Données  tmcd"));
+        assertFalse(report.contains("Rotation déclarée"));
+    }
+
+    @Test
+    void distinguishesEncodedDimensionsFromDimensionsAfterAQuarterTurn() {
+        var details = new VideoInfo.Details("High", Optional.empty(), "progressive", "bt709", "bt709", "bt709",
+                "tv", List.of("Display Matrix"), OptionalInt.of(-90), List.of(), 0);
+        var video = new VideoInfo("h264", 1920, 1080, "yuv420p", Optional.empty(), 1000, Optional.of(details));
+        String report = new Messages(Locale.FRENCH).videoInformation(video);
+
+        assertTrue(report.contains("Dimensions encodées  1920 × 1080"));
+        assertTrue(report.contains("Rotation déclarée  -90°"));
+        assertTrue(report.contains("Dimensions après rotation  1080 × 1920"));
     }
 
     @Test
