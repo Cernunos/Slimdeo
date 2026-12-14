@@ -1,6 +1,6 @@
 # Portrait encodé dans les pixels du MKV
 
-La référence est `main` à `a1f4a05`, après fusion de la PR #49. Ajouter la source d’origine au brouillon, garder **Audio automatique** et **Rendu d’origine**, lancer **Analyser**, puis **Convertir** à VMAF 95. Pour rejouer une vidéo déjà convertie, choisir une destination libre.
+Le correctif d’orientation de la PR #50 partait de `main` à `a1f4a05`. L’extension de chronologie MP4 part de `064135b` après fusion de la PR #50. Ajouter la source d’origine au brouillon, garder **Audio automatique** et **Rendu d’origine**, lancer **Analyser**, puis **Convertir** à VMAF 95. Pour rejouer une vidéo déjà convertie, choisir une destination libre.
 
 ## Périmètre et preuves
 
@@ -11,7 +11,14 @@ La référence est `main` à `a1f4a05`, après fusion de la PR #49. Ajouter la s
 
 Sur la sortie MOV de référence, l’orientation et le recadrage dépendaient de métadonnées Matroska. Le nouveau parcours applique les mêmes transformations aux extraits et à l’encodage. La preuve intégrale compare l’image présentée par la source et les pixels décodés du MKV. Les marges masquées sont retirées du raster de sortie. L’original est préservé.
 
-Le MP4 témoin exposait 174 images à cadence variable sur une horloge à 90 kHz. Le `mdhd` dépasse d’un tick la somme `stts` corroborée par le décodage. Ce seul écart est accepté pour le profil qualifié lorsque les temps décodés, l’origine et toutes les durées concordent. Les variantes voisines restent refusées par les contrôles de matrice, de pistes et de chronologie.
+Les deux MP4 utilisent une horloge vidéo à 90 kHz, sans édition ni réordonnancement. La table `stts` décrit les durées des échantillons, tandis que le `mdhd` donne la durée totale de la piste.
+
+| Source | Cadence | Somme `stts` | `mdhd` | Durée de présentation de la dernière image |
+| --- | --- | ---: | ---: | ---: |
+| MP4 déjà accepté par la PR #50 | Variable, 174 images sur 12,676189 s | 1 140 857 | 1 140 858 | Durée du dernier échantillon |
+| Nouveau MP4 Android | Proche de 30 i/s, 62 images sur 2,071400 s | 186 428 | 186 426 | 2 998 ticks sur les 3 000 déclarés par `stts` |
+
+La tolérance historique d’un tick d’en-tête supplémentaire est conservée. Le profil qualifié admet aussi une fin d’en-tête plus courte d’un ou deux ticks, si elle tombe dans le dernier échantillon. Tous les PTS, le nombre d’images et la fin annoncée par le décodeur doivent concorder. FFprobe 7.1.6 peut exposer la dernière durée de présentation, tandis que la version 8.1.4 expose la durée brute du dernier échantillon. Seule cette dernière image peut présenter ces deux lectures cohérentes. Le candidat encode la durée présentée, puis la vérifie avec la tolérance de sortie habituelle d’au plus 1 ms. Les variantes voisines restent refusées par les contrôles de matrice, de pistes et de chronologie.
 
 Les sorties doivent préserver les couleurs, la chronologie et les données attendues, atteindre la cible VMAF sur toute la vidéo et rester strictement plus petites. La vérification contrôle les dimensions portrait et l’absence de transformation résiduelle susceptible de faire pivoter le rendu une seconde fois.
 
@@ -37,4 +44,17 @@ Les mesures suivantes utilisent FFmpeg et ffprobe 8.1.4 sous Linux x64. Le MOV a
 
 Le contrôle indépendant retrouve les mêmes pixels en activant ou en désactivant l’autorotation dans FFmpeg. Il confirme 135 104 échantillons PCM mono identiques sur le MOV et 583 680 par canal sur le MP4 stéréo, sans écart de départ audio. Les 59 paquets `mebx` et le `moov` du MOV sont conservés dans l’archive. Les trois mesures de qualité couvrent toutes les images. Les originaux et sorties privées restent hors du dépôt.
 
-Le système et le lecteur qui ont signalé le défaut doivent encore être exercés sur le candidat installé. Les autres variantes de la série MP4 demandent un média témoin pour être confirmées. La mise à jour Microsoft Store suit sa recette et sa décision de publication propres.
+Le rejeu sur le poste d’Alexandre avec le paquet de la PR #50 a confirmé que les MOV s’affichent directement en portrait et que le premier MP4 convertit. Un autre MP4 de sa série a permis de reproduire un refus différent.
+
+## Rejeu de l’écart de fin de piste Android
+
+Même couple FFmpeg/ffprobe 8.1.4 qualifié, même cible VMAF 95 et audio automatique. La base et le candidat utilisent les mêmes deux MP4 originaux, localement. Les options de la mire publique reproduisent les 62 images, l’écart de deux ticks et l’AAC qui se prolonge après la vidéo.
+
+| Source privée | Résultat sur `064135b` | Résultat après correction | Source → MKV (octets) | VMAF intégral |
+| --- | --- | --- | ---: | ---: |
+| MP4 de 174 images, cadence variable | Analyse à la cible, publication | Analyse à la cible, publication | 10 716 507 → 5 299 958 | 96,143471 |
+| MP4 de 62 images, cadence proche de 30 i/s | Analyse et conversion refusées pour durée incohérente | Analyse à la cible, publication | 4 749 222 → 1 281 567 | 95,677061 |
+
+Les deux MKV encodent un portrait de 1 080 × 1 920 sans matrice de rotation. Sur la nouvelle source, la dernière image se termine à 2,071400 s dans le MP4 et l’audio se termine à 2,112000 s. Le test vérifie la conservation de la piste audio complète. Les empreintes avant et après concordent pour les sources et pour la destination occupée. Les tests de mires exercent l’audio automatique et la copie AAC. Ils refusent trois ticks de réduction de durée, deux ticks d’extension et une fin qui effacerait la dernière image.
+
+Pour reproduire le test de profil au niveau du moteur, utiliser `./mvnw -Dav1.integration=true -Dtest=Mp4PortraitIntegrationTest,QuickTimeVideoTimelineTest test`. Les variantes de la série sans témoin restent à classer lors du rejeu local avant publication. La mise à jour Microsoft Store suit sa recette et sa décision de publication propres.
