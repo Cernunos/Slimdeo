@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import cernunos.slimdeo.application.conversion.AnalysisBudgetExceededException;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -43,7 +44,53 @@ final class FfmpegTrackLayout {
     }
 
     static Tracks read(Path input, Path directory, boolean output) throws IOException, InterruptedException {
-        var report = readReport(input, directory);
+        return layout(input, report(input, directory, Duration.ofMinutes(2),
+                "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), output);
+    }
+
+    record SampledLayout(Tracks tracks, List<Row> videoFrames, String containerDuration) { }
+
+    static Optional<SampledLayout> readBoundedAnalysis(Path input, Path directory, String frameFields)
+            throws IOException, InterruptedException {
+        var report = readSampledReport(input, directory, frameFields);
+        if (report.streams().stream().anyMatch(FfmpegTrackLayout::usesQualifiedSpecialTrack)) {
+            return Optional.empty();
+        }
+        Tracks tracks = layout(input, report, false);
+        return Optional.of(new SampledLayout(tracks, report.videoFrames(),
+                report.container() == null ? "" : report.container().field("duration")));
+    }
+
+    private static Report readSampledReport(Path input, Path directory, String frameFields)
+            throws IOException, InterruptedException {
+        var command = probe(input, "-probesize", "2097152", "-analyzeduration", "1500000",
+                "-max_probe_packets", Integer.toString(BoundedMp4Metadata.DISCOVERY_PACKETS),
+                "-read_intervals", "%+#" + BoundedMp4Metadata.PREFIX_PACKETS,
+                "-err_detect", "explode", "-max_alloc", "33554432", "-show_data_hash", "SHA256",
+                "-show_entries", STREAM_FIELDS + ":format=duration:frame=media_type:" + frameFields);
+        MediaCommands.DiagnosticReport nativeReport;
+        try {
+            nativeReport = MediaCommands.runWithDiagnostics(directory, command, Duration.ofSeconds(12));
+        } catch (IOException failure) {
+            if (ConversionFailure.isTimeout(failure) || MediaCommands.exceededOutputLimit(failure)) {
+                throw new AnalysisBudgetExceededException("The MP4 probe exceeded its time or report limit.", failure);
+            }
+            throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
+        }
+        Report report = parseReport(nativeReport.output());
+        if (!nativeReport.diagnostics().isBlank()) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE,
+                    new IOException("FFprobe reported an error while decoding the initial video interval."));
+        }
+        return report;
+    }
+
+    private static boolean usesQualifiedSpecialTrack(Row stream) {
+        return FfmpegCameraTracks.supportedTrack(stream) || ("subtitle".equals(stream.field("codec_type"))
+                && FfmpegTextSubtitles.isTx3g(stream.fields()));
+    }
+
+    private static Tracks layout(Path input, Report report, boolean output) throws IOException, InterruptedException {
         var streams = report.streams();
         Row video = unique(streams.stream().filter(FfmpegTrackLayout::isVideo).toList(), Reason.MULTIPLE_VIDEO_TRACKS,
                 "The file has more than one video track.")
@@ -69,26 +116,35 @@ final class FfmpegTrackLayout {
                 containerStart, camera, other.attachments());
     }
 
-    private static Report readReport(Path input, Path directory) throws IOException, InterruptedException {
+    private static Report report(Path input, Path directory, Duration timeout, String... options)
+            throws IOException, InterruptedException {
         try {
-            String metadata = MediaCommands.run(directory,
-                    probe(input, "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), Duration.ofMinutes(2));
-            Row container = null;
-            var streams = new ArrayList<Row>();
-            try (var rows = new ProbeRows(metadata, "stream", "chapter", "format")) {
-                for (Row row; (row = rows.next()) != null; ) {
-                    switch (row.name()) {
-                        case "format" -> container = row;
-                        case "chapter" -> throw new UnsupportedSourceException(Reason.CHAPTERS,
-                                "The file contains chapters outside the qualified profile.");
-                        default -> streams.add(row);
-                    }
-                }
-            }
-            return new Report(streams, container);
+            return parseReport(MediaCommands.run(directory, probe(input, options), timeout));
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
         }
+    }
+
+    private static Report parseReport(String metadata) throws IOException, InterruptedException {
+        Row container = null;
+        var streams = new ArrayList<Row>();
+        var videoFrames = new ArrayList<Row>();
+        try (var rows = new ProbeRows(metadata, "stream", "chapter", "format", "frame")) {
+            for (Row row; (row = rows.next()) != null; ) {
+                switch (row.name()) {
+                    case "format" -> container = row;
+                    case "chapter" -> throw new UnsupportedSourceException(Reason.CHAPTERS,
+                            "The file contains chapters outside the qualified profile.");
+                    case "frame" -> {
+                        if ("video".equals(row.field("media_type"))) {
+                            videoFrames.add(row);
+                        }
+                    }
+                    default -> streams.add(row);
+                }
+            }
+        }
+        return new Report(streams, container, videoFrames);
     }
 
     private static Optional<Row> readSubtitle(List<Row> subtitles, boolean output) throws UnsupportedSourceException {
@@ -155,7 +211,7 @@ final class FfmpegTrackLayout {
         return command;
     }
 
-    private record Report(List<Row> streams, Row container) { }
+    private record Report(List<Row> streams, Row container, List<Row> videoFrames) { }
 
     private record OtherTracks(List<Row> camera, List<Row> attachments) { }
 }

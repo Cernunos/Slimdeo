@@ -78,6 +78,11 @@ public interface Av1Verifier {
     interface PreparedSource {
         Duration duration();
 
+        /** The analysis used a limited inspection and still requires full source validation at conversion. */
+        default boolean boundedPreflight() {
+            return false;
+        }
+
         /** The number of video frames actually decoded during source validation. */
         default OptionalLong frameCount() {
             return OptionalLong.empty();

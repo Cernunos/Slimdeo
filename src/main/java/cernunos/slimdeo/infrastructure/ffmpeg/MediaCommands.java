@@ -18,6 +18,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.infrastructure.files.WorkspaceMediaCommand;
@@ -62,6 +64,20 @@ final class MediaCommands {
     record OutputDigest(long bytes, String sha256) {
     }
 
+    record DiagnosticReport(String output, String diagnostics) {
+    }
+
+    static boolean exceededOutputLimit(IOException failure) {
+        return failure instanceof OutputLimit || failure.getCause() instanceof OutputLimit;
+    }
+
+    static DiagnosticReport runWithDiagnostics(Path workingDirectory, List<String> command, Duration timeout)
+            throws IOException, InterruptedException {
+        var diagnostics = new AtomicReference<String>();
+        byte[] output = execute(workingDirectory, command, timeout, MediaCommands::readOutput, null, diagnostics::set);
+        return new DiagnosticReport(new String(output, StandardCharsets.UTF_8), diagnostics.getPlain());
+    }
+
     static void runToFile(Path workingDirectory, List<String> command, Duration timeout, Path output)
             throws IOException, InterruptedException {
         var writeFailure = execute(workingDirectory, command, timeout, input -> MediaReport.write(input, output), null);
@@ -87,6 +103,12 @@ final class MediaCommands {
     private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
                                  OutputReader<T> outputReader, FrameUpdates updates)
             throws IOException, InterruptedException {
+        return execute(workingDirectory, command, timeout, outputReader, updates, null);
+    }
+
+    private static <T> T execute(Path workingDirectory, List<String> command, Duration timeout,
+                                 OutputReader<T> outputReader, FrameUpdates updates, Consumer<String> diagnostics)
+            throws IOException, InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException();
         }
@@ -97,7 +119,7 @@ final class MediaCommands {
                     .start();
             try {
                 workspaceCommand.started(process);
-                return collect(process, command, timeout, deadline, outputReader, updates);
+                return collect(process, command, timeout, deadline, outputReader, updates, diagnostics);
             } finally {
                 stop(process);
             }
@@ -105,9 +127,11 @@ final class MediaCommands {
     }
 
     private static <T> T collect(Process process, List<String> command, Duration timeout, long deadline,
-                                 OutputReader<T> outputReader, FrameUpdates updates) throws IOException, InterruptedException {
+                                 OutputReader<T> outputReader, FrameUpdates updates, Consumer<String> diagnostics)
+            throws IOException, InterruptedException {
         var stdout = new FutureTask<>(() -> outputReader.read(process.getInputStream()));
-        var stderr = new FutureTask<>(() -> readDiagnostic(process.getErrorStream()));
+        var stderr = new FutureTask<>(() -> diagnostics == null ? readDiagnostic(process.getErrorStream())
+                : new String(readOutput(process.getErrorStream()), StandardCharsets.UTF_8));
         try {
             process.getOutputStream().close();
             Thread.ofVirtual().start(stdout);
@@ -115,12 +139,18 @@ final class MediaCommands {
             waitFor(process, deadline, updates);
             var diagnostic = stderr.get(remaining(deadline), TimeUnit.NANOSECONDS);
             if (process.exitValue() != 0) {
-                var context = diagnostic.isBlank() ? "" : "\n" + diagnostic;
+                if (diagnostics != null) {
+                    preserveOutputLimit(stdout, deadline);
+                }
+                var context = diagnostic.isBlank() ? "" : "\n" + diagnostic.substring(0, Math.min(MAX_ERROR_BYTES, diagnostic.length()));
                 throw new IOException(command.getFirst() + " exited with code " + process.exitValue() + context);
             }
             T output = stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
             if (updates != null) {
                 updates.publishLatest();
+            }
+            if (diagnostics != null) {
+                diagnostics.accept(diagnostic);
             }
             return output;
         } catch (ExecutionException error) {
@@ -131,6 +161,18 @@ final class MediaCommands {
         } finally {
             stdout.cancel(true);
             stderr.cancel(true);
+        }
+    }
+
+    private static void preserveOutputLimit(FutureTask<?> stdout, long deadline) throws IOException, InterruptedException {
+        try {
+            stdout.get(remaining(deadline), TimeUnit.NANOSECONDS);
+        } catch (ExecutionException readerFailure) {
+            if (readerFailure.getCause() instanceof OutputLimit budget) {
+                throw budget;
+            }
+        } catch (TimeoutException incompleteOutput) {
+            // Report the native failure when the reader cannot establish a more specific cause.
         }
     }
 
@@ -202,7 +244,7 @@ final class MediaCommands {
         try (input) {
             byte[] output = input.readNBytes(MAX_OUTPUT_BYTES + 1);
             if (output.length > MAX_OUTPUT_BYTES) {
-                throw new IOException("The media tool output exceeds the size limit");
+                throw new OutputLimit();
             }
             return output;
         }
@@ -221,7 +263,7 @@ final class MediaCommands {
                     return total;
                 }
                 if (available > remaining) {
-                    throw new IOException("The media tool output exceeds the size limit");
+                    throw new OutputLimit();
                 }
                 total += available;
             }
@@ -261,6 +303,12 @@ final class MediaCommands {
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private static final class OutputLimit extends IOException {
+        private OutputLimit() {
+            super("The media tool output exceeds the size limit");
         }
     }
 }

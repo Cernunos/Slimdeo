@@ -12,7 +12,7 @@ import cernunos.slimdeo.domain.conversion.WorkspaceForecast;
 /** A forecast from excerpts, independent of the full-file evidence required to publish. */
 public record Av1Analysis(int crf, BigDecimal sampledVmaf, OptionalLong estimatedVideoBytes, long sourceBytes,
                           boolean reachesSampleTarget, List<StageCost> costs, MkvSizeEstimate mkvSize,
-                          Optional<WorkspaceEvidence> workspaceEvidence) {
+                          Optional<WorkspaceEvidence> workspaceEvidence, boolean boundedPreflight) {
     public record WorkspaceEvidence(WorkspaceForecast.Sample media, long preparedBytes, long sampledMkvBytes) { }
 
     public Av1Analysis {
@@ -27,6 +27,12 @@ public record Av1Analysis(int crf, BigDecimal sampledVmaf, OptionalLong estimate
     }
 
     public Av1Analysis(int crf, BigDecimal sampledVmaf, OptionalLong estimatedVideoBytes, long sourceBytes,
+                       boolean reachesSampleTarget, List<StageCost> costs, MkvSizeEstimate mkvSize,
+                       Optional<WorkspaceEvidence> workspaceEvidence) {
+        this(crf, sampledVmaf, estimatedVideoBytes, sourceBytes, reachesSampleTarget, costs, mkvSize, workspaceEvidence, false);
+    }
+
+    public Av1Analysis(int crf, BigDecimal sampledVmaf, OptionalLong estimatedVideoBytes, long sourceBytes,
                        boolean reachesSampleTarget, List<StageCost> costs) {
         this(crf, sampledVmaf, estimatedVideoBytes, sourceBytes, reachesSampleTarget, costs,
                 MkvSizeEstimate.Unavailable.MEASUREMENT_UNAVAILABLE);
@@ -37,7 +43,7 @@ public record Av1Analysis(int crf, BigDecimal sampledVmaf, OptionalLong estimate
                                   OptionalLong preparedBytes) {
         var workspace = workspaceEvidence(sample, mkv, source, preparedBytes);
         return new Av1Analysis(crf, sample.score(), sample.estimatedVideoBytes(), sourceBytes, reachesTarget,
-                costs, mkv, workspace);
+                costs, mkv, workspace, source.boundedPreflight());
     }
 
     private static Optional<WorkspaceEvidence> workspaceEvidence(Av1Encoder.Sample sample, MkvSizeEstimate mkv,

@@ -16,6 +16,7 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import cernunos.slimdeo.application.conversion.Av1SettingSearch.SamplingMode;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
@@ -29,6 +30,8 @@ import cernunos.slimdeo.domain.quality.QualityTarget;
 import cernunos.slimdeo.domain.quality.VmafMeasurement;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
+import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFailure;
+
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
     public record Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt) {
@@ -39,6 +42,7 @@ public final class ConvertAv1 {
         static Progress attempt(ConversionStage step, int number) {
             return new Progress(step, OptionalDouble.empty(), OptionalInt.of(number));
         }
+
     }
 
     public interface Observer {
@@ -58,12 +62,14 @@ public final class ConvertAv1 {
     private static final QualityTarget DEFAULT_TARGET = QualityTarget.VMAF_95;
 
     private final Av1Encoder encoder;
+    private final Av1SettingSearch settingSearch;
     private final Av1Verifier verifier;
     private final ConversionWorkspace workspace;
     private final EncodingToolsProbe tools;
 
     public ConvertAv1(Av1Encoder encoder, Av1Verifier verifier, ConversionWorkspace workspace, EncodingToolsProbe tools) {
         this.encoder = encoder;
+        this.settingSearch = new Av1SettingSearch(encoder);
         this.verifier = verifier;
         this.workspace = workspace;
         this.tools = tools;
@@ -153,7 +159,9 @@ public final class ConvertAv1 {
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
                 reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
-                Selection selection = chooseSetting(input, inspected.duration(), staging, target, observer, reuse, recipe, false);
+                var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
+                var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),
+                        treatment, mode);
                 result = convertAndVerify(input, output, staging, selection.index(), target, recipe, progress,
                         observer, inspected, costs);
                 costs.finish();
@@ -186,19 +194,13 @@ public final class ConvertAv1 {
             costs.begin(ConversionStage.VALIDATING);
             try (SourceStaging staging = workspace.openAnalysis(source)) {
                 costs.attach(staging);
-                var inspected = verifier.prepareAnalysis(source, staging.directory(), audioMode, treatment);
-                var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(source, staging.directory()));
-                costs.begin(ConversionStage.SAMPLING);
-                Selection selection = chooseSetting(source, inspected.duration(), staging, target, NO_OBSERVER,
-                        true, recipe, true); // The references belong to this analysis workspace.
-                var sample = selection.sample();
-                boolean reachesTarget = sample.score().compareTo(target.minimumScore()) >= 0;
-                MkvSizeEstimate mkv = reachesTarget ? inspected.estimateMkvSize(sample)
-                        : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
-                staging.checkSource();
-                costs.finish();
-                return Av1Analysis.fromSample(recipe.encoding().crfSettings().get(selection.index()), sample, sourceBytes, reachesTarget,
-                        costs.completed(), mkv, inspected, selection.preparedBytes());
+                try {
+                    return analyzeStaged(source, sourceBytes, target, audioMode, treatment, staging, costs);
+                } catch (AnalysisBudgetExceededException exhausted) {
+                    staging.checkSource();
+                    costs.finish();
+                    throw exhausted.withCosts(costs.completed());
+                }
             }
         } catch (InterruptedIOException failure) {
             if (Thread.interrupted()) {
@@ -208,6 +210,24 @@ public final class ConvertAv1 {
             }
             throw failure;
         }
+    }
+
+    private Av1Analysis analyzeStaged(Path source, long sourceBytes, QualityTarget target, AudioMode audioMode,
+                                     VideoTreatment treatment, SourceStaging staging, StageCosts costs)
+            throws IOException, InterruptedException {
+        var inspected = verifier.prepareAnalysis(source, staging.directory(), audioMode, treatment);
+        var recipe = inspected.boundedPreflight() ? encoder.recipeForBoundedAnalysis(source, staging.directory())
+                : encoder.recipe(source, staging.directory());
+        costs.begin(ConversionStage.SAMPLING);
+        var mode = inspected.boundedPreflight() ? SamplingMode.BOUNDED_ANALYSIS : SamplingMode.ANALYSIS;
+        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode);
+        var sample = selection.sample();
+        boolean reaches = sample.score().compareTo(target.minimumScore()) >= 0;
+        var mkv = reaches ? inspected.estimateMkvSize(sample) : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
+        staging.checkSource();
+        costs.finish();
+        return Av1Analysis.fromSample(recipe.crfSettings().get(selection.index()), sample, sourceBytes, reaches,
+                costs.completed(), mkv, inspected, selection.preparedBytes());
     }
 
     private static boolean canReuse(SourceStaging staging, EncodingToolStatus status) {
@@ -237,58 +257,7 @@ public final class ConvertAv1 {
         return status;
     }
 
-    private Selection chooseSetting(Path source, Duration duration, SourceStaging staging, QualityTarget target,
-                                    Observer observer, boolean prepareReferences, MediaRecipe recipe, boolean measurePreparation)
-            throws IOException, InterruptedException {
-        long firstStarted = System.nanoTime();
-        var settings = recipe.encoding().crfSettings();
-        try (var prepared = prepareSamples(source, duration, staging, observer, prepareReferences, firstStarted, recipe)) {
-            for (int index = 0; index < settings.size(); index++) {
-                checkCancelled();
-                int crf = settings.get(index);
-                long start = index == 0 ? firstStarted : System.nanoTime();
-                Av1Encoder.Sample sample;
-                try {
-                    staging.checkSourceIdentity();
-                    sample = prepared.measure(crf);
-                } catch (IOException | InterruptedException failure) {
-                    observeFailure(observer, Coverage.EXCERPTS, crf, recipe.encoding(), start, "SAMPLING_ERROR", failure);
-                    throw failure;
-                }
-                boolean passes = sample.score().compareTo(target.minimumScore()) >= 0;
-                observer.attempted(new EncodingAttempt(Coverage.EXCERPTS, crf, recipe.encoding().preset(), elapsedSince(start),
-                        passes ? Outcome.PASSED : Outcome.REJECTED,
-                        passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
-                        Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
-                        Map.of(), recipe.encoding().id()));
-                if (passes || index == settings.size() - 1) {
-                    return new Selection(index, sample, measurePreparation ? staging.temporaryBytes() : OptionalLong.empty());
-                }
-            }
-            throw new IllegalStateException("The CRF search must contain at least one setting");
-        }
-    }
-
-    private Av1Encoder.PreparedSamples prepareSamples(Path source, Duration duration, SourceStaging staging,
-                                                       Observer observer, boolean prepareReferences, long started, MediaRecipe recipe)
-            throws IOException, InterruptedException {
-        if (!prepareReferences && recipe.treatment().lut().isEmpty()) {
-            return crf -> encoder.sample(source, duration, staging.directory(), crf);
-        }
-        try {
-            staging.checkSourceIdentity();
-            return encoder.prepareSamples(source, duration, staging.directory(), recipe.treatment());
-        } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.EXCERPTS, recipe.encoding().crfSettings().getFirst(), recipe.encoding(), started,
-                    "SAMPLING_ERROR", failure);
-            throw failure;
-        }
-    }
-
     private record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) {
-    }
-
-    private record Selection(int index, Av1Encoder.Sample sample, OptionalLong preparedBytes) {
     }
 
     private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
@@ -369,26 +338,6 @@ public final class ConvertAv1 {
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "VERIFICATION_ERROR", failure);
             throw failure;
-        }
-    }
-
-    private static void observeFailure(Observer observer, Coverage scope, int crf, Av1Encoder.Recipe recipe, long start,
-                                       String failureCode, Exception failure) throws IOException {
-        // A pending interrupt can close file channels during journal writes.
-        boolean interruptFlag = Thread.interrupted();
-        try {
-            boolean cancelled = interruptFlag || failure instanceof InterruptedException;
-            var outcome = cancelled ? Outcome.INTERRUPTED : Outcome.FAILED;
-            observer.attempted(new EncodingAttempt(scope, crf, recipe.preset(), elapsedSince(start), outcome,
-                    Optional.of(cancelled ? "INTERRUPTED" : failureCode), Optional.empty(), Optional.empty(),
-                    OptionalLong.empty(), OptionalLong.empty(), Map.of(), recipe.id()));
-        } catch (IOException journalFailure) {
-            journalFailure.addSuppressed(failure);
-            throw journalFailure;
-        } finally {
-            if (interruptFlag) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 

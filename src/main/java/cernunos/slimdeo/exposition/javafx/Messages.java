@@ -3,7 +3,6 @@
 package cernunos.slimdeo.exposition.javafx;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.nio.file.FileAlreadyExistsException;
 import java.text.DecimalFormatSymbols;
@@ -15,7 +14,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -29,13 +27,12 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.application.collections.FolderCollectionException;
-import cernunos.slimdeo.application.conversion.Av1Analysis;
+import cernunos.slimdeo.application.conversion.AnalysisBudgetExceededException;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
-import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.PassageReport;
 import cernunos.slimdeo.application.conversion.StageCost;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -53,11 +50,10 @@ import cernunos.slimdeo.domain.conversion.BatchRecipe;
 
 /** Loads one language and lets ResourceBundle resolve the English fallback. */
 final class Messages {
-    private enum AnalysisStatus { TARGET_MET, BELOW_TARGET, UNSUPPORTED, DOWNLOAD_REQUIRED, FAILED }
-
     private final Locale locale;
     private final boolean bundledTools;
     private final ResourceBundle bundle;
+    private final AnalysisMessages analysis;
 
     Messages(Locale locale) {
         this(locale, false);
@@ -67,6 +63,7 @@ final class Messages {
         this.locale = locale;
         this.bundledTools = bundledTools;
         bundle = DesktopLanguages.catalog(locale);
+        analysis = new AnalysisMessages(this);
     }
 
     String text(String key) {
@@ -230,96 +227,25 @@ final class Messages {
     }
 
     String analysisSummary(List<Estimate> estimates) {
-        if (estimates.isEmpty()) {
-            return text("analysis.summaryEmpty");
-        }
-        var counts = new EnumMap<AnalysisStatus, Integer>(AnalysisStatus.class);
-        BigInteger minimumBytes = BigInteger.ZERO;
-        BigInteger maximumBytes = BigInteger.ZERO;
-        int covered = 0;
-        for (Estimate estimate : estimates) {
-            counts.merge(analysisOutcome(estimate), 1, Integer::sum);
-            if (estimate.analysis().map(Av1Analysis::mkvSize).orElse(null) instanceof MkvSizeEstimate.Range range) {
-                minimumBytes = minimumBytes.add(BigInteger.valueOf(range.minimumBytes()));
-                maximumBytes = maximumBytes.add(BigInteger.valueOf(range.maximumBytes()));
-                covered++;
-            }
-        }
-        var results = counts.entrySet().stream()
-                .map(result -> format("analysis.count." + result.getKey().name(), result.getValue())).toList();
-        String total = covered == 0 ? text("analysis.unavailable") : formatMkvRange(minimumBytes, maximumBytes);
-        return format("analysis.summary", String.join("  ·  ", results)) + "\n"
-                + format("analysis.mkv.summary", total, covered, estimates.size());
+        return analysis.summary(estimates);
     }
 
     String analysisStatus(Estimate estimate) {
-        return text("analysis.status." + analysisOutcome(estimate).name());
+        return analysis.status(estimate);
     }
 
     String analysisCell(Estimate estimate) {
-        String size = estimate.analysis().map(Av1Analysis::mkvSize).map(this::analysisMkvValue)
-                .orElseGet(() -> text("analysis.unavailable"));
-        return analysisStatus(estimate) + "\n" + size;
-    }
-
-    private static AnalysisStatus analysisOutcome(Estimate estimate) {
-        return switch (estimate.error().orElse(null)) {
-            case ConversionPreflightException failure when failure.reason() == ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED ->
-                    AnalysisStatus.DOWNLOAD_REQUIRED;
-            case UnsupportedSourceException _ -> AnalysisStatus.UNSUPPORTED;
-            case null -> estimate.analysis().orElseThrow().reachesSampleTarget() ? AnalysisStatus.TARGET_MET : AnalysisStatus.BELOW_TARGET;
-            default -> AnalysisStatus.FAILED;
-        };
+        return analysis.cell(estimate);
     }
 
     String analysisDetails(Estimate estimate) {
-        if (estimate.error().isPresent()) {
-            return analysisError(estimate.error().orElseThrow()) + "\n\n" + text("analysis.unmeasured") + "\n"
-                    + format("analysis.mkv.detail", text("analysis.unavailable"));
-        }
-        Av1Analysis analysis = estimate.analysis().orElseThrow();
-        String score = format("analysis.score", formatScore(analysis.sampledVmaf(), 6));
-        String threshold = format("conversion.result.target", estimate.targetVmaf());
-        var lines = new ArrayList<>(List.of(
-                text(analysis.reachesSampleTarget() ? "analysis.atTarget" : "analysis.belowTarget"),
-                score + "  ·  " + threshold,
-                format("analysis.mkv.detail", analysisMkvValue(analysis.mkvSize()))));
-        if (analysis.mkvSize() instanceof MkvSizeEstimate.Unavailable reason) {
-            lines.add(text("analysis.mkv.reason." + reason.name()));
-        }
-        lines.addAll(List.of(
-                format("analysis.estimate", analysis.estimatedVideoBytes().isPresent()
-                        ? fileSize(analysis.estimatedVideoBytes().getAsLong()) : text("analysis.unavailable")),
-                format("analysis.sourceSize", fileSize(analysis.sourceBytes())),
-                "", text("analysis.scope"), "", format("analysis.setting", analysis.crf())));
-        appendStageCosts(lines, analysis.costs());
-        return String.join("\n", lines);
-    }
-
-    private String analysisMkvValue(MkvSizeEstimate estimate) {
-        if (estimate instanceof MkvSizeEstimate.Range range) {
-            return formatMkvRange(BigInteger.valueOf(range.minimumBytes()), BigInteger.valueOf(range.maximumBytes()));
-        }
-        return text("analysis.unavailable");
-    }
-
-    private String formatMkvRange(BigInteger minimum, BigInteger maximum) {
-        return format("analysis.mkv.range", formatMkvBound(minimum, RoundingMode.FLOOR),
-                formatMkvBound(maximum, RoundingMode.CEILING));
-    }
-
-    private String formatMkvBound(BigInteger bytes, RoundingMode rounding) {
-        BigDecimal value = new BigDecimal(bytes);
-        BigDecimal factor = BigDecimal.valueOf(1024);
-        int unit = 0;
-        while (value.compareTo(factor) >= 0 && unit < 6) {
-            value = value.divide(factor);
-            unit++;
-        }
-        return format("size.value", value.setScale(unit == 0 ? 0 : 2, rounding), text("size.unit." + unit));
+        return analysis.details(estimate);
     }
 
     String analysisError(Throwable error) {
+        if (error instanceof AnalysisBudgetExceededException) {
+            return text("analysis.budget");
+        }
         if (error instanceof ConversionPreflightException || error instanceof UnsupportedSourceException) {
             return conversionError(error);
         }
@@ -658,7 +584,7 @@ final class Messages {
         }
     }
 
-    private void appendStageCosts(List<String> lines, List<StageCost> costs) {
+    void appendStageCosts(List<String> lines, List<StageCost> costs) {
         if (costs.isEmpty()) {
             return;
         }
@@ -704,7 +630,7 @@ final class Messages {
         };
     }
 
-    private String formatScore(BigDecimal score, int maximumFractionDigits) {
+    String formatScore(BigDecimal score, int maximumFractionDigits) {
         NumberFormat number = NumberFormat.getNumberInstance(locale);
         number.setMaximumFractionDigits(maximumFractionDigits);
         number.setRoundingMode(RoundingMode.DOWN);

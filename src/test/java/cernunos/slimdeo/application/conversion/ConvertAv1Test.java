@@ -22,6 +22,7 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reas
 import cernunos.slimdeo.application.conversion.ConvertAv1.Progress;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
 import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.ChromaMeasurement;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
@@ -126,6 +127,39 @@ class ConvertAv1Test {
         assertEquals(1, fixture.samplePreparations);
         assertEquals(1, fixture.sourceChecks);
         assertFalse(fixture.opened);
+        assertTrue(fixture.closed);
+    }
+
+    @Test
+    void usesBoundedReferencesOnlyWhenTheSourceAnalysisDefersFullVerification() throws Exception {
+        var fixture = new Fixture();
+        fixture.boundedAnalysis = true;
+
+        var analysis = fixture.converter().analyze(SOURCE, 1_000, 95, AudioMode.COPY, fixture.toolStatus);
+
+        assertTrue(analysis.boundedPreflight());
+        assertTrue(analysis.reachesSampleTarget());
+        assertEquals(1, fixture.boundedPreparations);
+        assertEquals(0, fixture.samplePreparations);
+        assertEquals(1, fixture.sourceChecks);
+        assertTrue(fixture.closed);
+        assertFalse(fixture.opened);
+    }
+
+    @Test
+    void includesObservedCostsAndChecksTheSourceWhenTheAnalysisBudgetRunsOut() {
+        var fixture = new Fixture();
+        fixture.boundedAnalysis = true;
+        fixture.analysisLimit = new AnalysisBudgetExceededException("The excerpt budget was reached.");
+
+        var partial = assertThrows(AnalysisBudgetExceededException.class,
+                () -> fixture.converter().analyze(SOURCE, 1_000, 95, AudioMode.COPY, fixture.toolStatus));
+
+        assertSame(fixture.analysisLimit, partial.getCause());
+        assertEquals(List.of(ConversionStage.VALIDATING, ConversionStage.SAMPLING),
+                partial.costs().stream().map(StageCost::step).toList());
+        assertEquals(1, fixture.sourceChecks);
+        assertTrue(fixture.sampledCrfs.isEmpty());
         assertTrue(fixture.closed);
     }
 
@@ -533,6 +567,9 @@ class ConvertAv1Test {
         private IOException toolCheckFailure;
         private int toolChecks;
         private int samplePreparations;
+        private int boundedPreparations;
+        private boolean boundedAnalysis;
+        private AnalysisBudgetExceededException analysisLimit;
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
@@ -578,6 +615,16 @@ class ConvertAv1Test {
         }
 
         @Override
+        public PreparedSamples prepareBoundedSamples(Path source, Duration duration, Path directory, VideoTreatment treatment)
+                throws IOException {
+            boundedPreparations++;
+            if (analysisLimit != null) {
+                throw analysisLimit;
+            }
+            return crf -> sample(source, duration, directory, crf);
+        }
+
+        @Override
         public OptionalInt preset() {
             return OptionalInt.of(8);
         }
@@ -596,6 +643,30 @@ class ConvertAv1Test {
         @Override
         public Duration validateSource(Path source, Path directory) {
             return Duration.ofSeconds(15);
+        }
+
+        @Override
+        public PreparedSource prepareAnalysis(Path source, Path directory, AudioMode mode, VideoTreatment treatment)
+                throws IOException, InterruptedException {
+            if (!boundedAnalysis) {
+                return Av1Verifier.super.prepareAnalysis(source, directory, mode, treatment);
+            }
+            return new PreparedSource() {
+                @Override
+                public Duration duration() {
+                    return Duration.ofMinutes(3);
+                }
+
+                @Override
+                public boolean boundedPreflight() {
+                    return true;
+                }
+
+                @Override
+                public PublicationEvidence verify(Path candidate) {
+                    throw new AssertionError("An indicative inspection cannot verify a publication.");
+                }
+            };
         }
 
         @Override
