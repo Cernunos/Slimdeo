@@ -53,6 +53,36 @@
     -fx-background-color: #eef2f8;
 }
 
+.batch-savings-highlight {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #126557;
+}
+
+.batch-savings-scale {
+    -fx-padding: 0 11px;
+}
+
+.batch-savings-row {
+    -fx-padding: 8px 10px;
+    -fx-background-color: white;
+    -fx-background-radius: 6px;
+    -fx-border-color: #d7e0ed;
+    -fx-border-radius: 6px;
+}
+
+.batch-savings-meter {
+    -fx-min-height: 7px;
+    -fx-pref-height: 7px;
+    -fx-background-color: #eef2f8;
+    -fx-background-radius: 4px;
+}
+
+.batch-savings-meter-fill {
+    -fx-background-color: #18796a;
+    -fx-background-radius: 4px;
+}
+
 .batch-results-segment {
     -fx-pref-height: 9px;
 }

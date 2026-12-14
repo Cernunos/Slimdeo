@@ -3,7 +3,6 @@
 package cernunos.slimdeo.application.batch;
 
 import java.io.IOException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,23 +13,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
-import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
-import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.PassagePreview;
-import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.desktop.DesktopFiles;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.OutputStatus;
-import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.history.AttemptHistory;
 import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.domain.batch.BatchPlan;
@@ -41,8 +35,8 @@ import cernunos.slimdeo.domain.conversion.BatchRecipe;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.QualityTarget;
 
+import static cernunos.slimdeo.application.batch.BatchReportActions.report;
 import static cernunos.slimdeo.application.batch.StoredRow.EXISTS;
-import static cernunos.slimdeo.application.batch.StoredRow.OTHER;
 
 /** Restores an approved plan and reconciles each output with the durable publication record. */
 public final class DurableAv1Batch {
@@ -51,7 +45,7 @@ public final class DurableAv1Batch {
 
     public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
                            AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
-                           Optional<UUID> retryOf, List<Integer> executionOrder) {
+                           Optional<UUID> retryOf, List<Integer> executionOrder, BatchSavings savings) {
         public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
             this(id, plan, targetVmaf, updates, resumable, AudioMode.COPY);
         }
@@ -74,12 +68,20 @@ public final class DurableAv1Batch {
                     StoredBatch.defaultExecutionOrder(plan));
         }
 
+        public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
+                        AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
+                        Optional<UUID> retryOf, List<Integer> executionOrder) {
+            this(id, plan, targetVmaf, updates, resumable, audioMode, videoTreatment, rowIds, retryOf, executionOrder,
+                    BatchSavings.unclassified(plan.entries().size(), updates));
+        }
+
         public Snapshot {
             updates = List.copyOf(updates);
             rowIds = List.copyOf(rowIds);
             executionOrder = List.copyOf(executionOrder);
             Objects.requireNonNull(videoTreatment);
             Objects.requireNonNull(retryOf);
+            Objects.requireNonNull(savings);
             if (rowIds.size() != plan.entries().size()) {
                 throw new IllegalArgumentException("The view requires one identity for each planned row");
             }
@@ -139,7 +141,7 @@ public final class DurableAv1Batch {
             if (active.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(snapshot(recover(locked, active.orElseThrow(), true), true));
+            return Optional.of(BatchSnapshotProjection.from(recover(locked, active.orElseThrow(), true), true, actions));
         }
     }
 
@@ -151,8 +153,8 @@ public final class DurableAv1Batch {
 
     public Snapshot restoreArchived(UUID batchId) throws IOException, InterruptedException {
         try (var locked = store.open()) {
-            return snapshot(locked.loadArchived(batchId).orElseThrow(() -> new BatchStoreException(Reason.CHANGED)),
-                    false);
+            return BatchSnapshotProjection.from(
+                    locked.loadArchived(batchId).orElseThrow(() -> new BatchStoreException(Reason.CHANGED)), false, actions);
         }
     }
 
@@ -369,14 +371,6 @@ public final class DurableAv1Batch {
         }
     }
 
-    private static StoredBatch report(BatchStore.Locked locked, UUID batchId) throws IOException {
-        var archived = locked.loadArchived(batchId);
-        if (archived.isPresent()) {
-            return archived.orElseThrow();
-        }
-        return expected(locked, batchId);
-    }
-
     private static StoredBatch expected(BatchStore.Locked locked, UUID expectedId) throws IOException {
         return locked.load().filter(batch -> batch.id().equals(expectedId))
                 .orElseThrow(() -> new BatchStoreException(Reason.CHANGED));
@@ -412,7 +406,7 @@ public final class DurableAv1Batch {
     }
 
     private StoredRow reconcile(BatchPlan.Entry entry, StoredRow prepared) throws IOException, InterruptedException {
-        return switch (inspectVerifiedOutput(entry, prepared)) {
+        return switch (actions.inspectOutput(new BatchReportActions.Row(entry, prepared))) {
             case MATCHES -> new StoredRow(Phase.PUBLISHED, prepared.result(), prepared.sourceSha256(),
                     prepared.outputSha256(), Optional.empty()).withMediaDiagnostic(prepared.mediaDiagnostic());
             case MISSING -> files.inspectOutput(entry.outputRoot().orElseThrow(), entry.destination().orElseThrow())
@@ -421,11 +415,6 @@ public final class DurableAv1Batch {
                     Optional.of(EXISTS)).withMediaDiagnostic(prepared.mediaDiagnostic());
             case UNAVAILABLE -> prepared;
         };
-    }
-
-    private PublishedOutputStatus inspectVerifiedOutput(BatchPlan.Entry entry, StoredRow row)
-            throws InterruptedException {
-        return actions.inspectOutput(new BatchReportActions.Row(entry, row));
     }
 
     private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates, BatchRunControl control)
@@ -445,52 +434,6 @@ public final class DurableAv1Batch {
             }
             return control.finishRequested() ? OptionalInt.empty() : queue.next();
         }, updates, recording);
-    }
-
-    private Snapshot snapshot(StoredBatch batch, boolean active) throws InterruptedException {
-        var updates = new ArrayList<Update>();
-        for (int index = 0; index < batch.rows().size(); index++) {
-            var row = batch.rows().get(index);
-            if (row.phase() == Phase.BLOCKED) {
-                continue;
-            }
-            State state = switch (row.phase()) {
-                case PENDING -> State.NOT_RUN;
-                case INTERRUPTED, PREPARED, RUNNING -> State.INTERRUPTED;
-                case PUBLISHED -> State.PUBLISHED;
-                case REJECTED -> State.REJECTED;
-                case CONFLICT -> State.CONFLICT;
-                case FAILED -> State.FAILED;
-                case BLOCKED -> throw new IllegalStateException("Blocked entries cannot have conversion updates");
-            };
-            var entry = batch.plan().entries().get(index);
-            Path destination = entry.destination().orElseThrow();
-            Optional<IOException> error = row.phase() == Phase.PREPARED
-                    ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
-                    : row.issue().map(code -> restoredError(code, destination, row));
-            var outputStatus = row.phase() == Phase.PUBLISHED ? Optional.of(inspectVerifiedOutput(entry, row))
-                    : Optional.<PublishedOutputStatus>empty();
-            updates.add(new Update(index, state, Optional.empty(), row.result().filter(ignored -> row.phase() != Phase.PREPARED),
-                    error, OptionalDouble.empty(), OptionalInt.empty(), outputStatus));
-        }
-        return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, active && batch.resumable(),
-                batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder());
-    }
-
-    private static IOException restoredError(String code, Path destination, StoredRow row) {
-        var operationalFailure = ConversionFailure.fromIssue(code);
-        if (operationalFailure.isPresent()) {
-            return operationalFailure.orElseThrow();
-        }
-        var unsupported = UnsupportedSourceException.reasonForIssue(code);
-        if (unsupported.isPresent()) {
-            return UnsupportedSourceException.restored(unsupported.orElseThrow(), row.detectedPixelFormat(), row.detectedTrack());
-        }
-        return switch (code) {
-            case EXISTS -> new FileAlreadyExistsException(destination.toString());
-            case OTHER -> new IOException();
-            default -> new ConversionPreflightException(ConversionPreflightException.Reason.valueOf(code));
-        };
     }
 
 }

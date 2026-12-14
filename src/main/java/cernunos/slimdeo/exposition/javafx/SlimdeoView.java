@@ -43,6 +43,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
+import cernunos.slimdeo.application.batch.ArchiveOriginals;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Report;
 import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
@@ -153,7 +154,8 @@ public final class SlimdeoView {
                        DurableAv1Batch batch, PassagePreview passagePreview, AnalyzeAv1Batch analyzer, Locale locale,
                        boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
                        Optional<Locale> configuredLanguage, KeepAwake keepAwake, SleepPreference sleepPreference,
-                       boolean keepAwakeEnabled, boolean awakeMayDeferLock, FolderCollections folderCollections) {
+                       boolean keepAwakeEnabled, boolean awakeMayDeferLock, FolderCollections folderCollections,
+                       ArchiveOriginals originals) {
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -172,10 +174,10 @@ public final class SlimdeoView {
                 this::showPreview, this::previewFailed);
         rows = new BatchTable(messages);
         batchResults = new BatchResults(messages);
-        resultControls = new BatchResultControls(messages, rows, id -> savedFileAction(id, batch::openSource),
-                id -> savedFileAction(id, batch::openPublished), id -> savedFileAction(id, batch::showDestinationFolder),
-                this::prepareRetry, this::showPassageComparison, this::clipboardStatus,
-                id -> exportFile(dialogs.chooseBatchReportExport(path -> batch.exportDiagnosticReport(id, path))));
+        resultControls = new BatchResultControls(messages, rows, new ArchiveOriginalsDialog(messages, originals),
+                id -> savedFileAction(id, batch::openSource), id -> savedFileAction(id, batch::openPublished),
+                id -> savedFileAction(id, batch::showDestinationFolder), this::prepareRetry, this::showPassageComparison,
+                this::clipboardStatus, id -> exportFile(dialogs.chooseBatchReportExport(path -> batch.exportDiagnosticReport(id, path))));
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
                 () -> schedulePreview(true));
@@ -306,7 +308,7 @@ public final class SlimdeoView {
 
     private void showHistory(Optional<UUID> initialReport) {
         new BatchHistoryDialog(window, messages, batch, passagePreview, savedBatch == null || !savedBatch.resumable(),
-                this::hasUnsavedDraft, this::showRetryDraft).show(initialReport);
+                this::hasUnsavedDraft, this::showRetryDraft, resultControls.originalArchive()).show(initialReport);
     }
 
     private void savedFileAction(UUID rowId, SavedFileAction action) {
@@ -1282,7 +1284,7 @@ public final class SlimdeoView {
         newBatch.setDisable(!queueAvailable);
         boolean treated = savedBatch != null && savedBatch.videoTreatment().lut().isPresent();
         resultControls.refresh(busy || !reviewing, reviewing && !savedBatch.resumable(), treated,
-                Optional.ofNullable(savedBatch).map(Snapshot::id));
+                Optional.ofNullable(savedBatch));
         reload.setText(messages.text(queueAvailable ? "batch.refreshSaved" : "batch.reload"));
         show(reload, !busy && !runningBatch && (!queueAvailable || savedBatch != null));
         refreshQueueControls();
