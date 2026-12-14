@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.application.batch;
+
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.inspection.MediaDiagnostic;
+import cernunos.slimdeo.application.inspection.MediaDiagnostic.Field;
+import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
+import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
+import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BatchDiagnosticReportTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void includesEveryDecisionWithoutSharingIdentifiersOrUntrustedValues() throws Exception {
+        String secret = "private-name-f4r9s";
+        var profile = new MediaDiagnostic(Map.of(Field.CODEC, "h264", Field.PROFILE, secret, Field.WIDTH, "1920"), List.of());
+        var rejected = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.of("a".repeat(64)), Optional.empty(),
+                Optional.of("UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX")).withMediaDiagnostic(Optional.of(profile));
+        var first = entry(secret + "-source.mp4", secret + "-output.mkv");
+        var second = entry(secret + "-other.mp4", secret + "-other.mkv");
+        var blocked = new Entry(directory.resolve(secret + "-blocked.mp4"), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.of(Problem.SOURCE_PROFILE_UNQUALIFIED));
+        var result = new Av1ConversionResult(second.destination().orElseThrow(), 95, 21, Optional.of(new BigDecimal("91.3")),
+                300, 100, Optional.of(secret + "-reason"), false,
+                Optional.empty(), Optional.of(secret + "-codec"));
+        var rejectedCandidate = new StoredRow(Phase.REJECTED, Optional.of(result), Optional.empty(), Optional.empty(), Optional.empty());
+        UUID id = UUID.randomUUID();
+        var batch = new StoredBatch(id, 95, new BatchPlan(List.of(first, second, blocked)),
+                List.of(rejected, rejectedCandidate, StoredRow.in(Phase.BLOCKED)));
+
+        var report = BatchDiagnosticReport.capture(batch, new BatchReportActions(new LocalBatchFiles(), Optional.empty()),
+                path -> { throw new AssertionError("Should not inspect rows without a verified legacy source"); });
+        var rows = rows(report);
+
+        assertEquals(3, rows.size());
+        assertEquals(Map.of("stage", "source_verification", "code", "UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX"),
+                object(rows.getFirst()).get("reason"));
+        assertEquals("CAPTURED_AT_PROCESSING", object(object(rows.getFirst()).get("source")).get("metadata_status"));
+        assertEquals("h264", object(object(object(rows.getFirst()).get("source")).get("video")).get("codec"));
+        assertEquals(Map.of("stage", "publication", "code", "UNKNOWN_PUBLICATION_REASON"),
+                object(rows.get(1)).get("reason"));
+        assertEquals(new BigDecimal("91.3"), object(object(rows.get(1)).get("result")).get("vmaf"));
+        assertEquals(Map.of("stage", "plan", "code", "SOURCE_PROFILE_UNQUALIFIED"), object(rows.getLast()).get("reason"));
+        String rendered = report.fields().toString();
+        assertFalse(rendered.contains(secret));
+        assertFalse(rendered.contains(directory.toString()));
+        assertFalse(rendered.contains(id.toString()));
+        assertFalse(rendered.contains("a".repeat(64)));
+    }
+
+    @Test
+    void reinspectsLegacyRowsOnlyWhenTheRecordedSourceStillMatches() throws Exception {
+        var files = new LocalBatchFiles();
+        var source = Files.writeString(directory.resolve("ancien résultat.mp4"), "témoin conservé");
+        var output = directory.resolve("ancien résultat.mkv");
+        var entry = new Entry(source, files.sourceIdentity(source), Optional.of(directory), Optional.of(output), Optional.empty());
+        var refusal = new UnsupportedSourceException(UnsupportedSourceException.Reason.UNSUPPORTED_VIDEO_METADATA, "local details");
+        var row = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.of(files.sha256(source)), Optional.empty(),
+                Optional.of(refusal.issueCode()));
+        var batch = new StoredBatch(UUID.randomUUID(), 95, new BatchPlan(List.of(entry)), List.of(row));
+        var inspected = new AtomicInteger();
+        var actions = new BatchReportActions(files, Optional.empty());
+
+        var before = BatchDiagnosticReport.capture(batch, actions, path -> {
+            inspected.incrementAndGet();
+            return new VideoInfo("h264", 1920, 1080, "yuv420p", Optional.of(Duration.ofSeconds(2)), 17);
+        });
+        assertEquals("VERIFIED_REINSPECTION", object(object(rows(before).getFirst()).get("source")).get("metadata_status"));
+        assertEquals(1, inspected.get());
+        Files.writeString(source, "source remplacée");
+        var after = BatchDiagnosticReport.capture(batch, actions, path -> {
+            throw new AssertionError("Reinspection would describe another source");
+        });
+        assertEquals("UNAVAILABLE", object(object(rows(after).getFirst()).get("source")).get("metadata_status"));
+        assertTrue(after.fields().toString().contains(refusal.issueCode()));
+        assertFalse(after.fields().toString().contains(source.getFileName().toString()));
+    }
+
+    private Entry entry(String source, String output) {
+        var path = directory.resolve(source);
+        var identity = new FileIdentity(path, Optional.empty(), 300, Instant.EPOCH, Instant.EPOCH);
+        return new Entry(path, Optional.of(identity), Optional.of(directory), Optional.of(directory.resolve(output)), Optional.empty());
+    }
+
+    private static List<?> rows(BatchDiagnosticReport report) {
+        return (List<?>) report.fields().get("rows");
+    }
+
+    private static Map<?, ?> object(Object value) {
+        return (Map<?, ?>) value;
+    }
+}

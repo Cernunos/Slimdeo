@@ -574,29 +574,37 @@ class MessagesTest {
 
     @Test
     void reportsTheTrackInventoryAndDeclaredColorInTheInspector() {
+        var data = new VideoInfo.Track(OptionalInt.empty(), "data", "", "tmcd", "", OptionalInt.empty(),
+                OptionalInt.empty(), "", OptionalInt.empty(), Optional.empty(), Optional.empty());
         var details = new VideoInfo.Details("High", Optional.of(BigDecimal.valueOf(50)), "progressive", "", "bt709",
-                "", "tv", List.of(), OptionalInt.empty(), List.of(new VideoInfo.Track("data", "", "tmcd", OptionalInt.empty(),
-                OptionalInt.empty(), OptionalInt.empty())), 0);
+                "", "tv", "", new VideoInfo.DisplayData(List.of(), OptionalInt.empty(), List.of()), List.of(data), 0);
         var video = new VideoInfo("h264", 3840, 2160, "yuv420p", Optional.of(Duration.ofSeconds(2)), 1000,
                 Optional.of(details));
         String report = new Messages(Locale.FRENCH).videoInformation(video);
 
         assertTrue(report.contains("50 images/s"));
         assertTrue(report.contains("Transfert bt709"));
-        assertTrue(report.contains("Données  tmcd"));
+        assertTrue(report.contains("Données  Tag de codec tmcd"));
         assertFalse(report.contains("Rotation déclarée"));
     }
 
     @Test
-    void distinguishesEncodedDimensionsFromDimensionsAfterAQuarterTurn() {
+    void showsTheDeclaredMatrixAndIndexedTrackPropertiesInTheInspector() {
+        var audio = new VideoInfo.Track(OptionalInt.of(1), "audio", "aac", "mp4a", "LC", OptionalInt.of(2),
+                OptionalInt.of(48000), "stereo", OptionalInt.empty(), Optional.empty(), Optional.empty());
+        var display = new VideoInfo.DisplayData(List.of("Display Matrix"), OptionalInt.of(-90),
+                List.of(0, 65536, 0, -65536, 0, 0, 0, 0, 1 << 30));
         var details = new VideoInfo.Details("High", Optional.empty(), "progressive", "bt709", "bt709", "bt709",
-                "tv", List.of("Display Matrix"), OptionalInt.of(-90), List.of(), 0);
+                "tv", "1:1", display, List.of(audio), 0);
         var video = new VideoInfo("h264", 1920, 1080, "yuv420p", Optional.empty(), 1000, Optional.of(details));
         String report = new Messages(Locale.FRENCH).videoInformation(video);
 
         assertTrue(report.contains("Dimensions encodées  1920 × 1080"));
         assertTrue(report.contains("Rotation déclarée  -90°"));
         assertTrue(report.contains("Dimensions après rotation  1080 × 1920"));
+        assertTrue(report.contains("Rapport largeur/hauteur du pixel  1:1"));
+        assertTrue(report.contains("Matrice d’affichage déclarée\n  [0, 65536, 0]\n  [-65536, 0, 0]\n  [0, 0, 1073741824]"));
+        assertTrue(report.contains("Piste 1 · Audio  aac · Tag de codec mp4a · Profil  LC · 2 canaux · Disposition stereo"));
     }
 
     @Test

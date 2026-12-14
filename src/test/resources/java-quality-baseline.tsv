@@ -24,7 +24,6 @@ COMPLEXITY	18	cernunos.slimdeo.infrastructure.files.BatchStateCodec#decodeSnapsh
 COMPLEXITY	20	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#measuredObservation(Properties,ProofPolicy)
 COMPLEXITY	14	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#readObservation(Properties)
 METHOD_LINES	88	cernunos.slimdeo.exposition.javafx.BatchHistoryDialog#listPanel()
-METHOD_LINES	67	cernunos.slimdeo.exposition.javafx.BatchResultControls#<init>(Messages,BatchTable,Consumer<UUID>,Consumer<UUID>,Consumer<UUID>,Consumer<List<UUID>>,Runnable,Consumer<Boolean>)
 METHOD_LINES	71	cernunos.slimdeo.exposition.javafx.FolderCollectionsDialog#<init>(Window,Messages,FolderCollections,List<Path>,boolean,boolean,boolean)
 METHOD_LINES	79	cernunos.slimdeo.exposition.javafx.ObservedSettingsDialog#show(List<Integer>,int,Callable<Snapshot>)
 METHOD_LINES	64	cernunos.slimdeo.exposition.javafx.PassageDialog#show(PassageReport,Callable<Comparison>)
@@ -32,12 +31,12 @@ METHOD_LINES	65	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte
 METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
 METHOD_LINES	70	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio#matches(Path,Path,Path,Row,Row,BigDecimal,BigDecimal,boolean,Duration)
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
-TYPE_LINES	553	cernunos.slimdeo.application.batch.DurableAv1Batch
+TYPE_LINES	449	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_LINES	439	cernunos.slimdeo.exposition.javafx.BatchTable
 TYPE_LINES	580	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_LINES	1253	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_LINES	431	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier
 TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
-TYPE_METHODS	43	cernunos.slimdeo.application.batch.DurableAv1Batch
+TYPE_METHODS	40	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_METHODS	66	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_METHODS	77	cernunos.slimdeo.exposition.javafx.SlimdeoView

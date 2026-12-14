@@ -174,7 +174,8 @@ public final class SlimdeoView {
         batchResults = new BatchResults(messages);
         resultControls = new BatchResultControls(messages, rows, id -> savedFileAction(id, batch::openSource),
                 id -> savedFileAction(id, batch::openPublished), id -> savedFileAction(id, batch::showDestinationFolder),
-                this::prepareRetry, this::showPassageComparison, this::clipboardStatus);
+                this::prepareRetry, this::showPassageComparison, this::clipboardStatus,
+                id -> exportFile(dialogs.chooseBatchReportExport(path -> batch.exportDiagnosticReport(id, path))));
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
                 () -> schedulePreview(true));
@@ -337,7 +338,7 @@ public final class SlimdeoView {
         observed.setId("batch-observed-settings");
         observed.setOnAction(event -> showObservedSettings());
         var export = new MenuItem(messages.text("batch.journal.export"));
-        export.setOnAction(event -> exportJournal());
+        export.setOnAction(event -> exportFile(dialogs.chooseJournalExport(batch::export)));
         var purge = new MenuItem(messages.text("batch.journal.purge"));
         purge.setOnAction(event -> purgeJournal());
         var menu = new MenuButton(messages.text("batch.journal"), null, observed, export, purge);
@@ -1113,13 +1114,10 @@ public final class SlimdeoView {
         rowOptions.clear();
     }
 
-    private void exportJournal() {
-        dialogs.chooseJournalExport().ifPresent(path -> {
+    private void exportFile(Optional<Callable<String>> chosenExport) {
+        chosenExport.ifPresent(export -> {
             importProblem.setText("");
-            startOperation(background(() -> {
-                batch.export(path);
-                return path.getFileName();
-            }), exported -> feedback.setText(messages.format("batch.journal.exported", exported)), failure -> {
+            startOperation(background(export), feedback::setText, failure -> {
                 if (failure instanceof BatchStoreException journalFailure
                         && journalFailure.reason() == BatchStoreException.Reason.NO_ATTEMPTS) {
                     feedback.setText(messages.queueError(failure));
@@ -1178,8 +1176,9 @@ public final class SlimdeoView {
         chooser.setTitle(messages.text("dialog.chooseVideo"));
         File file = chooser.showOpenDialog(window);
         if (file != null) {
-            runDiagnostic("dialog.chooseVideo", messages.format("status.inspecting", file.getName()),
-                    () -> file.getName() + "\n\n" + messages.videoInformation(inspector.inspect(file.toPath())), messages::inspectionError);
+            runDiagnostic(messages.format("status.inspecting", file.getName()),
+                    () -> file.getName() + "\n\n" + messages.videoInformation(inspector.inspect(file.toPath())),
+                    messages::inspectionError, dialogs::showInspectionReport);
         }
     }
 
@@ -1187,24 +1186,23 @@ public final class SlimdeoView {
         String details = messages.about(System.getProperty("slimdeo.version", messages.text("help.developmentVersion")),
                 Optional.ofNullable(System.getProperty("slimdeo.source.revision")), System.getProperty("java.runtime.version", ""),
                 System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
-        runDiagnostic("help.about", messages.text("status.checkingTools"),
-                () -> details + "\n\n" + messages.toolsStatus(toolsProbe.inspect()),
-                error -> details + "\n\n" + messages.toolsError(error));
+        runDiagnostic(messages.text("status.checkingTools"), () -> details + "\n\n" + messages.toolsStatus(toolsProbe.inspect()),
+                error -> details + "\n\n" + messages.toolsError(error), report -> dialogs.showReport("help.about", report));
     }
 
-    private void runDiagnostic(String title, String status, Callable<String> diagnostic,
-                               Function<Throwable, String> describeError) {
+    private void runDiagnostic(String status, Callable<String> diagnostic, Function<Throwable, String> describeError,
+                               Consumer<String> showReport) {
         String previousStatus = feedback.getText();
         Node previousFocus = window.getScene().getFocusOwner();
-        Consumer<String> showReport = report -> {
+        Consumer<String> complete = report -> {
             if (status.equals(feedback.getText())) {
                 feedback.setText(previousStatus);
             }
             Optional.ofNullable(previousFocus).ifPresent(Node::requestFocus);
-            dialogs.showReport(title, report);
+            showReport.accept(report);
         };
         feedback.setText(status);
-        startOperation(background(diagnostic), showReport, failure -> showReport.accept(describeError.apply(failure)));
+        startOperation(background(diagnostic), complete, failure -> complete.accept(describeError.apply(failure)));
     }
 
     private static <T> Task<T> background(Callable<T> work) {
@@ -1283,7 +1281,8 @@ public final class SlimdeoView {
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);
         boolean treated = savedBatch != null && savedBatch.videoTreatment().lut().isPresent();
-        resultControls.refresh(busy || !reviewing, reviewing && !savedBatch.resumable(), treated);
+        resultControls.refresh(busy || !reviewing, reviewing && !savedBatch.resumable(), treated,
+                Optional.ofNullable(savedBatch).map(Snapshot::id));
         reload.setText(messages.text(queueAvailable ? "batch.refreshSaved" : "batch.reload"));
         show(reload, !busy && !runningBatch && (!queueAvailable || savedBatch != null));
         refreshQueueControls();

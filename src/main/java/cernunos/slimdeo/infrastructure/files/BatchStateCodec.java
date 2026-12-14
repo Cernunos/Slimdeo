@@ -252,6 +252,7 @@ final class BatchStateCodec {
         putOptional(data, prefix + "detectedPixelFormat", row.detectedPixelFormat());
         putOptional(data, prefix + "detectedTrack", row.detectedTrack()
                 .map(track -> String.join(":", track.type(), track.codec(), track.tag())));
+        row.mediaDiagnostic().ifPresent(diagnostic -> BatchMediaDiagnostics.write(data, prefix + "media.", diagnostic));
         row.result().ifPresent(result -> {
             put(data, prefix + "result.path", result.destination());
             put(data, prefix + "result.target", result.targetVmaf());
@@ -288,7 +289,8 @@ final class BatchStateCodec {
                 optional(data, prefix + "outputSha256", Function.identity()),
                 BatchSourceDiagnostics.readIssue(data, prefix + "issue"),
                 optional(data, prefix + "detectedPixelFormat", Function.identity()),
-                optional(data, prefix + "detectedTrack", BatchStateCodec::readDetectedTrack));
+                optional(data, prefix + "detectedTrack", BatchStateCodec::readDetectedTrack),
+                BatchMediaDiagnostics.read(data, prefix + "media."));
     }
 
     private static DetectedTrack readDetectedTrack(String encoded) {

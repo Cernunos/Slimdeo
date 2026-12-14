@@ -40,6 +40,7 @@ import cernunos.slimdeo.application.conversion.PassagePreview;
 import cernunos.slimdeo.application.conversion.SelectLut;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
+import cernunos.slimdeo.application.inspection.MediaDiagnostic.Field;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.application.power.KeepAwake;
 import cernunos.slimdeo.domain.batch.BatchPlan;
@@ -519,12 +520,21 @@ class DurableAv1BatchTest {
 
         var restarted = fixture.controller(Cut.NONE);
         var recovered = restarted.restore().orElseThrow();
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        try (var locked = store.open()) {
+            var row = locked.load().orElseThrow().rows().getFirst();
+            assertEquals(Phase.INTERRUPTED, row.phase());
+            assertEquals("ffv1", row.mediaDiagnostic().orElseThrow().video().get(Field.CODEC));
+        }
         restarted.resume(recovered.id(), update -> { });
 
         var failed = restarted.restore().orElseThrow().updates().getFirst();
         assertEquals(State.FAILED, failed.state());
         var error = assertInstanceOf(ConversionPreflightException.class, failed.error().orElseThrow());
         assertEquals(ConversionPreflightException.Reason.SOURCE_CHANGED, error.reason());
+        try (var locked = store.open()) {
+            assertTrue(locked.load().orElseThrow().rows().getFirst().mediaDiagnostic().isEmpty());
+        }
         assertEquals(1, fixture.encoder.encodes);
         assertFalse(Files.exists(fixture.output));
         assertEquals("different data", Files.readString(fixture.source));
@@ -663,7 +673,9 @@ class DurableAv1BatchTest {
         };
         fixture.controller(Cut.NONE, Fixture::completeTools, verifier).start(fixture.plan, 95, update -> { });
 
-        var restored = fixture.controller(Cut.NONE).restore().orElseThrow().updates().getFirst();
+        var reopened = fixture.controller(Cut.NONE);
+        var snapshot = reopened.restore().orElseThrow();
+        var restored = snapshot.updates().getFirst();
 
         assertEquals(State.REJECTED, restored.state());
         var error = assertInstanceOf(UnsupportedSourceException.class, restored.error().orElseThrow());
@@ -673,6 +685,15 @@ class DurableAv1BatchTest {
         assertEquals(0, fixture.encoder.encodes);
         assertFalse(Files.exists(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
+        reopened.archive(snapshot.id());
+        Files.delete(fixture.source);
+        try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
+            var row = locked.loadArchived(snapshot.id()).orElseThrow().rows().getFirst();
+            var diagnostic = row.mediaDiagnostic().orElseThrow();
+            assertEquals("ffv1", diagnostic.video().get(Field.CODEC));
+            assertEquals("320", diagnostic.video().get(Field.WIDTH));
+            assertEquals("180", diagnostic.video().get(Field.HEIGHT));
+        }
     }
 
     @ParameterizedTest

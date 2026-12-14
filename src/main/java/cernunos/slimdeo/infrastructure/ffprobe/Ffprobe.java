@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -24,7 +25,11 @@ import org.w3c.dom.Element;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.inspection.VideoInfo.AdditionalVideo;
 import cernunos.slimdeo.application.inspection.VideoInfo.Details;
+import cernunos.slimdeo.application.inspection.VideoInfo.DisplayData;
+import cernunos.slimdeo.application.inspection.VideoInfo.StreamTiming;
+import cernunos.slimdeo.application.inspection.VideoInfo.TimeBase;
 import cernunos.slimdeo.application.inspection.VideoInfo.Track;
 import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.application.inspection.VideoInspectionException.Reason;
@@ -36,10 +41,12 @@ import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
 public final class Ffprobe implements VideoInspector {
     private static final int TIMEOUT_SECONDS = 20;
     private static final int MAX_REPORT_BYTES = 64 * 1024;
-    private static final String REPORT_FIELDS = "stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,"
-            + "profile,avg_frame_rate,field_order,color_primaries,color_transfer,color_space,color_range,"
-            + "channels,sample_rate,bits_per_sample:stream_disposition=attached_pic:stream_side_data=side_data_type,rotation"
-            + ":chapter=id:format=duration";
+    private static final String REPORT_FIELDS = "stream=index,codec_type,codec_name,codec_tag_string,width,height,pix_fmt,"
+            + "profile,avg_frame_rate,field_order,sample_aspect_ratio,color_primaries,color_transfer,color_space,color_range,"
+            + "r_frame_rate,time_base,start_pts,duration_ts,nb_frames,"
+            + "channels,sample_rate,channel_layout,bits_per_sample:stream_disposition=attached_pic"
+            + ":stream_side_data=side_data_type,rotation,displaymatrix"
+            + ":chapter=id:format=duration,format_name";
 
     @Override
     public VideoInfo inspect(Path input) throws IOException, InterruptedException {
@@ -122,9 +129,9 @@ public final class Ffprobe implements VideoInspector {
             Element video = null;
             for (int index = 0; index < streams.getLength(); index++) {
                 Element stream = (Element) streams.item(index);
-                Track track = track(stream);
-                tracks.add(track);
-                if (video == null && "video".equals(track.type()) && !attachedPicture(stream)) {
+                boolean primary = video == null && "video".equals(stream.getAttribute("codec_type")) && !attachedPicture(stream);
+                tracks.add(track(stream, primary));
+                if (primary) {
                     video = stream;
                 }
             }
@@ -140,27 +147,72 @@ public final class Ffprobe implements VideoInspector {
             }
             Element format = (Element) document.getElementsByTagName("format").item(0);
             int chapters = document.getElementsByTagName("chapter").getLength();
-            var sideData = sideData(video);
             var details = new Details(video.getAttribute("profile"), frameRate(video.getAttribute("avg_frame_rate")),
                     video.getAttribute("field_order"), video.getAttribute("color_primaries"),
                     video.getAttribute("color_transfer"), video.getAttribute("color_space"),
-                    video.getAttribute("color_range"), sideData.types(), sideData.rotation(), tracks, chapters);
+                    video.getAttribute("color_range"), declaredAttribute(video, "sample_aspect_ratio"), sideData(video),
+                    tracks, chapters);
             return new VideoInfo(codec, width, height, video.getAttribute("pix_fmt"), duration(format), fileSize,
-                    Optional.of(details));
+                    Optional.of(details), format == null ? "" : format.getAttribute("format_name"));
         } catch (ParserConfigurationException | SAXException | ArithmeticException | NumberFormatException error) {
             throw new VideoInspectionException(Reason.INVALID_REPORT, error);
         }
     }
 
-    private static Track track(Element stream) {
-        return new Track(stream.getAttribute("codec_type"), stream.getAttribute("codec_name"),
-                stream.getAttribute("codec_tag_string"), positiveInt(stream, "channels"),
-                positiveInt(stream, "sample_rate"), positiveInt(stream, "bits_per_sample"));
+    private static Track track(Element stream, boolean primary) {
+        String type = stream.getAttribute("codec_type");
+        OptionalInt index = integer(stream.getAttribute("index"));
+        Optional<AdditionalVideo> additionalVideo = !primary && "video".equals(type)
+                ? Optional.of(additionalVideo(stream)) : Optional.empty();
+        Optional<DisplayData> display = primary ? Optional.empty() : Optional.of(sideData(stream));
+        return new Track(index.isPresent() && index.getAsInt() >= 0 ? index : OptionalInt.empty(), type,
+                stream.getAttribute("codec_name"), stream.getAttribute("codec_tag_string"), declaredAttribute(stream, "profile"),
+                positiveInt(stream, "channels"), positiveInt(stream, "sample_rate"), declaredAttribute(stream, "channel_layout"),
+                positiveInt(stream, "bits_per_sample"), additionalVideo, display.filter(data -> !data.types().isEmpty()),
+                timing(stream));
+    }
+
+    private static StreamTiming timing(Element stream) {
+        return new StreamTiming(frameRate(stream.getAttribute("r_frame_rate")), timeBase(stream.getAttribute("time_base")),
+                longNumber(stream.getAttribute("start_pts")), longNumber(stream.getAttribute("duration_ts")),
+                longNumber(stream.getAttribute("nb_frames")));
+    }
+
+    private static Optional<TimeBase> timeBase(String value) {
+        String[] parts = value.split("/", -1);
+        if (parts.length != 2) {
+            return Optional.empty();
+        }
+        int numerator = integer(parts[0]).orElse(0);
+        int denominator = integer(parts[1]).orElse(0);
+        return numerator > 0 && denominator > 0 ? Optional.of(new TimeBase(numerator, denominator)) : Optional.empty();
+    }
+
+    private static OptionalLong longNumber(String value) {
+        try {
+            return OptionalLong.of(Long.parseLong(value));
+        } catch (NumberFormatException unavailable) {
+            return OptionalLong.empty();
+        }
+    }
+
+    private static AdditionalVideo additionalVideo(Element stream) {
+        return new AdditionalVideo(positiveInt(stream, "width"), positiveInt(stream, "height"),
+                stream.getAttribute("pix_fmt"), declaredAttribute(stream, "sample_aspect_ratio"),
+                stream.getAttribute("color_primaries"), stream.getAttribute("color_transfer"),
+                stream.getAttribute("color_space"), stream.getAttribute("color_range"));
+    }
+
+    private static String declaredAttribute(Element stream, String key) {
+        return switch (stream.getAttribute(key)) {
+            case "N/A", "unknown", "unspecified" -> "";
+            case String value -> value;
+        };
     }
 
     private static OptionalInt positiveInt(Element stream, String attribute) {
-        String value = stream.getAttribute(attribute);
-        return value.matches("[1-9][0-9]*") ? OptionalInt.of(Integer.parseInt(value)) : OptionalInt.empty();
+        OptionalInt value = integer(stream.getAttribute(attribute));
+        return value.isPresent() && value.getAsInt() > 0 ? value : OptionalInt.empty();
     }
 
     private static boolean attachedPicture(Element stream) {
@@ -168,9 +220,10 @@ public final class Ffprobe implements VideoInspector {
         return disposition != null && "1".equals(disposition.getAttribute("attached_pic"));
     }
 
-    private static VideoSideData sideData(Element stream) {
+    private static DisplayData sideData(Element stream) {
         var types = new ArrayList<String>();
         OptionalInt rotation = OptionalInt.empty();
+        List<Integer> matrix = List.of();
         var values = stream.getElementsByTagName("side_data");
         for (int index = 0; index < values.getLength(); index++) {
             var item = (Element) values.item(index);
@@ -181,11 +234,12 @@ public final class Ffprobe implements VideoInspector {
             if (!type.isBlank()) {
                 types.add(type);
             }
-            if ("Display Matrix".equals(type) && rotation.isEmpty()) {
-                rotation = rotation(sideDataValue(item, "rotation"));
+            if ("Display Matrix".equals(type) && matrix.isEmpty() && rotation.isEmpty()) {
+                rotation = integer(sideDataValue(item, "rotation"));
+                matrix = displayMatrix(sideDataValue(item, "displaymatrix"));
             }
         }
-        return new VideoSideData(types, rotation);
+        return new DisplayData(types, rotation, matrix);
     }
 
     private static String sideDataValue(Element item, String key) {
@@ -202,7 +256,7 @@ public final class Ffprobe implements VideoInspector {
         return "";
     }
 
-    private static OptionalInt rotation(String value) {
+    private static OptionalInt integer(String value) {
         try {
             return OptionalInt.of(Integer.parseInt(value));
         } catch (NumberFormatException unavailable) {
@@ -210,7 +264,27 @@ public final class Ffprobe implements VideoInspector {
         }
     }
 
-    private record VideoSideData(List<String> types, OptionalInt rotation) { }
+    private static List<Integer> displayMatrix(String value) {
+        String[] parts = value.strip().split("\\s+");
+        if (parts.length != 12) {
+            return List.of();
+        }
+        var coefficients = new ArrayList<Integer>(9);
+        for (int row = 0; row < 3; row++) {
+            int offset = row * 4;
+            if (!("0000000" + row + ":").equals(parts[offset])) {
+                return List.of();
+            }
+            for (int column = 1; column < 4; column++) {
+                OptionalInt coefficient = integer(parts[offset + column]);
+                if (coefficient.isEmpty()) {
+                    return List.of();
+                }
+                coefficients.add(coefficient.getAsInt());
+            }
+        }
+        return coefficients;
+    }
 
     private static Optional<BigDecimal> frameRate(String value) {
         if (!value.matches("[1-9][0-9]*/[1-9][0-9]*")) {

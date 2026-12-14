@@ -1233,7 +1233,8 @@ class LocalBatchStoreTest {
                                                   Optional<ChromaMeasurement> chroma) {
         var tools = new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         var details = new VideoInfo.Details("High", Optional.of(new BigDecimal("25.000")), "progressive",
-                "bt709", "bt709", "bt709", "tv", List.of(), OptionalInt.empty(), List.of(), 0);
+                "bt709", "bt709", "bt709", "tv", "", new VideoInfo.DisplayData(List.of(), OptionalInt.empty(), List.of()),
+                List.of(), 0);
         var source = new VideoInfo("h264", 1280, 720, "yuv420p", Optional.of(Duration.ofSeconds(4)), 5000,
                 Optional.of(details));
         var score = new BigDecimal(scoreText);

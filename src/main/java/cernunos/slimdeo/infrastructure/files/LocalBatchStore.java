@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import cernunos.slimdeo.application.batch.BatchDiagnosticReport;
 import cernunos.slimdeo.application.batch.BatchHistory;
 import cernunos.slimdeo.application.batch.BatchStore;
 import cernunos.slimdeo.application.batch.BatchStoreException;
@@ -230,8 +231,17 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
 
         @Override
         public void export(Path destination) throws IOException {
+            publishExport(() -> journal.export(destination));
+        }
+
+        @Override
+        public void exportDiagnosticReport(Path destination, BatchDiagnosticReport report) throws IOException {
+            publishExport(() -> files.export(destination, writer -> BatchDiagnosticJson.write(writer, report.fields())));
+        }
+
+        private static void publishExport(Write write) throws IOException {
             try {
-                journal.export(destination);
+                write.perform();
             } catch (BatchStoreException | FileAlreadyExistsException failure) {
                 throw failure;
             } catch (IOException | UnsupportedOperationException failure) {

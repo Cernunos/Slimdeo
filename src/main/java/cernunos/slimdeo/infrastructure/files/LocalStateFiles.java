@@ -226,7 +226,7 @@ final class LocalStateFiles implements AutoCloseable {
             if (!parent.equals(parent.toRealPath())) {
                 throw new IOException("The export directory was redirected");
             }
-            // The complete CSV gains its final name without a check-then-replace race.
+            // The complete export gains its final name without a check-then-replace race.
             Files.createLink(parent.resolve(target.getFileName()), temporary);
         } catch (IOException | RuntimeException failure) {
             try {

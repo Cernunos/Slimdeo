@@ -14,10 +14,11 @@ import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.inspection.MediaDiagnostic;
 
 public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
                         Optional<String> outputSha256, Optional<String> issue, Optional<String> detectedPixelFormat,
-                        Optional<DetectedTrack> detectedTrack) {
+                        Optional<DetectedTrack> detectedTrack, Optional<MediaDiagnostic> mediaDiagnostic) {
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
     static final String EXISTS = "DESTINATION_EXISTS";
     static final String OTHER = "CONVERSION_FAILED";
@@ -30,8 +31,15 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
         this(phase, result, sourceSha256, outputSha256, issue, Optional.empty(), Optional.empty());
     }
 
+    public StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optional<String> sourceSha256,
+                     Optional<String> outputSha256, Optional<String> issue, Optional<String> detectedPixelFormat,
+                     Optional<DetectedTrack> detectedTrack) {
+        this(phase, result, sourceSha256, outputSha256, issue, detectedPixelFormat, detectedTrack, Optional.empty());
+    }
+
     public StoredRow {
         Objects.requireNonNull(phase);
+        Objects.requireNonNull(mediaDiagnostic);
         if (sourceSha256.filter(value -> !SHA_256.matcher(value).matches()).isPresent()
                 || outputSha256.filter(value -> !SHA_256.matcher(value).matches()).isPresent()) {
             throw new IllegalArgumentException("Invalid stored fingerprint");
@@ -63,6 +71,15 @@ public record StoredRow(Phase phase, Optional<Av1ConversionResult> result, Optio
 
     static StoredRow in(Phase phase) {
         return new StoredRow(phase, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    StoredRow withoutOutcome(Phase next) {
+        return new StoredRow(next, Optional.empty(), sourceSha256, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), mediaDiagnostic);
+    }
+
+    StoredRow withMediaDiagnostic(Optional<MediaDiagnostic> diagnostic) {
+        return new StoredRow(phase, result, sourceSha256, outputSha256, issue, detectedPixelFormat, detectedTrack, diagnostic);
     }
 
     boolean waiting() {
