@@ -62,3 +62,23 @@ Même couple FFmpeg/ffprobe 8.1.4 qualifié, même cible VMAF 95 et audio automa
 Les deux MKV encodent un portrait de 1 080 × 1 920 sans matrice de rotation. Sur la nouvelle source, la dernière image se termine à 2,071400 s dans le MP4 et l’audio se termine à 2,112000 s. Le test vérifie la conservation de la piste audio complète. Les empreintes avant et après concordent pour les sources et pour la destination occupée. Les tests de mires exercent l’audio automatique et la copie AAC. Ils refusent trois ticks de réduction de durée, deux ticks d’extension et une fin qui effacerait la dernière image.
 
 Pour reproduire le test de profil au niveau du moteur, utiliser `./mvnw -Dav1.integration=true -Dtest=Mp4PortraitIntegrationTest,QuickTimeVideoTimelineTest test`. Les variantes de la série sans témoin restent à classer lors du rejeu local avant publication. La mise à jour Microsoft Store suit sa recette et sa décision de publication propres.
+
+## Quarts de tour et demi-tour des MP4 H.264
+
+Base `0bae99f`, après fusion de la PR #51. Le profil accepte les matrices exactes de +90°, −90° et 180° sans translation, réflexion ni recadrage. Le contrôle confronte la matrice du `tkhd` et la matrice des images décodées, puis encode le rendu dans le MKV. Un quart de tour permute les deux dimensions. Un demi-tour conserve les dimensions. Une mire à 45° exerce le refus de matrice.
+
+Le profil couvre les pixels carrés déclarés ou implicites et la plage H.264 limitée déclarée ou implicite. La matrice de couleur, le transfert et les primaires peuvent être intégralement déclarés en BT.709 ou tous absents. Une mire BT.709 partiellement déclarée exerce le refus de profil. Les tests de conversion couvrent les pistes et les échantillons audio, les horodatages, la qualité intégrale et la réduction stricte de taille. Le contrôle de rendu indépendant compare la vidéo AV1 aux pixels autorotés directement par FFmpeg.
+
+Les mesures suivantes utilisent de l’audio automatique à VMAF 95 avec FFmpeg et ffprobe 8.1.4 sous Linux x64. Elles comparent le témoin Android de 62 images à deux copies dont seule la matrice du `tkhd` a été modifiée. Les trois sources mesurent 4 749 222 octets.
+
+| Matrice | Conversion sur `0bae99f` | Résolution du MKV | Taille du MKV | VMAF intégral |
+| --- | --- | ---: | ---: | ---: |
+| +90° | Publiée | 1 080 × 1 920 | 1 281 567 octets | 95,677061 |
+| −90° | Refus de métadonnées | 1 080 × 1 920 | 1 275 606 octets | 95,623532 |
+| 180° | Refus de métadonnées | 1 920 × 1 080 | 1 281 619 octets | 95,639448 |
+
+Les trois sorties ont été publiées par le candidat. Le contrôle indépendant retrouve les 62 images, un écart vidéo maximal de 0,755 ms et les 101 376 échantillons PCM identiques par canal. Le SSIM sur toutes les images par rapport à l’autorotation directe par FFmpeg est compris entre 0,98708 et 0,98713. Les empreintes des sources et de la destination occupée sont concordantes avant et après conversion.
+
+Le relevé ffprobe du MP4 refusé sur le poste Windows confirme une seule matrice à −90°, avec les mêmes neuf coefficients que le témoin −90° du tableau. La piste est H.264 `avc1`, 1 920 × 1 080, 4:2:0 à pixels carrés, BT.709 en plage limitée, avec AAC LC stéréo à 48 kHz. Les autres paramètres connus correspondent au profil. Sur `0bae99f`, ce relevé échoue au contrôle de matrice qui exigeait +90°. Le relevé établit la cause du refus initial. Pour vérifier le résultat de bout en bout, le fichier original doit encore être soumis au candidat sur le poste Windows.
+
+Dans le bilan, **Détail de la sélection** distingue le profil vidéo ou audio d’un MP4 tourné, sa matrice d’affichage ou son recadrage et les métadonnées supplémentaires des images. Les anciennes versions du bilan lisent ces nouveaux résultats avec le motif générique antérieur.

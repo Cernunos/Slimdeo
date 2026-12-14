@@ -152,7 +152,7 @@ final class BatchReportActions {
         return comparison;
     }
 
-    private FileIdentity verifiedSource(Row row) throws IOException, InterruptedException {
+    FileIdentity verifiedSource(Row row) throws IOException, InterruptedException {
         var path = row.entry().source();
         var observed = sourceIdentity(path);
         var recorded = row.entry().sourceIdentity();

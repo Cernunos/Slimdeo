@@ -37,7 +37,7 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
 
     private record MediaClock(long timescale, long duration) { }
 
-    static Optional<QuickTimeVideoTables> read(Path source, boolean portraitMp4) throws IOException, InterruptedException {
+    static Optional<QuickTimeVideoTables> read(Path source, boolean rotatedMp4) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var top = boxes(file, 0, file.length());
             var movieBox = required(top, "moov");
@@ -48,7 +48,7 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
             if (optional(top, "moof").isPresent() || optional(movie, "mvex").isPresent()) {
                 throw invalid("A fragmented QuickTime movie does not qualify for variable video timing.");
             }
-            return readTrack(file, movie, videoTrack(file, movie), portraitMp4);
+            return readTrack(file, movie, videoTrack(file, movie), rotatedMp4);
         } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = invalid("The QuickTime video timing table is truncated or invalid.");
             refusal.initCause(failure);
@@ -57,12 +57,12 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
     }
 
     private static Optional<QuickTimeVideoTables> readTrack(RandomAccessFile file, List<Box> movie, List<Box> track,
-                                                          boolean portraitMp4)
+                                                          boolean rotatedMp4)
             throws IOException, InterruptedException {
         var media = children(file, required(track, "mdia"));
         var information = children(file, required(media, "minf"));
         var samples = children(file, required(information, "stbl"));
-        if (portraitMp4) {
+        if (rotatedMp4) {
             requireUneditedPresentation(track, samples);
         }
         var decoding = required(samples, "stts");

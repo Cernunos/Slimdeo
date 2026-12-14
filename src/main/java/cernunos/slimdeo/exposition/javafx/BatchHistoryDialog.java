@@ -2,6 +2,7 @@
 
 package cernunos.slimdeo.exposition.javafx;
 
+import java.nio.file.FileAlreadyExistsException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -88,7 +89,7 @@ final class BatchHistoryDialog {
                 id -> fileAction(id, batch::openSource),
                 id -> fileAction(id, batch::openPublished),
                 id -> fileAction(id, batch::showDestinationFolder),
-                this::prepareRetry, this::comparePassage, this::clipboardStatus);
+                this::prepareRetry, this::comparePassage, this::clipboardStatus, this::exportBatchReport);
         dialog.initOwner(owner);
         dialog.initModality(Modality.WINDOW_MODAL);
         dialog.setTitle(messages.text("batch.history.title"));
@@ -345,6 +346,11 @@ final class BatchHistoryDialog {
         status.setText(messages.text(copied ? "batch.action.copied" : "batch.action.copyFailed"));
     }
 
+    private void exportBatchReport(UUID reportId) {
+        new BatchDialogs(dialogWindow(), messages).chooseBatchReportExport(path -> batch.exportDiagnosticReport(reportId, path))
+                .ifPresent(export -> run("batch.report.exporting", export, status::setText));
+    }
+
     private <T> void run(String message, Callable<T> work, Consumer<T> success) {
         if (operation != null) {
             return;
@@ -366,7 +372,9 @@ final class BatchHistoryDialog {
         });
         task.setOnFailed(event -> {
             operation = null;
-            status.setText(messages.batchHistoryError(task.getException()));
+            Throwable failure = task.getException();
+            status.setText(failure instanceof FileAlreadyExistsException ? messages.queueError(failure)
+                    : messages.batchHistoryError(failure));
             updateButtons();
         });
         Thread.ofVirtual().name("slimdeo-batch-history").start(task);
@@ -383,7 +391,7 @@ final class BatchHistoryDialog {
         refresh.setDisable(busy);
         origin.setDisable(busy);
         reportActions.refresh(busy || displayed == null, allowRetry,
-                displayed != null && displayed.videoTreatment().lut().isPresent());
+                displayed != null && displayed.videoTreatment().lut().isPresent(), Optional.ofNullable(displayed).map(Snapshot::id));
     }
 
     private Window dialogWindow() {

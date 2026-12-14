@@ -22,9 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuickTimeVideoTimelineTest {
     private static final QuickTimeDisplay DISPLAY = new QuickTimeDisplay(1440, 1080, 50, 50, 66, 66, -90,
-            List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824));
+            List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824), false);
     private static final QuickTimeDisplay PORTRAIT_MP4 = new QuickTimeDisplay(1920, 1080, 0, 0, 0, 0, 90,
-            Mp4PortraitDisplay.MATRIX);
+            Mp4Display.COUNTERCLOCKWISE_MATRIX, true);
     private static final byte[] ABSENT = new byte[0];
     private static final int CLOCK = 600;
     private static final int[] DURATIONS = {20, 35, 30};

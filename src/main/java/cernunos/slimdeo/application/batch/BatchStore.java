@@ -40,6 +40,8 @@ public interface BatchStore {
 
         void export(Path destination) throws IOException;
 
+        void exportDiagnosticReport(Path destination, BatchDiagnosticReport report) throws IOException;
+
         void purgeAttempts() throws IOException;
 
         void purge() throws IOException;

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
@@ -40,7 +41,18 @@ class Mp4PortraitIntegrationTest {
     @ParameterizedTest
     @EnumSource(value = AudioMode.class, names = {"AUTO", "COPY"})
     void analyzesAndPublishesAnUneditedPortraitWithVariablePresentationTimes(AudioMode audioMode) throws Exception {
-        assertAnalyzesAndPublishes(portrait(Presentation.MANY_GAPS, 90, 1), audioMode, 48);
+        assertAnalyzesAndPublishes(portrait(Presentation.MANY_GAPS, 90, 1), audioMode, 48, true);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-90,true", "180,false"})
+    void publishesTheSamePresentationAsFfmpegAutorotation(int rotation, boolean quarterTurn) throws Exception {
+        Path source = portrait(Presentation.MANY_GAPS, rotation, 0);
+        Path destination = assertAnalyzesAndPublishes(source, AudioMode.AUTO, 48, quarterTurn);
+
+        // Using the decoder's original display matrix here gives a reference independent of Slimdeo's filter.
+        BigDecimal vmaf = new QuickTimeDisplayTestMedia(directory).vmaf(source, destination, 48, "");
+        assertTrue(vmaf.compareTo(BigDecimal.valueOf(95)) >= 0, vmaf::toString);
     }
 
     @ParameterizedTest
@@ -48,7 +60,7 @@ class Mp4PortraitIntegrationTest {
     void publishesAnAlmostConstantPortraitWithAShorterVideoHeaderAndLongerAudio(AudioMode audioMode) throws Exception {
         Path source = portrait(Presentation.SINGLE_GAP, 90, -2);
 
-        Path destination = assertAnalyzesAndPublishes(source, audioMode, 62);
+        Path destination = assertAnalyzesAndPublishes(source, audioMode, 62, true);
 
         var videoEnd = frames(destination).getLast().end();
         assertWithinTolerance(new BigDecimal("2.071400"), videoEnd);
@@ -59,7 +71,7 @@ class Mp4PortraitIntegrationTest {
         assertTrue(convertedAudioEnd.compareTo(videoEnd) > 0);
     }
 
-    private Path assertAnalyzesAndPublishes(Path source, AudioMode audioMode, int expectedFrames) throws Exception {
+    private Path assertAnalyzesAndPublishes(Path source, AudioMode audioMode, int expectedFrames, boolean quarterTurn) throws Exception {
         byte[] sourceDigest = sha256(source);
         Path destination = directory.resolve("portrait-av1.mkv");
         var converter = BoundedH264AnalysisIntegrationTest.converter();
@@ -71,7 +83,7 @@ class Mp4PortraitIntegrationTest {
         assertTrue(Files.size(destination) < Files.size(source));
         assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(95)) >= 0, result::toString);
         assertEquals(Optional.of(audioMode == AudioMode.COPY ? "aac" : "flac"), result.outputAudioCodec());
-        assertPortrait(destination);
+        assertPresentation(source, destination, quarterTurn);
         assertTimeline(source, destination, expectedFrames);
         assertEquals(audioPcm(source, audioMode), audioPcm(destination, audioMode));
 
@@ -93,6 +105,41 @@ class Mp4PortraitIntegrationTest {
         assertRefusesDuration(portrait(Presentation.SINGLE_GAP, 90, -3));
     }
 
+    @Test
+    void publishesImplicitlySquareLimitedRangePortraitWithoutAddingColorTags() throws Exception {
+        Path source = portrait(Presentation.MANY_GAPS, 90, 0, "setsar=0");
+        var original = FfmpegTrackLayout.read(source, directory, false).video();
+        assertEquals("", original.field("sample_aspect_ratio"));
+        assertEquals("", original.field("color_range"));
+        assertUntaggedColor(original);
+
+        Path destination = assertAnalyzesAndPublishes(source, AudioMode.COPY, 48, true);
+
+        var converted = FfmpegTrackLayout.read(destination, directory, true).video();
+        assertEquals("1:1", converted.field("sample_aspect_ratio"));
+        assertEquals("tv", converted.field("color_range"));
+        assertUntaggedColor(converted);
+    }
+
+    @Test
+    void refusesAPartiallyDeclaredColorDescription() throws Exception {
+        Path source = portrait(Presentation.MANY_GAPS, 90, 0, "setparams=range=limited:colorspace=bt709");
+        var original = FfmpegTrackLayout.read(source, directory, false).video();
+        assertEquals("bt709", original.field("color_space"));
+        assertEquals("", original.field("color_transfer"));
+
+        var converter = BoundedH264AnalysisIntegrationTest.converter();
+        var failure = assertThrows(UnsupportedSourceException.class,
+                () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
+        assertEquals(Reason.MP4_DISPLAY_PROFILE, failure.reason());
+    }
+
+    private static void assertUntaggedColor(ProbeRows.Row video) {
+        assertEquals("", video.field("color_space"));
+        assertEquals("", video.field("color_transfer"));
+        assertEquals("", video.field("color_primaries"));
+    }
+
     private static void assertRefusesDuration(Path source) throws Exception {
         var converter = BoundedH264AnalysisIntegrationTest.converter();
         var failure = assertThrows(UnsupportedSourceException.class,
@@ -102,21 +149,25 @@ class Mp4PortraitIntegrationTest {
 
     @Test
     void refusesAnUnqualifiedOrientationMatrix() throws Exception {
-        Path source = portrait(Presentation.MANY_GAPS, 180, 0);
+        Path source = portrait(Presentation.MANY_GAPS, 45, 0);
         var converter = BoundedH264AnalysisIntegrationTest.converter();
         var failure = assertThrows(UnsupportedSourceException.class,
                 () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
-        assertEquals(Reason.UNSUPPORTED_VIDEO_METADATA, failure.reason());
+        assertEquals(Reason.MP4_DISPLAY_MATRIX, failure.reason());
     }
 
     private Path portrait(Presentation presentation, int rotation, int extraHeaderTicks) throws Exception {
+        return portrait(presentation, rotation, extraHeaderTicks,
+                "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
+    }
+
+    private Path portrait(Presentation presentation, int rotation, int extraHeaderTicks, String signaling) throws Exception {
         Path video = directory.resolve("raster.mp4");
         var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
                 "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=" + presentation.videoSeconds,
                 "-f", "lavfi", "-i", "aevalsrc=0.25*sin(2*PI*440*t)|0.1*sin(2*PI*700*t):s=48000:d="
                         + presentation.audioSeconds,
-                "-map", "0:v:0", "-map", "1:a:0", "-vf", presentation.schedule
-                        + ",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+                "-map", "0:v:0", "-map", "1:a:0", "-vf", presentation.schedule + "," + signaling,
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-threads:v", "2", "-bf", "0", "-pix_fmt", "yuv420p",
                 "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k", "-use_editlist", "0"));
         if (presentation == Presentation.SINGLE_GAP) {
@@ -158,11 +209,12 @@ class Mp4PortraitIntegrationTest {
         throw new IOException("Fixture box not found: " + fourcc);
     }
 
-    private void assertPortrait(Path destination) throws Exception {
+    private void assertPresentation(Path source, Path destination, boolean quarterTurn) throws Exception {
+        var original = FfmpegTrackLayout.read(source, directory, false).video();
         var video = FfmpegTrackLayout.read(destination, directory, true).video();
-        assertEquals("180", video.field("width"));
-        assertEquals("320", video.field("height"));
-        assertEquals("bt709", video.field("color_transfer"));
+        assertEquals(original.field(quarterTurn ? "height" : "width"), video.field("width"));
+        assertEquals(original.field(quarterTurn ? "width" : "height"), video.field("height"));
+        assertEquals(original.field("color_transfer"), video.field("color_transfer"));
         assertTrue(video.sideData().isEmpty(), video::toString);
     }
 

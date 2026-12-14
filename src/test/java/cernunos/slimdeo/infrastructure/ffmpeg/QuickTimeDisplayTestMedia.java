@@ -119,9 +119,14 @@ final class QuickTimeDisplayTestMedia {
     }
 
     BigDecimal vmaf(Path source, Path candidate, int frameCount) throws Exception {
+        return vmaf(source, candidate, frameCount, SIGNAL);
+    }
+
+    BigDecimal vmaf(Path source, Path candidate, int frameCount, String normalization) throws Exception {
         Path log = Files.createTempFile(directory, "independent-measurement-", ".xml");
-        String graph = "[0:v]" + SIGNAL + ",settb=1/25,setpts=N[dist];"
-                + "[1:v]" + SIGNAL + ",settb=1/25,setpts=N[ref];"
+        String prefix = normalization.isEmpty() ? "" : normalization + ",";
+        String graph = "[0:v]" + prefix + "settb=1/25,setpts=N[dist];"
+                + "[1:v]" + prefix + "settb=1/25,setpts=N[ref];"
                 + "[dist][ref]libvmaf=model=version=vmaf_v0.6.1:n_subsample=1:shortest=1:repeatlast=0:n_threads=2"
                 + ":log_fmt=xml:log_path=" + log.getFileName();
         media.ffmpeg("-xerror", "-filter_complex_threads", "1", "-noautorotate", "-i",

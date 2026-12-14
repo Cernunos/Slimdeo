@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class QuickTimeDisplayBoxesTest {
     private static final QuickTimeDisplay DISPLAY = new QuickTimeDisplay(1440, 1080, 50, 50, 66, 66, -90,
-            List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824));
+            List.of(0, 65536, 0, -65536, 0, 0, 70778880, 0, 1073741824), false);
     private static final int[] INTEGER_CLAP = {1308, 1, 980, 1, 0, 1, 0, 1};
 
     @TempDir
@@ -61,6 +61,16 @@ class QuickTimeDisplayBoxesTest {
         byte[] bytes = Files.readAllBytes(movie);
         Files.write(movie, Arrays.copyOf(bytes, bytes.length - 1));
         assertCropRefusal(movie);
+    }
+
+    @Test
+    void reportsMp4GeometryWhenTheSourceHasACleanAperture() throws Exception {
+        var rotated = new QuickTimeDisplay(1440, 1080, 0, 0, 0, 0, 90,
+                List.of(0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824), true);
+        var source = movie(INTEGER_CLAP, new byte[0]);
+
+        var refusal = assertThrows(UnsupportedSourceException.class, () -> QuickTimeDisplayBoxes.verifyRotatedMp4(source, rotated));
+        assertEquals(Reason.MP4_DISPLAY_MATRIX, refusal.reason());
     }
 
     private static void assertCropRefusal(Path source) {

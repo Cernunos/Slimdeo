@@ -48,8 +48,6 @@ final class BatchStateCodec {
     private static final String LUT_PATH = "batch.lut.path";
     private static final String LUT_SHA256 = "batch.lut.sha256";
     private static final String EXECUTION_ORDER = "batch.executionOrder";
-    private static final String DOWNLOAD_REQUIRED = Problem.SOURCE_DOWNLOAD_REQUIRED.name();
-    private static final String DOWNLOAD_DETAIL = ".sourceDownloadRequired";
 
     private BatchStateCodec() {
     }
@@ -192,7 +190,7 @@ final class BatchStateCodec {
         put(data, prefix + "source", entry.source());
         putOptional(data, prefix + "outputRoot", entry.outputRoot());
         putOptional(data, prefix + "destination", entry.destination());
-        writeSourceDiagnostic(data, prefix + "problem", entry.problem().map(Problem::name), Problem.SOURCE_UNAVAILABLE.name());
+        BatchSourceDiagnostics.writeProblem(data, prefix + "problem", entry.problem());
         entry.sourceIdentity().ifPresent(source -> {
             put(data, prefix + "identity.path", source.canonicalPath());
             putOptional(data, prefix + "identity.key", source.fileKey());
@@ -217,7 +215,7 @@ final class BatchStateCodec {
             }
         }
         return new Entry(approvedPath(required(data, prefix + "source")), identity, root, destination,
-                readSourceDiagnostic(data, prefix + "problem", Problem.SOURCE_UNAVAILABLE.name()).map(Problem::valueOf),
+                BatchSourceDiagnostics.readProblem(data, prefix + "problem"),
                 readRecipe(data, prefix + "recipe.", scheduledRows));
     }
 
@@ -250,10 +248,11 @@ final class BatchStateCodec {
         put(data, prefix + "phase", row.phase());
         putOptional(data, prefix + "sourceSha256", row.sourceSha256());
         putOptional(data, prefix + "outputSha256", row.outputSha256());
-        writeSourceDiagnostic(data, prefix + "issue", row.issue(), Problem.SOURCE_CHANGED.name());
+        BatchSourceDiagnostics.writeIssue(data, prefix + "issue", row.issue());
         putOptional(data, prefix + "detectedPixelFormat", row.detectedPixelFormat());
         putOptional(data, prefix + "detectedTrack", row.detectedTrack()
                 .map(track -> String.join(":", track.type(), track.codec(), track.tag())));
+        row.mediaDiagnostic().ifPresent(diagnostic -> BatchMediaDiagnostics.write(data, prefix + "media.", diagnostic));
         row.result().ifPresent(result -> {
             put(data, prefix + "result.path", result.destination());
             put(data, prefix + "result.target", result.targetVmaf());
@@ -288,9 +287,10 @@ final class BatchStateCodec {
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
-                readSourceDiagnostic(data, prefix + "issue", Problem.SOURCE_CHANGED.name()),
+                BatchSourceDiagnostics.readIssue(data, prefix + "issue"),
                 optional(data, prefix + "detectedPixelFormat", Function.identity()),
-                optional(data, prefix + "detectedTrack", BatchStateCodec::readDetectedTrack));
+                optional(data, prefix + "detectedTrack", BatchStateCodec::readDetectedTrack),
+                BatchMediaDiagnostics.read(data, prefix + "media."));
     }
 
     private static DetectedTrack readDetectedTrack(String encoded) {
@@ -299,27 +299,6 @@ final class BatchStateCodec {
             throw new IllegalArgumentException("Invalid stored track diagnostic");
         }
         return new DetectedTrack(parts[0], parts[1], parts[2]);
-    }
-
-    private static void writeSourceDiagnostic(Properties data, String key, Optional<String> value, String legacyCode) {
-        // Keep the entry or result blocked when an older release reads the unchanged schema.
-        if (value.filter(DOWNLOAD_REQUIRED::equals).isPresent()) {
-            put(data, key, legacyCode);
-            put(data, key + DOWNLOAD_DETAIL, true);
-        } else {
-            putOptional(data, key, value);
-        }
-    }
-
-    private static Optional<String> readSourceDiagnostic(Properties data, String key, String legacyCode) {
-        var value = optional(data, key, Function.identity());
-        if (!data.containsKey(key + DOWNLOAD_DETAIL)) {
-            return value;
-        }
-        if (!booleanValue(data, key + DOWNLOAD_DETAIL) || value.filter(legacyCode::equals).isEmpty()) {
-            throw new IllegalArgumentException("Invalid source download diagnostic");
-        }
-        return Optional.of(DOWNLOAD_REQUIRED);
     }
 
     private static List<StageCost> readCosts(Properties data, String prefix) {

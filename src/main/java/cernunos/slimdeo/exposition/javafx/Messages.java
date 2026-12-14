@@ -79,8 +79,7 @@ final class Messages {
             if (bundledTools && failure.reason() == VideoInspectionException.Reason.PROBE_UNAVAILABLE) {
                 return text("tools.bundleRepair");
             }
-            String explanation = text("error." + failure.reason().name());
-            return failure.diagnostic().isBlank() ? explanation : explanation + "\n\n" + failure.diagnostic();
+            return text("error." + failure.reason().name());
         }
         return text("error.unexpected");
     }

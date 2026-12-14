@@ -36,12 +36,14 @@ final class BatchResultControls {
     private final MenuItem copySource = new MenuItem();
     private final MenuItem copyOutput = new MenuItem();
     private final MenuItem retry = new MenuItem();
+    private final MenuItem exportReport = new MenuItem();
     private final Button compare = new Button();
     private final HBox bar;
+    private Optional<UUID> batchId = Optional.empty();
 
     BatchResultControls(Messages messages, BatchTable rows, Consumer<UUID> openSource, Consumer<UUID> openOutput,
                         Consumer<UUID> showFolder, Consumer<List<UUID>> prepareRetry, Runnable comparePassage,
-                        Consumer<Boolean> clipboardFeedback) {
+                        Consumer<Boolean> clipboardFeedback, Consumer<UUID> exportBatchReport) {
         this.messages = messages;
         this.rows = rows;
         var choices = new ArrayList<Optional<Outcome>>();
@@ -67,6 +69,30 @@ final class BatchResultControls {
         var filterLabel = new Label(messages.text("batch.filter.label"));
         filterLabel.setLabelFor(filter);
 
+        configureSelectedActions(openSource, openOutput, showFolder, prepareRetry, clipboardFeedback);
+        exportReport.setId("batch-result-export-report");
+        exportReport.setText(messages.text("batch.report.export"));
+        exportReport.setOnAction(event -> batchId.ifPresent(exportBatchReport));
+        actions.setText(messages.text("batch.action.menu"));
+        actions.setId("batch-result-actions");
+        actions.setAccessibleText(messages.text("batch.action.help"));
+        actions.setTooltip(new Tooltip(messages.text("batch.action.help")));
+        actions.getItems().setAll(open, source, folder, new SeparatorMenuItem(), copySource, copyOutput,
+                new SeparatorMenuItem(), retry, exportReport);
+
+        compare.setId("batch-compare-passage");
+        compare.setText(messages.text("passage.compare"));
+        compare.setAccessibleHelp(messages.text("passage.compareHelp"));
+        compare.setOnAction(event -> comparePassage.run());
+        var spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        bar = new HBox(8, filterLabel, filter, spacer, actions, compare);
+        bar.setId("batch-result-controls");
+        bar.setAlignment(Pos.CENTER_LEFT);
+    }
+
+    private void configureSelectedActions(Consumer<UUID> openSource, Consumer<UUID> openOutput, Consumer<UUID> showFolder,
+                                          Consumer<List<UUID>> prepareRetry, Consumer<Boolean> clipboardFeedback) {
         source.setId("batch-result-source");
         source.setText(messages.text("batch.action.source"));
         source.setOnAction(event -> primarySelection().map(BatchTable.SelectedRow::id).ifPresent(openSource));
@@ -88,23 +114,6 @@ final class BatchResultControls {
         retry.setText(messages.text("batch.action.retry"));
         retry.setOnAction(event -> prepareRetry.accept(rows.selectedResults().stream()
                 .map(BatchTable.SelectedRow::id).toList()));
-
-        actions.setText(messages.text("batch.action.menu"));
-        actions.setId("batch-result-actions");
-        actions.setAccessibleText(messages.text("batch.action.help"));
-        actions.setTooltip(new Tooltip(messages.text("batch.action.help")));
-        actions.getItems().setAll(open, source, folder, new SeparatorMenuItem(), copySource, copyOutput,
-                new SeparatorMenuItem(), retry);
-
-        compare.setId("batch-compare-passage");
-        compare.setText(messages.text("passage.compare"));
-        compare.setAccessibleHelp(messages.text("passage.compareHelp"));
-        compare.setOnAction(event -> comparePassage.run());
-        var spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        bar = new HBox(8, filterLabel, filter, spacer, actions, compare);
-        bar.setId("batch-result-controls");
-        bar.setAlignment(Pos.CENTER_LEFT);
     }
 
     HBox control() {
@@ -119,7 +128,8 @@ final class BatchResultControls {
         filter.getSelectionModel().selectFirst();
     }
 
-    void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo) {
+    void refresh(boolean busy, boolean allowsRetry, boolean treatsVideo, Optional<UUID> batchId) {
+        this.batchId = batchId;
         var selected = rows.selectedResults();
         var primary = primarySelection();
         boolean usesLut = primary.flatMap(row -> row.entry().recipeOverride())
@@ -131,7 +141,8 @@ final class BatchResultControls {
         copyOutput.setDisable(busy || primary.flatMap(row -> row.entry().destination()).isEmpty());
         retry.setDisable(busy || !allowsRetry || selected.isEmpty()
                 || selected.stream().anyMatch(row -> !retryable(row.outcome())));
-        actions.setDisable(source.isDisable() && retry.isDisable());
+        exportReport.setDisable(busy || batchId.isEmpty());
+        actions.setDisable(exportReport.isDisable());
         filter.setDisable(busy);
         var passage = rows.selectedPassage();
         compare.setVisible(!usesLut);
