@@ -56,12 +56,17 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
             if (optional(top, "moof").isPresent() || optional(movie, "mvex").isPresent()) {
                 throw invalid("A fragmented QuickTime movie does not qualify for variable video timing.");
             }
-            return readTrack(file, movie, videoTrack(file, movie), profile);
+            return read(file, movie, profile);
         } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = invalid("The QuickTime video timing table is truncated or invalid.");
             refusal.initCause(failure);
             throw refusal;
         }
+    }
+
+    static Optional<QuickTimeVideoTables> read(RandomAccessFile file, List<Box> movie, Profile profile)
+            throws IOException, InterruptedException {
+        return readTrack(file, movie, videoTrack(file, movie), profile);
     }
 
     private static Optional<QuickTimeVideoTables> readTrack(RandomAccessFile file, List<Box> movie, List<Box> track,

@@ -16,7 +16,8 @@ final class BatchSourceDiagnostics {
     private static final String VIDEO_METADATA = "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_METADATA";
     private static final String VIDEO_METADATA_DETAIL = ".videoMetadataReason";
     private static final Set<Reason> SPECIFIC_VIDEO_METADATA_REASONS = Set.of(Reason.MP4_DISPLAY_PROFILE,
-            Reason.MP4_DISPLAY_MATRIX, Reason.UNSUPPORTED_VIDEO_FRAME_METADATA);
+            Reason.MP4_DISPLAY_MATRIX, Reason.UNSUPPORTED_VIDEO_FRAME_METADATA, Reason.MP4_COLOR_DECLARATION,
+            Reason.METT_SAMPLE_TIMELINE);
 
     private BatchSourceDiagnostics() { }
 

@@ -47,13 +47,18 @@ record MettSampleDescription(String mimeType, Layout layout) {
 
     static void requireQualifiedLayout(List<MettSampleDescription> descriptions, TimedMetadataProfile profile)
             throws IOException {
-        boolean motionPhoto = profile == TimedMetadataProfile.PIXEL_MOTION_PHOTO;
-        var expectedMimeTypes = motionPhoto ? MOTION_PHOTO_MIME_TYPES : VIDEO_MIME_TYPES;
+        var expectedMimeTypes = switch (profile) {
+            case PIXEL_MOTION_PHOTO -> MOTION_PHOTO_MIME_TYPES;
+            case PIXEL_SLOW_MOTION -> Set.of(META);
+            case PIXEL_METT -> VIDEO_MIME_TYPES;
+            case QUICKTIME_MEBX -> throw invalid("A boxed metadata profile cannot use text sample descriptions.");
+        };
         var mimeTypes = descriptions.stream().map(MettSampleDescription::mimeType).collect(Collectors.toSet());
         if (descriptions.size() != expectedMimeTypes.size() || !mimeTypes.equals(expectedMimeTypes)) {
             throw invalid("The MP4 timed metadata does not have the qualified set of MIME types.");
         }
-        Layout expectedLayout = motionPhoto ? Layout.ANDROID_DUAL_MIME : descriptions.getFirst().layout();
+        var expectedLayout = profile == TimedMetadataProfile.PIXEL_METT
+                ? descriptions.getFirst().layout() : Layout.ANDROID_DUAL_MIME;
         if (descriptions.stream().anyMatch(description -> description.layout() != expectedLayout)) {
             throw invalid("The MP4 timed metadata does not use a qualified sample-entry layout for every track.");
         }

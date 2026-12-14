@@ -8,12 +8,14 @@ import java.util.Map;
 import java.util.Optional;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 
 /** Layouts qualified for preserving timed metadata tracks as a checked attachment. */
 enum TimedMetadataProfile {
     QUICKTIME_MEBX("mebx", 2, "1", "44100"),
     PIXEL_METT("mett", 2, "2", "48000"),
-    PIXEL_MOTION_PHOTO("mett", 3, "2", "48000");
+    PIXEL_MOTION_PHOTO("mett", 3, "2", "48000"),
+    PIXEL_SLOW_MOTION("mett", 1, "2", "48000");
 
     private final String tag;
     private final int requiredTrackCount;
@@ -36,7 +38,7 @@ enum TimedMetadataProfile {
     }
 
     boolean isPixel() {
-        return this == PIXEL_METT || this == PIXEL_MOTION_PHOTO;
+        return PIXEL_METT.tag.equals(tag);
     }
 
     static Optional<TimedMetadataProfile> detect(List<String> dataTags) {
@@ -44,7 +46,11 @@ enum TimedMetadataProfile {
             return Optional.of(QUICKTIME_MEBX);
         }
         if (dataTags.contains(PIXEL_METT.tag)) {
-            return Optional.of(dataTags.size() == PIXEL_MOTION_PHOTO.requiredTrackCount ? PIXEL_MOTION_PHOTO : PIXEL_METT);
+            return Optional.of(switch (dataTags.size()) {
+                case 1 -> PIXEL_SLOW_MOTION;
+                case 3 -> PIXEL_MOTION_PHOTO;
+                default -> PIXEL_METT;
+            });
         }
         return Optional.empty();
     }
@@ -55,17 +61,32 @@ enum TimedMetadataProfile {
                 && channels.equals(audio.get("channels")) && sampleRate.equals(audio.get("sample_rate"));
     }
 
+    void requireLayout(Map<String, String> video, Map<String, String> audio, List<String> dataTags)
+            throws UnsupportedSourceException {
+        if (this == PIXEL_SLOW_MOTION && isHevcMp4(video) && !hasPixelColor(video)) {
+            throw new UnsupportedSourceException(Reason.MP4_COLOR_DECLARATION,
+                    "The single-track MP4 requires full-range BT.709 in the video stream and container.");
+        }
+        if (!matches(video, audio, dataTags)) {
+            throw unsupportedLayout();
+        }
+    }
+
     private boolean matchesVideo(Map<String, String> video) {
         if (!"yuv420p".equals(FfmpegPictureFormat.normalizedPixels(video.getOrDefault("pix_fmt", "")))) {
             return false;
         }
         return switch (this) {
             case QUICKTIME_MEBX -> "h264".equals(video.get("codec_name"));
-            case PIXEL_METT -> "hevc".equals(video.get("codec_name")) && "hvc1".equals(video.get("codec_tag_string"))
-                    && hasPixelColor(video);
+            case PIXEL_METT -> isHevcMp4(video) && hasPixelColor(video);
+            case PIXEL_SLOW_MOTION -> isHevcMp4(video) && "Main".equals(video.get("profile")) && hasPixelColor(video);
             case PIXEL_MOTION_PHOTO -> "h264".equals(video.get("codec_name")) && "avc1".equals(video.get("codec_tag_string"))
                     && "High".equals(video.get("profile")) && hasPixelColor(video);
         };
+    }
+
+    private static boolean isHevcMp4(Map<String, String> video) {
+        return "hevc".equals(video.get("codec_name")) && "hvc1".equals(video.get("codec_tag_string"));
     }
 
     private static boolean hasPixelColor(Map<String, String> video) {
@@ -81,6 +102,8 @@ enum TimedMetadataProfile {
                     + "stereo AAC LC at 48 kHz and exactly two text timed metadata tracks.";
             case PIXEL_MOTION_PHOTO -> "The Pixel Motion Photo profile requires full-range BT.709 H.264 High avc1 "
                     + "4:2:0 at 8 bits, stereo AAC LC at 48 kHz and exactly three text timed metadata tracks.";
+            case PIXEL_SLOW_MOTION -> "The single-track MP4 requires full-range BT.709 HEVC Main hvc1 4:2:0 at 8 bits, "
+                    + "stereo AAC LC at 48 kHz and one timed metadata track synchronized with the video.";
         });
     }
 

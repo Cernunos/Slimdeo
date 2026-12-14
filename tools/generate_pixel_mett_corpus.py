@@ -107,7 +107,7 @@ def metadata_track(track_id, video_id, movie_timescale, start_ms, durations, chu
     header = atom(b"tkhd", uint(3, 0, 0, track_id, 0, start + duration, 0, 0), b"\0" * 8,
                   matrix, uint(0, 0))
     edits = atom(b"edts", atom(b"elst", uint(0, 2, start, 0xFFFFFFFF, 65536, duration, 0, 65536))) if edit else b""
-    reference = atom(b"tref", atom(b"cdsc", uint(video_id)))
+    reference = atom(b"tref", atom(b"cdsc", uint(video_id))) if video_id is not None else b""
     media_header = atom(b"mdhd", uint(0, 0, 0, media_timescale, media_duration), pack(">HH", 0x55C4, 0))
     handler = atom(b"hdlr", uint(0, 0), b"meta", b"\0" * 12, b"Synthetic timed metadata\0")
     media_null_header = atom(b"nmhd", uint(0))
@@ -178,18 +178,23 @@ def rotate_track_header(header):
     return header[:40] + pack(">9i", *CLOCKWISE_ROTATION) + header[76:]
 
 
-def motion_photo_sample_tables(data, first_gap=0):
+def sample_durations(clock):
+    return [duration for count, duration in iter_unpack(">II", clock[8:]) for _ in range(count)]
+
+
+def rewrite_sample_durations(data, *, first_gap, terminal_still):
     """Change only the clock tables, which follow the unmodified media bytes in the fixture."""
     entries = dict(atoms(data))
     header = entries[b"mdhd"]
     information = dict(atoms(entries[b"minf"]))
     tables = dict(atoms(information[b"stbl"]))
     clock = tables[b"stts"]
-    durations = [duration for count, duration in iter_unpack(">II", clock[8:]) for _ in range(count)]
+    durations = sample_durations(clock)
     if header[0] != 0 or len(durations) < 2 or not all(durations) or b"ctts" in tables:
         raise ValueError("Expected a version 0 media header and positive frame durations in decode order")
     durations[0] += first_gap
-    durations[-1] = 0
+    if terminal_still:
+        durations[-1] = 0
     timing_entries = [uint(len(list(run)), duration) for duration, run in groupby(durations)]
     tables[b"stts"] = uint(0, len(timing_entries)) + b"".join(timing_entries)
     information[b"stbl"] = b"".join(atom(kind, body) for kind, body in tables.items())
@@ -205,7 +210,7 @@ def motion_photo_av_track(track, portrait=False, first_gap=0):
         raise ValueError("Expected a version 0 track header without edits")
     if portrait:
         entries[b"tkhd"] = rotate_track_header(header)
-    entries[b"mdia"], sample_count = motion_photo_sample_tables(entries[b"mdia"], first_gap)
+    entries[b"mdia"], sample_count = rewrite_sample_durations(entries[b"mdia"], first_gap=first_gap, terminal_still=True)
     return atom(b"trak", *(atom(kind, body) for kind, body in entries.items())), sample_count
 
 
@@ -242,6 +247,51 @@ def append_motion_photo(source, destination):
     movie = atom(b"moov", atom(b"mvhd", header[:-4], uint(next_id + len(metadata))),
                  video_track, metadata[0], audio_track, *metadata[1:], other)
     destination.write_bytes(prefix + atom(b"mdat", payload) + movie)
+
+
+def slow_motion_audio(track, movie_timescale):
+    entries = dict(atoms(track))
+    header = entries[b"tkhd"]
+    if header[0] != 0 or b"edts" in entries:
+        raise ValueError("Expected a version 0 audio track header without edits")
+    # Keep the presentation gap after the first AAC packet, with no silent samples inserted.
+    entries[b"mdia"], _ = rewrite_sample_durations(entries[b"mdia"], first_gap=312, terminal_still=False)
+    clock = dict(atoms(entries[b"mdia"]))[b"mdhd"]
+    timescale, duration = unpack_from(">II", clock, 12)
+    movie_duration = (duration * movie_timescale + timescale - 1) // timescale
+    entries[b"tkhd"] = header[:20] + uint(movie_duration) + header[24:]
+    return atom(b"trak", *(atom(kind, body) for kind, body in entries.items()))
+
+
+def append_slow_motion(source, destination, *, missing_terminal=False):
+    """Add opaque synthetic metadata on the unedited video clock."""
+    entries = list(atoms(source.read_bytes()))
+    if entries[-1][0] != b"moov" or destination.suffix.lower() != ".mp4":
+        raise ValueError("Expected an MP4 destination and a source with a trailing moov")
+    movie_entries = list(atoms(entries[-1][1]))
+    header = next(body for kind, body in movie_entries if kind == b"mvhd")
+    movie_timescale = unpack_from(">I", header, 12)[0]
+    next_id = unpack_from(">I", header, len(header) - 4)[0]
+    tracks = [value for kind, value in movie_entries if kind == b"trak"]
+    video = dict(atoms(track_for_handler(tracks, b"vide")))
+    audio = slow_motion_audio(track_for_handler(tracks, b"soun"), movie_timescale)
+    media = dict(atoms(video[b"mdia"]))
+    timescale, = unpack_from(">I", media[b"mdhd"], 12)
+    tables = dict(atoms(dict(atoms(media[b"minf"]))[b"stbl"]))
+    durations = sample_durations(tables[b"stts"])
+    if b"edts" in video or b"ctts" in tables or not durations or not all(durations):
+        raise ValueError("The fixture video must use positive sample durations without edits or composition offsets")
+    if missing_terminal:
+        durations.pop()
+    packets = tuple(f"fixture:sample:{index:03}".encode("ascii") for index in range(len(durations)))
+    prefix = b"".join(atom(kind, b"mp42" + body[4:] if kind == b"ftyp" else body) for kind, body in entries[:-1])
+    metadata = metadata_track(next_id, None, movie_timescale, 0, durations, len(prefix) + 8, FIRST_MIME,
+                              packets, "android", True, media_timescale=timescale, edit=False)
+    video[b"tkhd"] = rotate_track_header(video[b"tkhd"])
+    video_track = atom(b"trak", *(atom(kind, body) for kind, body in video.items()))
+    other = b"".join(atom(kind, body) for kind, body in movie_entries if kind not in (b"trak", b"mvhd"))
+    movie = atom(b"moov", atom(b"mvhd", header[:-4], uint(next_id + 1)), metadata, audio, video_track, other)
+    destination.write_bytes(prefix + atom(b"mdat", *packets) + movie)
 
 
 def build_video(ffmpeg, path, clip, frequency):

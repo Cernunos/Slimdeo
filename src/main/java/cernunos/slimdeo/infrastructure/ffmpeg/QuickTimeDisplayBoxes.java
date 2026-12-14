@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
@@ -14,10 +16,12 @@ import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
 
 import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 
-/** Checks original aperture fractions before ffprobe can round them to integer margins. */
+/** Checks original display boxes independently of decoder geometry and color. */
 final class QuickTimeDisplayBoxes {
     private static final int MAX_BOXES = 4096;
     private static final int VISUAL_SAMPLE_FIELDS = 78;
+    // nclx with BT.709 primaries, transfer and matrix (1 each) and the full-range flag.
+    private static final byte[] FULL_RANGE_BT709 = HexFormat.of().parseHex("6e636c7800010001000180");
 
     private QuickTimeDisplayBoxes() { }
 
@@ -36,6 +40,12 @@ final class QuickTimeDisplayBoxes {
     }
 
     static void verifyRotatedMp4(Path source, QuickTimeDisplay display, String sampleEntry) throws IOException, InterruptedException {
+        verifyRotatedMp4(source, display, sampleEntry, false);
+    }
+
+    static void verifyRotatedMp4(Path source, QuickTimeDisplay display, String sampleEntry, boolean requireBt709Color)
+            throws IOException, InterruptedException {
+        boolean matchesColor;
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var movie = required(boxes(file, 0, file.length()), "moov");
             var video = videoTrack(file, movie);
@@ -49,11 +59,27 @@ final class QuickTimeDisplayBoxes {
             }
             verifyTrackMatrix(file, required(video, "tkhd"), display);
             verifyMovieMatrix(file, required(children(file, movie), "mvhd"));
+            matchesColor = !requireBt709Color || hasFullRangeBt709Color(file, extensions);
         } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = new UnsupportedSourceException(Reason.MP4_DISPLAY_MATRIX, failure.getMessage());
             refusal.initCause(failure);
             throw refusal;
         }
+        if (!matchesColor) {
+            throw new UnsupportedSourceException(Reason.MP4_COLOR_DECLARATION,
+                    "The MP4 sample description must declare full-range BT.709 independently of the decoded pictures.");
+        }
+    }
+
+    private static boolean hasFullRangeBt709Color(RandomAccessFile file, List<Box> extensions) throws IOException {
+        var boxes = ofType(extensions, "colr");
+        if (boxes.size() != 1 || boxes.getFirst().payloadLength() != FULL_RANGE_BT709.length) {
+            return false;
+        }
+        byte[] declared = new byte[FULL_RANGE_BT709.length];
+        file.seek(boxes.getFirst().payload());
+        file.readFully(declared);
+        return Arrays.equals(FULL_RANGE_BT709, declared);
     }
 
     private static void verifyTrackMatrix(RandomAccessFile file, Box header, QuickTimeDisplay display) throws IOException {

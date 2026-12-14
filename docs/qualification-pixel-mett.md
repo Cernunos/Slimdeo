@@ -1,5 +1,50 @@
 # Qualification des MP4 Pixel avec pistes `mett`
 
+## Ralenti HEVC portrait à une piste `mett`
+
+Sur `main` à `4594201843d5`, le lot reconnaît le MP4 Pixel 6 puis le refuse avant encodage. Le rapport anonymisé indique `source_verification / UNSUPPORTED_SOURCE_ADDITIONAL_TRACK`. L’inspecteur présente les pistes, la rotation et les déclarations vidéo. Il établit la cadence moyenne déclarée. La conversion compare ensuite les intervalles réels de chaque image.
+
+| Caractéristique | Observation sur le témoin |
+| --- | --- |
+| Vidéo et rendu | HEVC Main `hvc1`, 1 920 × 1 080, 4:2:0 sur 8 bits, pixels carrés et matrice exacte à −90°. BT.709 pleine plage, concordante dans la déclaration `nclx` du MP4, la VUI HEVC et les images décodées. |
+| Chronologie de présentation | 375 images sur une horloge à 90 kHz. Durées entre 2 785 et 3 202 tops. Le dernier intervalle commence à 1 119 091 et se termine à 1 122 100. Durée 12,467778 s, cadence moyenne 30,0775 i/s. |
+| Métadonnées de capture | Le conteneur déclare 120 i/s à la capture. L’archive conserve cette déclaration. L’encodage AV1 suit la chronologie de présentation des images. |
+| Piste `mett` | 375 paquets, horodatages PTS et DTS et durées égaux aux paquets vidéo sur toute la piste. Une description Android `application/meta` répétée et une référence aux données locales. Aucun montage ni référence explicite à un autre identifiant de piste. |
+| Audio | AAC LC stéréo 48 kHz. La première distance entre paquets vaut 1 336 échantillons, pour 1 024 échantillons décodés. Les preuves existantes de copie AAC Pixel vérifient les paquets, leurs positions relatives et les échantillons décodés. |
+
+La cadence d’acquisition et la cadence de lecture désignent deux informations différentes pour un ralenti. [Définition Android de la cadence de capture](https://developer.android.com/reference/android/media/MediaFormat#KEY_CAPTURE_RATE)
+
+Le profil exige l’accord des tables vidéo et métadonnées sur l’horloge, le nombre de paquets et chaque intervalle positif depuis l’origine. Les deux pistes jouent dans leur ordre d’origine. La filière des archives MP4 vérifie les rapports natifs avec et sans application des edits, le contenu des paquets et les temps `mett`. Elle joint la boîte `moov` originale. La vérification de la vidéo rapproche ensuite chaque image décodée des tables et compare toute la sortie après encodage de la rotation dans les pixels. Le MKV est soumis à `PublicationPolicy`, avec VMAF intégral, contrôles de conservation et gain strictement positif.
+
+En audio automatique, la recette garde l’AAC et applique les preuves de copie Pixel. Une piste dont les échantillons décodés sont séparés par un intervalle ne satisfait pas le contrat de transcodage audio continu de Slimdeo. Le motif d’une piste `mett` mal calée ou incomplète est `METT_SAMPLE_TIMELINE`. Une déclaration colorimétrique hors recette peut produire `MP4_COLOR_DECLARATION`. Les diagnostics préservent ces codes après réouverture et export.
+
+### Réserve réelle indépendante
+
+Les exemples proposés au téléchargement par Photography Blog ont été examinés avec les outils embarqués. Le contrat porte sur les propriétés détectées du média.
+
+| Témoin | Écart observé |
+| --- | --- |
+| Pixel 7 Pro, capture à 120 i/s | 866 images et 862 échantillons `mett`. Le premier échantillon de métadonnées couvre cinq images, puis les paquets se retrouvent alignés. Vidéo HEVC Main pleine plage BT.709 et AAC LC stéréo 48 kHz. |
+| Pixel 7 Pro, capture à 240 i/s | 1 217 images et 1 217 échantillons alignés. AAC stéréo 24 kHz. |
+| Pixel 5, capture à 120 i/s | 4 057 images et 4 057 échantillons alignés. Vidéo H.264 et colorimétrie différente. |
+
+La disposition du témoin Pixel 6 est reproduite sur mire. La réserve réelle exerce des dispositions voisines et montre que le descripteur `application/meta` ne suffit pas à prouver un échantillon par image. La seconde capture indépendante de la disposition admissible reste à trouver. [Exemples Pixel 7 Pro de Mark Goldstein](https://www.photographyblog.com/reviews/google_pixel_7_pro_review) · [Exemples Pixel 5 de Tim Coleman](https://www.photographyblog.com/reviews/google_pixel_5_review)
+
+### Mesure du gain à VMAF 95
+
+L’original de 13 854 127 octets passe les preuves de chronologie, de couleur, d’audio et d’archive sur les candidats ci-dessous. Le moteur de référence SVT-AV1 3.1.2 atteint le seuil demandé avec un candidat plus volumineux. La mire synthétique à profil équivalent atteint 97,03 et réduit la taille. L’admissibilité du média et la publication d’un gain sont deux décisions distinctes.
+
+| Recette CPU | CRF | VMAF intégral | Octets du candidat | Écart de taille |
+| --- | ---: | ---: | ---: | ---: |
+| SVT-AV1 preset 8 | 20 | 94,229061 | 12 357 755 | −10,80 % |
+| SVT-AV1 preset 8 | 18 | 94,626139 | 14 740 949 | +6,40 % |
+| SVT-AV1 preset 8 | 16 | 94,902849 | 16 937 668 | +22,26 % |
+| SVT-AV1 preset 8 | 14 | 95,462420 | 21 146 735 | +52,64 % |
+| SVT-AV1 preset 6, essai isolé de la recette | 22 | 94,745147 | 13 730 554 | −0,89 % |
+| SVT-AV1 preset 6, essai isolé de la recette | 21 | 94,945856 | 14 793 175 | +6,78 % |
+
+Les mesures portent sur le fichier entier. Les tests de compatibilité vérifient également le rejet des pistes incomplètes, décalées, d’un MIME hors profil, d’une matrice incompatible et d’une déclaration colorimétrique discordante. Le bilan de livraison consigne le verdict du parcours de lot, le rejeu des neuf originaux précédents et les références exactes des paquets. [PR du lot](https://github.com/Cernunos/Slimdeo/pulls?q=is%3Apr+head%3Afeature%2Fpixel-single-mett-slow-motion)
+
 ## Extension aux MP4 filmés
 
 La version de la PR #53 sert de référence pour cet incrément. Avec **Audio automatique**, **Rendu d’origine** et une cible VMAF de 95, le rapport de référence indique neuf refus avant l’encodage pour le motif `UNSUPPORTED_SOURCE_ADDITIONAL_TRACK`. Le premier rejeu a reproduit les huit refus des originaux disponibles. Le neuvième original, un HEVC en portrait, a rejoint la campagne finale. Les fichiers d’origine et leurs identifiants restent hors du dépôt. [PR #53](https://github.com/Cernunos/Slimdeo/pull/53)

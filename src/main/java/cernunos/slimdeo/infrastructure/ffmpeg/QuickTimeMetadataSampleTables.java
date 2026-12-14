@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -30,23 +31,47 @@ final class QuickTimeMetadataSampleTables {
     static Samples read(RandomAccessFile file, List<Box> table, SampleBudget budget, Optional<Clock> mediaClock,
                         Optional<MettSampleDescription> mett, TimedMetadataProfile profile, List<Box> mediaData,
                         boolean edited) throws IOException, InterruptedException {
-        var sizes = readSampleSizes(file, required(table, type("stsz")), budget);
-        var timing = readSampleTimes(file, required(table, type("stts")), sizes.count());
-        if (mett.isEmpty()) {
-            if (timing.terminalZero()) {
-                throw invalid("Boxed timed metadata requires positive sample durations.");
+        boolean synchronizedSamples = profile == TimedMetadataProfile.PIXEL_SLOW_MOTION;
+        try {
+            var sizes = readSampleSizes(file, required(table, type("stsz")), budget);
+            var timing = readSampleTimes(file, required(table, type("stts")), sizes.count(), synchronizedSamples);
+            if (mett.isEmpty()) {
+                if (timing.terminalZero()) {
+                    throw invalid("Boxed timed metadata requires positive sample durations.");
+                }
+                return new Samples(sizes.count(), Optional.empty());
             }
-            return new Samples(sizes.count(), Optional.empty());
+            var chunks = readChunkOffsets(file, table, sizes.count());
+            if (synchronizedSamples) {
+                var clock = mediaClock.orElseThrow();
+                var synchronizedTiming = requireSynchronizedSamples(file, table, sizes, timing, clock, edited, chunks);
+                return new Samples(sizes.count(), Optional.empty(), Optional.of(synchronizedTiming));
+            }
+            if (!timing.terminalZero()) {
+                return new Samples(sizes.count(), Optional.empty());
+            }
+            var clock = mediaClock.orElseThrow();
+            requireTerminalLayout(mett.orElseThrow(), sizes, timing, clock.duration(file), profile, table, edited);
+            int lastChunkSize = lastChunkSize(file, required(table, type("stsc")), chunks.count(), sizes.count());
+            var terminal = readTerminal(file, sizes, chunks, lastChunkSize, timing, clock, mediaData);
+            return new Samples(sizes.count(), Optional.of(terminal));
+        } catch (IsoMediaBoxes.InvalidBox failure) {
+            if (synchronizedSamples) {
+                throw QuickTimeSynchronizedMetadata.unsupported(failure);
+            }
+            throw failure;
         }
-        var chunks = readChunkOffsets(file, table, sizes.count());
-        if (!timing.terminalZero()) {
-            return new Samples(sizes.count(), Optional.empty());
+    }
+
+    private static QuickTimeSynchronizedMetadata requireSynchronizedSamples(RandomAccessFile file, List<Box> table,
+                                                                             SampleSizes sizes, Timing timing,
+                                                                             Clock clock, boolean edited, ChunkOffsets chunks)
+            throws IOException, InterruptedException {
+        if (timing.terminalZero() || edited || hasCompositionOffsets(table) || timing.duration() != clock.duration(file)) {
+            throw QuickTimeSynchronizedMetadata.unsupported("The MP4 timed metadata has invalid duration or presentation edits.");
         }
-        var clock = mediaClock.orElseThrow();
-        requireTerminalLayout(mett.orElseThrow(), sizes, timing, clock.duration(file), profile, table, edited);
-        int lastChunkSize = lastChunkSize(file, required(table, type("stsc")), chunks.count(), sizes.count());
-        var terminal = readTerminal(file, sizes, chunks, lastChunkSize, timing, clock, mediaData);
-        return new Samples(sizes.count(), Optional.of(terminal));
+        lastChunkSize(file, required(table, type("stsc")), chunks.count(), sizes.count());
+        return new QuickTimeSynchronizedMetadata(clock.timescale(), timing.duration(), timing.intervals());
     }
 
     static Clock readClock(RandomAccessFile file, Box header) throws IOException {
@@ -68,10 +93,13 @@ final class QuickTimeMetadataSampleTables {
             throws IOException {
         boolean qualified = description.isPunctual() ? sizes.count() == 1
                 : profile == TimedMetadataProfile.PIXEL_MOTION_PHOTO && sizes.count() > 1;
-        boolean compositionOffsets = table.stream().anyMatch(box -> box.type() == type("ctts") || box.type() == type("cslg"));
-        if (!qualified || edited || compositionOffsets || timing.duration() != declaredDuration) {
+        if (!qualified || edited || hasCompositionOffsets(table) || timing.duration() != declaredDuration) {
             throw invalid("The zero-duration MP4 metadata sample has unsupported timing or edits.");
         }
+    }
+
+    private static boolean hasCompositionOffsets(List<Box> table) {
+        return table.stream().anyMatch(box -> box.type() == type("ctts") || box.type() == type("cslg"));
     }
 
     private static SampleSizes readSampleSizes(RandomAccessFile file, Box sizes, SampleBudget budget)
@@ -94,7 +122,7 @@ final class QuickTimeMetadataSampleTables {
         return new SampleSizes(count, fixedSize, sizes);
     }
 
-    private static Timing readSampleTimes(RandomAccessFile file, Box times, long expectedCount)
+    private static Timing readSampleTimes(RandomAccessFile file, Box times, long expectedCount, boolean retainIntervals)
             throws IOException, InterruptedException {
         requireVersionZero(file, times);
         long entries = readUint(file, times, 4);
@@ -104,6 +132,7 @@ final class QuickTimeMetadataSampleTables {
         long count = 0;
         long duration = 0;
         long delta = 0;
+        var intervals = retainIntervals ? new long[Math.toIntExact(expectedCount)] : new long[0];
         for (long index = 0; index < entries; index++) {
             checkCancelled();
             long samples = Integer.toUnsignedLong(file.readInt());
@@ -114,13 +143,16 @@ final class QuickTimeMetadataSampleTables {
             if (delta == 0 && (index != entries - 1 || samples != 1)) {
                 throw invalid("A zero-duration metadata sample must be the single last sample of its track.");
             }
+            if (retainIntervals) {
+                Arrays.fill(intervals, (int) count, (int) (count + samples), delta);
+            }
             count += samples;
             duration += samples * delta;
         }
         if (count != expectedCount) {
             throw invalid("The QuickTime timed metadata timing table does not match the sample count.");
         }
-        return new Timing(duration, delta == 0);
+        return new Timing(duration, delta == 0, intervals);
     }
 
     private static ChunkOffsets readChunkOffsets(RandomAccessFile file, List<Box> table, long samples) throws IOException {
@@ -204,7 +236,11 @@ final class QuickTimeMetadataSampleTables {
         }
     }
 
-    record Samples(long count, Optional<TerminalSample> terminal) { }
+    record Samples(long count, Optional<TerminalSample> terminal, Optional<QuickTimeSynchronizedMetadata> synchronizedTiming) {
+        private Samples(long count, Optional<TerminalSample> terminal) {
+            this(count, terminal, Optional.empty());
+        }
+    }
 
     record Clock(long timescale, Box header, int durationOffset) {
         private long duration(RandomAccessFile file) throws IOException {
@@ -241,7 +277,7 @@ final class QuickTimeMetadataSampleTables {
         }
     }
 
-    private record Timing(long duration, boolean terminalZero) { }
+    private record Timing(long duration, boolean terminalZero, long[] intervals) { }
 
     private record SampleSizes(long count, long fixedSize, Box table) {
         private long at(RandomAccessFile file, long index) throws IOException {

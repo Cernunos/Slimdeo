@@ -30,6 +30,7 @@ from qualification_verdicts import QUALITY_SOURCE, SIZE_SOURCE, prepare_refusal_
 VERSION = "0.1.7"
 PREVIOUS_VERSION = "0.1.6"
 ROOT = Path(__file__).resolve().parent
+MEDIA_FIXTURES = ROOT.parent / "src" / "test" / "resources" / "media"
 DEB_MENU_ENTRY = Path("/usr/share/applications/slimdeo-Slimdeo.desktop")
 DEB_MENU_ICON = Path("/opt/slimdeo/lib/Slimdeo.png")
 FULL_RANGE_VIDEO = {"pix_fmt": "yuv420p10le", "color_range": "pc", "color_space": "bt709",
@@ -384,7 +385,8 @@ def smoke(desktop, launcher, state, report, language, *, use_saved_language=Fals
     return receipt
 
 
-def convert(desktop, launcher, state, source, output, report, previous, *, expected_video=None, lut=None):
+def convert(desktop, launcher, state, source, output, report, previous,
+            *, expected_video=None, lut=None, require_passage_scores=True):
     before = digest(source)
     arguments = [f"--qualify-input={source}", f"--qualify-output={output}", f"--qualify-report={report}"]
     if lut is not None:
@@ -401,11 +403,12 @@ def convert(desktop, launcher, state, source, output, report, previous, *, expec
         check(digest(lut) == lut_hash == receipt.get("lutSha256"), "The approved LUT changed during conversion")
     check(receipt["targetVmaf"] == "95", "The installed app used the wrong VMAF threshold")
     check(Decimal("95") <= Decimal(receipt["vmaf"]) <= Decimal("100"), "Whole-video VMAF did not reach 95")
-    check(all(Decimal("0") <= Decimal(receipt[key]) <= Decimal("100") for key in ("vmafP5", "weakestVmaf")),
-          "The installed app did not report valid passage scores")
+    if require_passage_scores:
+        check(all(Decimal("0") <= Decimal(receipt[key]) <= Decimal("100") for key in ("vmafP5", "weakestVmaf")),
+              "The installed app did not report valid passage scores")
     check(0 < output.stat().st_size == int(receipt["candidateBytes"]) < source.stat().st_size
           == int(receipt["sourceBytes"]), "The published output must be smaller and match its report")
-    fields = "codec_name,profile,pix_fmt,color_range,color_space,color_primaries,color_transfer,avg_frame_rate"
+    fields = "codec_name,profile,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,avg_frame_rate"
     output_streams = run(desktop.media_executable(launcher, "ffprobe"), "-v", "error", "-select_streams", "v:0",
                          "-show_entries", f"stream={fields}", "-of", "json", output,
                          capture_output=True, text=True).stdout
@@ -450,14 +453,27 @@ def exercise_publication_refusals(desktop, launcher, work, state):
     return lines
 
 
-def exercise_h264_camera_clock(desktop, launcher, work):
-    fixtures = ROOT.parent / "src" / "test" / "resources" / "media"
-    marker = work / "sony-empty-clock.mp4"
-    midnight = work / "sony-midnight.mp4"
-    for source in (marker, midnight):
-        resource = fixtures / f"{source.name}.gz.b64"
-        source.write_bytes(gzip.decompress(base64.b64decode(resource.read_bytes())))
+def restore_media_fixture(work, name):
+    source = work / name
+    resource = MEDIA_FIXTURES / f"{name}.gz.b64"
+    source.write_bytes(gzip.decompress(base64.b64decode(resource.read_bytes())))
+    return source
 
+
+def refuse_source_metadata(desktop, launcher, state, source, output, report, reason):
+    process = desktop.launch(launcher, f"--qualify-input={source}", f"--qualify-output={output}",
+                             f"--qualify-report={report}", state=state, require_success=False)
+    desktop.app_receipt(launcher, report, "rejected")
+    generation = uuid.UUID(read_receipt(state / "batch.properties")["batch.generation"])
+    row = read_receipt(state / f"row-{generation}-0.properties")
+    check(process.returncode != 0 and not output.exists()
+          and row.get("row.issue.videoMetadataReason") == f"UNSUPPORTED_SOURCE_{reason}",
+          f"The installed app did not refuse the source as {reason}")
+
+
+def exercise_h264_camera_clock(desktop, launcher, work):
+    marker = restore_media_fixture(work, "sony-empty-clock.mp4")
+    midnight = restore_media_fixture(work, "sony-midnight.mp4")
     state = work / "h264-camera-state"
     output = work / "h264-camera-AV1.mkv"
     receipt = convert(desktop, launcher, state, marker, output, work / "h264-camera.txt", previous=False)
@@ -465,19 +481,40 @@ def exercise_h264_camera_clock(desktop, launcher, work):
                        desktop.media_executable(launcher, "ffprobe"), marker, output)
 
     protected = file_hashes((midnight, output))
-    refused_output = work / "h264-midnight-AV1.mkv"
-    refused_report = work / "h264-midnight.txt"
-    process = desktop.launch(launcher, f"--qualify-input={midnight}", f"--qualify-output={refused_output}",
-                             f"--qualify-report={refused_report}", state=state, require_success=False)
-    desktop.app_receipt(launcher, refused_report, "rejected")
-    generation = uuid.UUID(read_receipt(state / "batch.properties")["batch.generation"])
-    row = read_receipt(state / f"row-{generation}-0.properties")
-    check(process.returncode != 0 and not refused_output.exists()
-          and row.get("row.issue.videoMetadataReason") == "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_FRAME_METADATA",
-          "A genuine H.264 midnight clock must be refused before encoding")
+    refuse_source_metadata(desktop, launcher, state, midnight, work / "h264-midnight-AV1.mkv",
+                           work / "h264-midnight.txt", "UNSUPPORTED_VIDEO_FRAME_METADATA")
     verify_preserved(protected)
     return (f"The installed app qualified H.264 Picture Timing with VMAF {receipt['vmaf']} and unchanged rtmd packet data. "
             "It refused a complete midnight clock before publication and preserved both the source and the prior output.")
+
+
+def exercise_pixel_slow_motion(desktop, launcher, work):
+    source = restore_media_fixture(work, "pixel-single-mett-slow-motion.mp4")
+    missing = restore_media_fixture(work, "pixel-single-mett-missing-sample.mp4")
+    state = work / "pixel-slow-motion-state"
+    output = work / "pixel-slow-motion-AV1.mkv"
+    expected_video = {"width": 72, "height": 96, "pix_fmt": "yuv420p", "color_range": "pc",
+                      "color_space": "bt709", "color_primaries": "bt709", "color_transfer": "bt709"}
+    receipt = convert(desktop, launcher, state, source, output, work / "pixel-slow-motion.txt",
+                      previous=False, expected_video=expected_video, require_passage_scores=False)
+    ffmpeg = desktop.media_executable(launcher, "ffmpeg")
+    ffprobe = desktop.media_executable(launcher, "ffprobe")
+    rotation = run(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                   "stream_side_data=side_data_type", "-of", "json", output,
+                   capture_output=True, text=True).stdout
+    check(not json.loads(rotation)["streams"][0].get("side_data_list"),
+          "The portrait MKV still relies on stream-side display instructions")
+    verify_camera_data(ffmpeg, ffprobe, source, output, packet_hashes=True)
+    movie = read_camera_archive(ffmpeg, output, "source-mp4-moov.mp4box")
+    check(movie[4:8] == b"moov" and source.read_bytes().endswith(movie),
+          "The camera archive changed the fixture's trailing MP4 movie box")
+    protected = file_hashes((source, missing, output))
+    refuse_source_metadata(desktop, launcher, state, missing, work / "pixel-missing-sample-AV1.mkv",
+                           work / "pixel-missing-sample.txt", "METT_SAMPLE_TIMELINE")
+    verify_preserved(protected)
+    return (f"The installed app published the single-mett slow-motion fixture in portrait at VMAF {receipt['vmaf']}, "
+            "with full-range BT.709 and unchanged mett packet data and timing. It refused a missing sample and "
+            "preserved the originals and first export.")
 
 
 def verify_camera_timecode(ffmpeg, ffprobe, source, output):
@@ -497,9 +534,10 @@ def verify_camera_timecode(ffmpeg, ffprobe, source, output):
     verify_camera_data(ffmpeg, ffprobe, source, output)
 
 
-def verify_camera_data(ffmpeg, ffprobe, source, output):
+def verify_camera_data(ffmpeg, ffprobe, source, output, *, packet_hashes=False):
+    hashes = ("-show_data_hash", "SHA256") if packet_hashes else ()
     original_data = run(ffprobe, "-v", "error", "-show_optional_fields", "always", "-select_streams", "d",
-                        "-show_streams", "-show_packets", "-show_data", "-of", "xml", source,
+                        "-show_streams", "-show_packets", "-show_data", *hashes, "-of", "xml", source,
                         capture_output=True).stdout
     check(read_camera_archive(ffmpeg, output, "data-tracks.xml") == original_data,
           "The archived report changed the camera data packets or stream metadata")
@@ -754,6 +792,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append("The installed FFmpeg returned the complete native-rate F32LE stereo signal on stdout.")
     lines.extend(exercise_publication_refusals(desktop, launcher, work, work / "refusals-state"))
     lines.append(exercise_h264_camera_clock(desktop, launcher, work))
+    lines.append(exercise_pixel_slow_motion(desktop, launcher, work))
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)
@@ -874,11 +913,13 @@ def arm_cycle(desktop, installer, directory):
             verify_camera_timecode(desktop.media_executable(launcher, "ffmpeg"),
                                   desktop.media_executable(launcher, "ffprobe"), source, output)
             clock = exercise_h264_camera_clock(desktop, launcher, work)
+            slow_motion = exercise_pixel_slow_motion(desktop, launcher, work)
         finally:
             desktop.uninstall(work / "uninstall.log")
     lines = record_environment(desktop, windows_arm=True)
     lines.append("Verified SHA-256, installed, launched in French, converted 4:2:2 10-bit with timecode and uninstalled.")
     lines.append(clock)
+    lines.append(slow_motion)
     for line in lines:
         print(line)
 

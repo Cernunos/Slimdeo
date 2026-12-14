@@ -47,13 +47,15 @@ final class QuickTimeTimedMetadata {
     private final Map<Long, MetadataTrack> tracks;
     private final List<Box> mediaData;
     private final byte[] movieBox;
+    private final Optional<QuickTimeSynchronizedMetadata> synchronizedTiming;
 
     private QuickTimeTimedMetadata(TimedMetadataProfile profile, Map<Long, MetadataTrack> tracks, List<Box> mediaData,
-                                   byte[] movieBox) {
+                                   byte[] movieBox, Optional<QuickTimeSynchronizedMetadata> synchronizedTiming) {
         this.profile = profile;
         this.tracks = Map.copyOf(tracks);
         this.mediaData = List.copyOf(mediaData);
         this.movieBox = movieBox;
+        this.synchronizedTiming = synchronizedTiming;
     }
 
     static QuickTimeTimedMetadata read(Path source) throws IOException, InterruptedException {
@@ -77,19 +79,38 @@ final class QuickTimeTimedMetadata {
                 throw invalid("Fragmented timed metadata is not qualified.");
             }
             var tracks = readTracks(file, movieChildren, profile, mediaData);
+            var synchronizedTiming = readVideoSynchronization(file, movieChildren, tracks, profile);
             checkCancelled();
             byte[] movieBytes = new byte[Math.toIntExact(movie.length())];
             file.seek(movie.offset());
             file.readFully(movieBytes);
             checkCancelled();
-            return new QuickTimeTimedMetadata(profile, tracks, mediaData, movieBytes);
+            return new QuickTimeTimedMetadata(profile, tracks, mediaData, movieBytes, synchronizedTiming);
         } catch (IsoMediaBoxes.InvalidBox failure) {
             throw profile.ineligible(failure.getMessage(), failure);
         }
     }
 
+    private static Optional<QuickTimeSynchronizedMetadata> readVideoSynchronization(RandomAccessFile file, List<Box> movie,
+                                                                                    Map<Long, MetadataTrack> tracks,
+                                                                                    TimedMetadataProfile profile)
+            throws IOException, InterruptedException {
+        if (profile != TimedMetadataProfile.PIXEL_SLOW_MOTION) {
+            return Optional.empty();
+        }
+        var metadata = tracks.values().iterator().next().samples().synchronizedTiming().orElseThrow();
+        var video = QuickTimeVideoTables.read(file, movie, QuickTimeVideoTables.Profile.PIXEL_MP4)
+                .orElseThrow(() -> QuickTimeSynchronizedMetadata.unsupported("The unedited MP4 video timeline is incomplete."));
+        metadata.requireVideoTiming(video);
+        return Optional.of(metadata);
+    }
+
     TimedMetadataProfile profile() {
         return profile;
+    }
+
+    Optional<QuickTimeSynchronizedMetadata> synchronizedTiming() {
+        return synchronizedTiming;
     }
 
     Map<Long, Long> sampleCounts() {
@@ -147,6 +168,9 @@ final class QuickTimeTimedMetadata {
             long trackId = readTrackId(file, required(trackChildren, type("tkhd")));
             if (trackId == 0 || !trackIds.add(trackId)) {
                 throw invalid("The movie has an absent or duplicate track identifier.");
+            }
+            if (profile == TimedMetadataProfile.PIXEL_SLOW_MOTION && contains(trackChildren, type("tref"))) {
+                throw invalid("The synchronized MP4 profile does not have qualified explicit track references.");
             }
             var metadata = readTimedTrack(file, trackChildren, budget, profile, mediaData);
             if (metadata.isPresent()) {

@@ -286,7 +286,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var format = sourcePicture.picture();
         var presentation = FfmpegSourcePresentation.inspect(source, workDirectory, sourcePicture, treatment);
         var display = presentation.display();
-        var resolvedAudio = FfmpegAudio.resolveForSource(audioMode, presentation.pixelCapture());
+        var resolvedAudio = FfmpegAudio.resolveForSource(audioMode, presentation.pixelAacPacketClock());
         if (display.isPresent() || presentation.timeline().isPresent()) {
             var terminal = presentation.terminal();
             FfmpegQuickTimePresentationMux.encode(source, candidate.toAbsolutePath(), resolvedAudio, ENCODE_TIMEOUT, terminal,

@@ -87,7 +87,7 @@ final class FfmpegAudio {
         }
         Row audio = original.audio().orElseThrow();
         Row output = converted.audio().orElseThrow();
-        boolean pixelCamera = original.camera().hasZeroDurationPixelSamples();
+        boolean pixelCamera = original.camera().requiresPixelTimingProof();
         var mode = resolvedMode(resolveForSource(requested, pixelCamera), audio);
         if (mode != AudioMode.COPY) {
             return compareTranscoded(source, candidate, directory, audio, output, mode,
