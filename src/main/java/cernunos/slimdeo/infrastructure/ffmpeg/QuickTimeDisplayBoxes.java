@@ -25,7 +25,7 @@ final class QuickTimeDisplayBoxes {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var movie = required(boxes(file, 0, file.length()), "moov");
             var video = videoTrack(file, movie);
-            var sample = visualSample(file, video);
+            var sample = visualSample(file, video, "avc1");
             verifyCleanAperture(file, sample, display);
             verifyTrackApertures(file, video, display);
         } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
@@ -35,11 +35,11 @@ final class QuickTimeDisplayBoxes {
         }
     }
 
-    static void verifyRotatedMp4(Path source, QuickTimeDisplay display) throws IOException, InterruptedException {
+    static void verifyRotatedMp4(Path source, QuickTimeDisplay display, String sampleEntry) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var movie = required(boxes(file, 0, file.length()), "moov");
             var video = videoTrack(file, movie);
-            var sample = visualSample(file, video);
+            var sample = visualSample(file, video, sampleEntry);
             if (sample.payloadLength() < VISUAL_SAMPLE_FIELDS) {
                 throw invalid("The rotated MP4 video sample description is truncated.");
             }
@@ -107,7 +107,7 @@ final class QuickTimeDisplayBoxes {
         return video;
     }
 
-    private static Box visualSample(RandomAccessFile file, List<Box> video) throws IOException, InterruptedException {
+    private static Box visualSample(RandomAccessFile file, List<Box> video, String sampleEntry) throws IOException, InterruptedException {
         var media = children(file, required(video, "mdia"));
         var information = children(file, required(media, "minf"));
         var table = children(file, required(information, "stbl"));
@@ -119,7 +119,7 @@ final class QuickTimeDisplayBoxes {
         if (samples.size() != 1) {
             throw invalid("The QuickTime aperture video sample description is incomplete.");
         }
-        return required(samples, "avc1");
+        return required(samples, sampleEntry);
     }
 
     private static void verifyCleanAperture(RandomAccessFile file, Box sample, QuickTimeDisplay display)

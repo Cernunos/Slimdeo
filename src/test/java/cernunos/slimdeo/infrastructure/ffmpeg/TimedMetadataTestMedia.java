@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipFile;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
@@ -31,10 +33,15 @@ final class TimedMetadataTestMedia {
     }
 
     Path source(String resource, String name) throws IOException {
+        Path output = directory.resolve(name);
         try (var fixture = getClass().getResourceAsStream("/media/" + resource)) {
             assertNotNull(fixture);
-            return Files.write(directory.resolve(name), Base64.getMimeDecoder().decode(fixture.readAllBytes()));
+            var decoded = Base64.getMimeDecoder().wrap(fixture);
+            try (var input = resource.endsWith(".gz.b64") ? new GZIPInputStream(decoded) : decoded) {
+                Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING);
+            }
         }
+        return output;
     }
 
     ConvertAv1 converter() {

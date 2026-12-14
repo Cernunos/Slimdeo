@@ -3,6 +3,7 @@
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.FrameSpan;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.PreviousFrame;
@@ -47,6 +48,21 @@ class FfmpegFrameTimingTest {
         var candidate = span("0.036", "0.051");
 
         assertFalse(candidate.matches(source, TOLERANCE));
+    }
+
+    @Test
+    void provesAnInteriorPixelIntervalAgainstTheNextTimestamp() {
+        var source = span("0.597866666667", "0.034277777778");
+        var candidate = span("0.598", "0.033");
+        var nextSource = span("0.632144444445", "0.033333333333");
+        var previous = Optional.of(new PreviousFrame(candidate, source));
+
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE, true));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE));
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.632", "0.033")),
+                nextSource, previous, TOLERANCE, true));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.633", "0.033")),
+                nextSource, previous, TOLERANCE, true));
     }
 
     @Test

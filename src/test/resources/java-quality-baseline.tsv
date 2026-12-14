@@ -10,13 +10,11 @@ COMPLEXITY	19	cernunos.slimdeo.domain.quality.PublicationPolicy#assess(QualityTa
 COMPLEXITY	21	cernunos.slimdeo.exposition.javafx.BatchTable#show(BatchPlan,List<Update>,List<UUID>,Optional<BatchRecipe>,boolean,Optional<ContentDiscovery>,Set<Path>,Set<Path>)
 COMPLEXITY	15	cernunos.slimdeo.exposition.javafx.Messages#conversionResult(Av1ConversionResult,boolean)
 COMPLEXITY	34	cernunos.slimdeo.exposition.javafx.SlimdeoView#refreshActions()
-COMPLEXITY	14	cernunos.slimdeo.infrastructure.ffmpeg.AacDecodedProof#matchingSamples(Path,Path,AudioClock,AudioClock,BigDecimal,BigDecimal)
 COMPLEXITY	22	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte[])
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAudio#compareTranscoded(Path,Path,Path,Row,Row,AudioMode,BigDecimal,BigDecimal,Duration)
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAudio#readSignal(Path,int,int,String,BigDecimal,BigDecimal,boolean)
 COMPLEXITY	19	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#compareFrames(Path,Path,Path,Tracks,Row,boolean,Optional<QuickTimeDisplay>)
 COMPLEXITY	17	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
-COMPLEXITY	24	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio#matches(Path,Path,Path,Row,Row,BigDecimal,BigDecimal,boolean,Duration)
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.SonyNonRealtimeMetadata#captureTags(XMLStreamReader)
 COMPLEXITY	15	cernunos.slimdeo.infrastructure.ffmpeg.VmafScorer#read(Path,VmafMeasurement.Coverage,Optional<Duration>)
 COMPLEXITY	21	cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery#classify(String)
@@ -29,7 +27,6 @@ METHOD_LINES	79	cernunos.slimdeo.exposition.javafx.ObservedSettingsDialog#show(L
 METHOD_LINES	64	cernunos.slimdeo.exposition.javafx.PassageDialog#show(PassageReport,Callable<Comparison>)
 METHOD_LINES	65	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte[])
 METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
-METHOD_LINES	70	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegCopiedAudio#matches(Path,Path,Path,Row,Row,BigDecimal,BigDecimal,boolean,Duration)
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
 TYPE_LINES	449	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_LINES	439	cernunos.slimdeo.exposition.javafx.BatchTable

@@ -5,6 +5,7 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 import java.io.DataInput;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.List;
 
 /** Reads the common QuickTime and ISO BMFF box header within a caller-supplied boundary. */
 final class IsoMediaBoxes {
@@ -19,6 +20,32 @@ final class IsoMediaBoxes {
     static Box header(RandomAccessFile file, long offset, long end) throws IOException {
         file.seek(offset);
         return readHeader(file, offset, end);
+    }
+
+    static Box required(List<Box> boxes, int type) throws InvalidBox {
+        var matches = boxes.stream().filter(box -> box.type() == type).toList();
+        if (matches.size() != 1) {
+            throw invalid("A required QuickTime metadata box is missing or duplicated.");
+        }
+        return matches.getFirst();
+    }
+
+    static long readUint(RandomAccessFile file, Box box, long offset) throws IOException {
+        if (offset < 0 || offset > box.payloadLength() - Integer.BYTES) {
+            throw invalid("A QuickTime metadata field is truncated.");
+        }
+        file.seek(box.payload() + offset);
+        return Integer.toUnsignedLong(file.readInt());
+    }
+
+    static void requireVersionZero(RandomAccessFile file, Box box) throws IOException {
+        if (readUint(file, box, 0) != 0) {
+            throw invalid("A QuickTime timed metadata table has an unsupported version or flags.");
+        }
+    }
+
+    static InvalidBox invalid(String message) {
+        return new InvalidBox(message);
     }
 
     /** Reads a box from an input already positioned at its stated offset. */

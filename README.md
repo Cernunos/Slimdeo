@@ -75,7 +75,9 @@ For a separate or portable state folder, launch the app with `--state-dir=<absol
 
 ## Supported media and quality report
 
-Slimdeo accepts one progressive video track at constant frame rate in qualified MP4, MOV, Matroska and WebM profiles, with at most one audio track. The first archival profiles cover AVI MPEG-4 Part 2 and ASF/WMV2 in SDR 4:2:0 8-bit, including the PCM and WMA 2 combinations in the [qualification matrix](docs/qualification-decouverte-contenu.md#premiers-profils-avi-et-wmv). SVT-AV1 encodes the qualified 8-bit and 10-bit 4:2:0 SDR profiles. libaom encodes 4:2:2 10-bit video as AV1 Professional, preserving the sampling, bit depth and signal range. The full-video measure uses the native bit depth. HDR, variable frame rate, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
+Slimdeo accepts one progressive video track in qualified MP4, MOV, Matroska and WebM profiles, with at most one audio track. Variable frame rate, rotation and timed metadata support depend on the qualified recording profile. [MP4 portrait and timing](docs/qualification-portrait-telephones.md) · [Pixel MP4 metadata](docs/qualification-pixel-mett.md)
+
+The first archival profiles cover AVI MPEG-4 Part 2 and ASF/WMV2 in SDR 4:2:0 8-bit, including the PCM and WMA 2 combinations in the [qualification matrix](docs/qualification-decouverte-contenu.md#premiers-profils-avi-et-wmv). SVT-AV1 encodes the qualified 8-bit and 10-bit 4:2:0 SDR profiles. libaom encodes 4:2:2 10-bit video as AV1 Professional, preserving the sampling, bit depth and signal range. The full-video measure uses the native bit depth. HDR, interlacing, multiple audio tracks, subtitles and chapters need separate qualification.
 
 **Inspect a video** shows declared frame rate, color properties and tracks. For a refused conversion, the row shows the first compatibility check that failed. A supported camera timecode is carried as a video tag in MKV. Slimdeo verifies a ZIP archive containing the original `tmcd` and `rtmd` track data and timestamps. For Sony sources with `rtmd`, it also includes the `nrtm` metadata box if present. The box can contain the camera's embedded LUT. A large ZIP is kept in numbered attachments. Editors can read the original camera file for workflows that require the native track.
 
@@ -83,7 +85,7 @@ Slimdeo accepts one progressive video track at constant frame rate in qualified 
 
 | Audio | Behaviour |
 | --- | --- |
-| **Automatic** | Decode supported AAC tracks to FLAC and copy other tracks when verified. This is the default for new batches. |
+| **Automatic** | Decode supported AAC tracks to FLAC and copy other tracks when verified. On qualified Pixel videos with zero-duration `mett` samples, preserve the verified AAC packets and their timing. This is the default for new batches. |
 | **Copy original track** | Preserve encoded packets, properties and timing when the source track can be remuxed into MKV. |
 | **PCM** | Write uncompressed signed 24-bit mono or stereo audio. |
 | **FLAC** | Write lossless compression of signed 24-bit samples, with known and preserved channel layouts up to 7.1. |

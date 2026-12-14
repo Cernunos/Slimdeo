@@ -3,20 +3,27 @@
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
+import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
+import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVideoTables.Profile;
 
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_DURATION;
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_EDIT;
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS;
 
 /** Video presentation times established from the original QuickTime sample tables. */
-record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, boolean fractionalCadence) {
+record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, boolean fractionalCadence,
+                              OptionalLong declaredStreamDuration) {
     private static final long PORTRAIT_MP4_CLOCK = 90_000;
     private static final long PORTRAIT_MP4_TERMINAL_TRIM_TICKS = 2;
 
@@ -32,15 +39,32 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
 
     static Optional<QuickTimeVideoTimeline> inspect(Path source, QuickTimeDisplay display)
             throws IOException, InterruptedException {
-        if (display == null) {
-            return Optional.empty();
-        }
-        var tables = QuickTimeVideoTables.read(source, display.rotatedMp4());
-        return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow(), display.rotatedMp4());
+        return display == null ? Optional.empty() : inspect(source, displayProfile(display), Optional.empty());
     }
 
-    private static Optional<QuickTimeVideoTimeline> fromTables(QuickTimeVideoTables tables, boolean rotatedMp4)
+    static Optional<QuickTimeVideoTimeline> inspect(Path source, Tracks tracks, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
+        if (tracks.camera().hasZeroDurationPixelSamples()) {
+            var profile = tracks.camera().timedProfile().orElseThrow() == TimedMetadataProfile.PIXEL_MOTION_PHOTO
+                    ? Profile.PIXEL_MOTION_PHOTO : Profile.PIXEL_MP4;
+            return inspect(source, profile, Optional.of(tracks.video()));
+        }
+        return inspect(source, display.orElse(null));
+    }
+
+    private static Profile displayProfile(QuickTimeDisplay display) {
+        return display.rotatedMp4() ? Profile.ROTATED_MP4 : Profile.QUICKTIME;
+    }
+
+    private static Optional<QuickTimeVideoTimeline> inspect(Path source, Profile profile, Optional<Row> video)
+            throws IOException, InterruptedException {
+        var tables = QuickTimeVideoTables.read(source, profile);
+        return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow(), profile, video);
+    }
+
+    private static Optional<QuickTimeVideoTimeline> fromTables(QuickTimeVideoTables tables, Profile profile, Optional<Row> video)
+            throws IOException, InterruptedException {
+        boolean rotatedMp4 = profile == Profile.ROTATED_MP4;
         var frames = decodeOrder(tables, rotatedMp4);
         frames.sort(Comparator.comparingLong(Frame::pts));
         long start = frames.getFirst().pts();
@@ -53,9 +77,26 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
         for (long decodeDuration : tables.durations()) {
             largestDecodeInterval = Math.max(largestDecodeInterval, decodeDuration);
         }
-        var presentation = presentationOrder(frames, largestDecodeInterval, tables);
+        if (finalFrame.duration() == 0) {
+            frames.set(frames.size() - 1, motionPhotoTerminal(tables, finalFrame, largestDecodeInterval, video.orElseThrow()));
+        }
+        var presentation = presentationOrder(frames, largestDecodeInterval, tables, profile.pixel());
+        var streamDuration = profile == Profile.QUICKTIME ? OptionalLong.empty() : OptionalLong.of(end);
         return presentation.map(intervals -> new QuickTimeVideoTimeline(tables.mediaClock(), 0, intervals,
-                tables.fractionalPhase().isPresent()));
+                tables.fractionalPhase().isPresent(), streamDuration));
+    }
+
+    private static Frame motionPhotoTerminal(QuickTimeVideoTables tables, Frame terminal, long largestInterval, Row video)
+            throws IOException {
+        // The raw timeline locates the still at the declared end. The playback cadence supplies
+        // its interval, which must also match the decoded frame during source verification.
+        var rate = FfmpegTimestamps.ratio(video.field("r_frame_rate"), "Motion Photo frame rate");
+        long ticks = BigDecimal.valueOf(tables.mediaClock()).divide(rate, 0, RoundingMode.DOWN).longValueExact();
+        if (tables.mediaClock() != PORTRAIT_MP4_CLOCK || ticks <= 0 || ticks > largestInterval) {
+            throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_DURATION,
+                    "The final Motion Photo still has no qualified playback duration.");
+        }
+        return new Frame(terminal.pts(), ticks, ticks);
     }
 
     private static List<Frame> decodeOrder(QuickTimeVideoTables tables, boolean rotatedMp4)
@@ -114,7 +155,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
     }
 
     private static Optional<List<Frame>> presentationOrder(List<Frame> frames, long maxDecodeInterval,
-                                                            QuickTimeVideoTables tables)
+                                                            QuickTimeVideoTables tables, boolean preserveIntervals)
             throws IOException, InterruptedException {
         var intervals = new ArrayList<Frame>(frames.size());
         long start = frames.getFirst().pts();
@@ -134,7 +175,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
             QuickTimeFractionalCadence.requirePresentation(tables.fractionalPhase().orElseThrow(), intervals);
             return Optional.of(intervals);
         }
-        return maximum - minimum > 1 ? Optional.of(intervals) : Optional.empty();
+        return preserveIntervals || maximum - minimum > 1 ? Optional.of(intervals) : Optional.empty();
     }
 
     private static void verifyInterval(long interval, long maxDecodeInterval) throws IOException {

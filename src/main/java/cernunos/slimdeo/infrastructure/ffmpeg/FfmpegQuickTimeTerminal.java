@@ -8,7 +8,7 @@ import java.math.RoundingMode;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegQuickTimeDisplayMux.Terminal;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegQuickTimePresentationMux.Terminal;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;

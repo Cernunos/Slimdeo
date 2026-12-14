@@ -13,9 +13,9 @@ import java.util.Optional;
 import java.util.UUID;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 
-/** Remuxes an oriented AV1 picture with the verified source audio and optional camera archive. */
-final class FfmpegQuickTimeDisplayMux {
-    private FfmpegQuickTimeDisplayMux() {
+/** Remuxes a presentation-aware AV1 raster with the verified source audio and optional camera archive. */
+final class FfmpegQuickTimePresentationMux {
+    private FfmpegQuickTimePresentationMux() {
     }
 
     @FunctionalInterface

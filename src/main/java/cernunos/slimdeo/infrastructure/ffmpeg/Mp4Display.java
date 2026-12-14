@@ -4,6 +4,7 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
@@ -22,15 +23,17 @@ final class Mp4Display {
 
     static QuickTimeDisplay inspect(Tracks tracks, VideoTreatment treatment) throws UnsupportedSourceException {
         Row video = tracks.video();
-        if (!supportsVideo(video) || treatment.lut().isPresent() || tracks.subtitle().isPresent()
-                || !tracks.camera().tracks().isEmpty() || tracks.audio().filter(Mp4Display::supportsAudio).isEmpty()) {
+        var pixelProfile = tracks.camera().timedProfile().filter(TimedMetadataProfile::isPixel);
+        if (!supportsProfile(tracks, pixelProfile) || treatment.lut().isPresent() || tracks.subtitle().isPresent()
+                || tracks.audio().filter(Mp4Display::supportsAudio).isEmpty()) {
             throw new UnsupportedSourceException(Reason.MP4_DISPLAY_PROFILE,
-                    "The rotated MP4 requires square-pixel limited-range H.264 with BT.709 or undeclared color tags, "
+                    "The rotated MP4 requires a qualified square-pixel video and metadata profile, "
                             + "one AAC LC stereo track at 48 kHz, and original rendering.");
         }
         int width = evenDimension(video.field("width"));
         int height = evenDimension(video.field("height"));
-        return MATRICES.entrySet().stream()
+        var rotations = pixelProfile.isPresent() ? Map.of(-90, CLOCKWISE_MATRIX) : MATRICES;
+        return rotations.entrySet().stream()
                 .map(turn -> new QuickTimeDisplay(width, height, 0, 0, 0, 0, turn.getKey(), turn.getValue(), true))
                 .filter(display -> display.matchesSourceSideData(video))
                 .findFirst()
@@ -38,8 +41,15 @@ final class Mp4Display {
                         "The rotated MP4 requires a single pure quarter-turn or half-turn and no extra video metadata."));
     }
 
-    private static boolean supportsVideo(Row video) {
-        return "h264".equals(video.field("codec_name")) && "avc1".equals(video.field("codec_tag_string"))
+    private static boolean supportsProfile(Tracks tracks, Optional<TimedMetadataProfile> pixelProfile) {
+        Row video = tracks.video();
+        if (pixelProfile.isPresent()) {
+            var dataTags = tracks.camera().tracks().stream().map(row -> row.field("codec_tag_string")).toList();
+            return "1:1".equals(video.field("sample_aspect_ratio"))
+                    && pixelProfile.orElseThrow().matches(video.fields(), tracks.audio().map(Row::fields).orElse(Map.of()), dataTags);
+        }
+        return tracks.camera().tracks().isEmpty()
+                && "h264".equals(video.field("codec_name")) && "avc1".equals(video.field("codec_tag_string"))
                 && "yuv420p".equals(video.field("pix_fmt"))
                 && List.of("1:1", "", "0:1").contains(video.field("sample_aspect_ratio"))
                 && hasSupportedColor(video);

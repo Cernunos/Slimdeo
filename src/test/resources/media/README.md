@@ -57,6 +57,67 @@ done
 | Android | `c7b7e038e54d936b4642c144cf59f72aee85f586759310ec6f6f9d2a5f4c2310` |
 | ISO | `9a9310229a896ee3c4c8b0b03e07bde2427af98aef6ca5a800597cf72f022540` |
 
+## Fixture Pixel HEVC en portrait à deux pistes `mett`
+
+La mire synthétique contient 30 images HEVC Main BT.709 en plage complète, une rotation de −90° et un audio AAC LC stéréo muet à 48 kHz. Les images suivent une horloge de 90 kHz sans liste d’édition, avec un écart de cadence de 1 ms après la douzième image. La seconde piste `mett` contient un seul échantillon de durée nulle. L’archive doit restituer ses octets même lorsque FFprobe ne rapporte aucun paquet pour cette piste. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'testsrc2=size=96x72:rate=25' \
+  -f lavfi -i 'anullsrc=r=48000:cl=stereo,atrim=end_sample=55296' -t 1.20 \
+  -c:v libx265 -preset medium -profile:v main -crf 9 -pix_fmt yuv420p -g 25 -bf 0 \
+  -x265-params 'pools=1:frame-threads=1:log-level=error:scenecut=0:range=full:colorprim=bt709:transfer=bt709:colormatrix=bt709' \
+  -vf 'setsar=1,scale=in_range=tv:out_range=pc,settb=1/90000,setpts=N*3600+90*gte(N\,12)' \
+  -fps_mode passthrough -enc_time_base:v filter -video_track_timescale 90000 \
+  -color_range pc -tag:v hvc1 -c:a aac -profile:a aac_low -b:a 64k -use_editlist 0 \
+  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact pixel-portrait-base.mp4
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+from generate_pixel_mett_corpus import append_metadata
+
+fixture = Path('pixel-portrait.mp4')
+append_metadata(Path('pixel-portrait-base.mp4'), fixture, sequence=4,
+                metadata_first=True, layout='android', portrait=True)
+encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+Path('src/test/resources/media/pixel-portrait.mp4.gz.b64').write_text(
+    '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+Le MP4 décompressé fait 43 896 octets. Son SHA-256 est `1f66991553fcada6c2e6c21505830b89bd168c130497c5d8cafbf8a246e7b806`.
+
+## Fixture Pixel Motion Photo à trois pistes `mett`
+
+La mire synthétique contient 30 images H.264 High BT.709 en plage complète à 25 images/s, une rotation de −90° et deux sinusoïdes sur une piste AAC LC stéréo à 48 kHz. La première durée audio crée un intervalle sans échantillons et les tables vidéo et audio finissent toutes deux par un échantillon de durée brute nulle. L’archive doit conserver les octets des trois échantillons `mett` de durée nulle, dont la piste ponctuelle qui n’apparaît pas dans les rapports de paquets FFprobe. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'smptebars=size=160x128:rate=25,setsar=1,scale=in_range=tv:out_range=pc,setparams=range=full:color_primaries=bt709:color_trc=bt709:colorspace=bt709' \
+  -f lavfi -i 'aevalsrc=0.1*sin(2*PI*440*t)|0.1*sin(2*PI*733*t):s=48000' -t 1.20 \
+  -c:v libx264 -preset medium -profile:v high -crf 6 -pix_fmt yuv420p -g 1 -bf 0 -threads:v 1 \
+  -video_track_timescale 90000 -x264-params 'range=full:colorprim=bt709:transfer=bt709:colormatrix=bt709' \
+  -color_range pc -c:a aac -profile:a aac_low -b:a 64k -use_editlist 0 \
+  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact ls-base.mp4
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+from generate_pixel_mett_corpus import append_motion_photo
+
+fixture = Path('ls-motion-photo.mp4')
+append_motion_photo(Path('ls-base.mp4'), fixture)
+encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+Path('src/test/resources/media/pixel-motion-photo.mp4.gz.b64').write_text(
+    '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+Le MP4 décompressé fait 31 089 octets. Son SHA-256 est `46dc5ef2cd2e9d05bb66a172b43508a442a510b1e6beea0e7b82afa5a69f35e6`.
+
 ## Fixtures MP4 à sous-titres `tx3g`
 
 Les deux mires synthétiques comportent 60 images H.264 progressives à 25 images/s et un audio AAC LC stéréo muet à 48 kHz. La vidéo commence à 120 ms et les cinq sous-titres en français reprennent ces 120 ms dans leurs horodatages MP4. La première mire contient du texte brut et la deuxième ajoute un enregistrement de style gras au premier sous-titre. Les données synthétiques sont distribuées sous AGPL-3.0-only.
