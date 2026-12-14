@@ -26,7 +26,7 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
             throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
         }
         if (!verifyBytes) {
-            return new WorkspaceSource(requested, real, FileIdentity.read(real), Optional.empty());
+            return new WorkspaceSource(requested, real, FileIdentity.readForAnalysis(real), Optional.empty());
         }
         var fingerprint = fingerprint(real);
         return new WorkspaceSource(requested, real, fingerprint.identity(), Optional.of(fingerprint.sha256()));
@@ -36,8 +36,11 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
         checkInterrupted();
         requireLocal(requestedPath);
         try {
-            if (requestedPath.toRealPath().equals(realPath) && FileIdentity.read(realPath).equals(identity)) {
-                return;
+            if (requestedPath.toRealPath().equals(realPath)) {
+                var current = sha256.isPresent() ? FileIdentity.read(realPath) : FileIdentity.readForAnalysis(realPath);
+                if (current.equals(identity)) {
+                    return;
+                }
             }
         } catch (IOException unavailable) {
             throw new ConversionPreflightException(Reason.SOURCE_CHANGED, unavailable);
@@ -102,12 +105,21 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
 
     record FileIdentity(Object fileKey, FileTime creationTime, FileTime lastModifiedTime, long size) {
         static FileIdentity read(Path file) throws IOException {
+            return read(file, false);
+        }
+
+        static FileIdentity readForAnalysis(Path file) throws IOException {
+            return read(file, true);
+        }
+
+        private static FileIdentity read(Path file, boolean analysis) throws IOException {
             var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attributes.isRegularFile() && WindowsCloudFiles.status(file) != WindowsCloudFiles.Status.LOCAL_CLOUD_FILE) {
                 throw new IOException("The source must be a regular file");
             }
-            return new FileIdentity(attributes.fileKey(), attributes.creationTime(), attributes.lastModifiedTime(),
-                    attributes.size());
+            var nativeId = analysis ? WindowsFileIdentity.read(file) : null;
+            Object fileKey = nativeId == null ? attributes.fileKey() : nativeId;
+            return new FileIdentity(fileKey, attributes.creationTime(), attributes.lastModifiedTime(), attributes.size());
         }
     }
 }
