@@ -38,6 +38,12 @@ public interface Av1Encoder {
         return prepareSamples(source, sourceDuration, workDirectory);
     }
 
+    /** Opens the normal excerpt references under the supported limits for indicative analysis. */
+    default PreparedSamples prepareBoundedSamples(Path source, Duration sourceDuration, Path workDirectory,
+                                                  VideoTreatment treatment) throws IOException, InterruptedException {
+        throw new AnalysisBudgetExceededException("The selected encoder cannot bound excerpt preparation.");
+    }
+
     default OptionalInt preset() {
         return OptionalInt.empty();
     }
@@ -49,6 +55,10 @@ public interface Av1Encoder {
     /** Identifies the selected native encoder configuration independently of the CRF. */
     default Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
         return new Recipe(preset(source, workDirectory), Optional.empty());
+    }
+
+    default Recipe recipeForBoundedAnalysis(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return recipe(source, workDirectory);
     }
 
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;

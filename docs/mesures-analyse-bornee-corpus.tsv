@@ -1,0 +1,4 @@
+id	path	audio_mode	duration_s	dimensions	fps	video_frames	file_bytes	video_packet_bytes	allocated_bytes	sha256	integral_check
+r03-muet	r03-muet.mp4	AUTO	180	640x360	10	1800	30700825	30692129	30703616	ab96776f53cd5534bf11ea85fc57996092a28affefce3e40a608cce05f8604f4	yes
+r10-aac	r10-aac.mp4	COPY	600	960x540	15	9000	281669231	271600368	281669632	79d587e03e90910c7e1a443de053d311d367f00a4e7bdd9f90e178cddd67ca2c	yes
+r30-muet	r30-muet.mp4	AUTO	1800	1280x720	20	36000	1365533739	1365372208	1365536768	d38f11d7b8fdbcf8a822ff04ebf86c7a85b172cd58030db2f21e5132a5522f97	on divergence

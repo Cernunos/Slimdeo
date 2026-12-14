@@ -22,6 +22,7 @@ import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.conversion.AnalysisBudgetExceededException;
 import cernunos.slimdeo.application.conversion.Av1Analysis;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ChromaReport;
@@ -296,6 +297,31 @@ class MessagesTest {
             assertTrue(description.contains("Estimated video size excluding audio  1 KiB"));
             assertTrue(description.contains("VMAF score on excerpts  96.1 points"));
         }
+    }
+
+    @Test
+    void presentsBudgetLimitedAnalysisAlongsideMeasuredResultsAndRefusals() {
+        var partial = new Estimate(0, 95, Optional.empty(),
+                Optional.of(new AnalysisBudgetExceededException("Synthetic budget limit")));
+        var measured = new Av1Analysis(26, new BigDecimal("96.1"), OptionalLong.of(1024), 8000, true,
+                List.of(), new MkvSizeEstimate.Range(1280, 1536, 2048), Optional.empty(), true);
+        var bounded = new Estimate(1, 95, Optional.of(measured), Optional.empty());
+        var refused = new Estimate(2, 95, Optional.empty(),
+                Optional.of(UnsupportedSourceException.forPixelFormat("yuv444p")));
+        var messages = new Messages(Locale.FRENCH);
+
+        assertEquals("Analyse partielle\nIndisponible", messages.analysisCell(partial));
+        String partialDetail = messages.analysisDetails(partial);
+        assertTrue(partialDetail.contains(messages.text("analysis.budget")));
+        assertTrue(partialDetail.contains(messages.text("analysis.unmeasured")));
+        assertTrue(partialDetail.contains(messages.text("analysis.boundedScope")));
+        assertFalse(partialDetail.contains("Synthetic budget limit"));
+        assertTrue(messages.analysisDetails(bounded).startsWith(messages.text("analysis.boundedScope")));
+        assertTrue(messages.analysisDetails(bounded).contains("96,1 points"));
+        String summary = messages.analysisSummary(List.of(partial, bounded, refused));
+        assertTrue(summary.contains(messages.format("analysis.count.PARTIAL", 1)));
+        assertTrue(summary.contains(messages.format("analysis.count.UNSUPPORTED", 1)));
+        assertTrue(summary.contains(messages.format("analysis.mkv.summary", "1,25 Kio à 2 Kio", 1, 3)));
     }
 
     @Test

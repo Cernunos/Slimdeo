@@ -26,11 +26,15 @@ public record FfmpegPictureFormat(String pixels, String range, String chromaLoca
     }
 
     static Source readSource(Path source, Path directory) throws IOException, InterruptedException {
+        return readSource(source, directory, Duration.ofMinutes(2));
+    }
+
+    static Source readSource(Path source, Path directory, Duration timeout) throws IOException, InterruptedException {
         String metadata = MediaCommands.run(directory, List.of(
                 "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-select_streams", "V:0", "-show_entries", "stream=pix_fmt,color_range,chroma_location,width,height,time_base:format=format_name"
                         + ":stream_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS,
-                "-of", "xml", "-i", source.toAbsolutePath().toString()), Duration.ofMinutes(2));
+                "-of", "xml", "-i", source.toAbsolutePath().toString()), timeout);
         try (var rows = new ProbeRows(metadata, "stream", "format")) {
             Row video = null;
             String container = "";

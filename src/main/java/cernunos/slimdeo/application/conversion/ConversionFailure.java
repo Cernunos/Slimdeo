@@ -88,6 +88,10 @@ public final class ConversionFailure extends IOException {
         return new ConversionFailure(step, known.orElse(Reason.PROCESSING), failure);
     }
 
+    public static boolean isTimeout(IOException failure) {
+        return operationReason(failure).filter(reason -> reason == Reason.TIMEOUT).isPresent();
+    }
+
     private static Optional<Reason> operationReason(IOException failure) {
         if (failure instanceof OperationFailure known) {
             return Optional.of(known.reason);

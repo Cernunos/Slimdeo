@@ -45,7 +45,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final Set<String> SDR_TRANSFERS = Set.of("", "bt709", "gamma22", "gamma28", "smpte170m",
             "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
     private static final Set<String> LOG_TRANSFERS = Set.of("log", "log100", "log316", "log_sqrt");
-    private static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
+    static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
             + PICTURE_FIELDS + ":frame_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS;
     public static boolean supportsSourceTransfer(String transfer) {
         return SDR_TRANSFERS.contains(transfer) || LOG_TRANSFERS.contains(transfer);
@@ -91,7 +91,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     @Override
     public PreparedSource prepareAnalysis(Path source, Path workDirectory, AudioMode audioMode, VideoTreatment treatment)
             throws IOException, InterruptedException {
-        return prepareSource(source, workDirectory, audioMode, true, treatment);
+        return FfmpegBoundedH264Analysis.prepare(source, workDirectory, audioMode, treatment, this);
     }
 
     private static SourceInspection inspectSource(Path source, Path workDirectory, AudioMode requestedAudio,
@@ -107,8 +107,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         return new SourceInspection(tracks, frameReport, timing.duration(), timing.frames(), subtitles, display, timing.quickTimeTimeline());
     }
 
-    private static void requireSourceStreams(Tracks tracks, Path workDirectory, AudioMode requestedAudio,
-                                             VideoTreatment treatment) throws IOException, InterruptedException {
+    static void requireSourceStreams(Tracks tracks, Path workDirectory, AudioMode requestedAudio,
+                                    VideoTreatment treatment) throws IOException, InterruptedException {
         Row video = tracks.video();
         FfmpegAv1Encoder.requireAvailable(FfmpegPictureFormat.from(video).requireSupported(), workDirectory);
         boolean lutApplied = treatment.lut().isPresent();

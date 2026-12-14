@@ -16,8 +16,13 @@ import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.VideoContentProbe;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Encoder;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier;
 import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 
@@ -55,7 +60,7 @@ class WindowsCloudFilesTest {
     @Test
     @EnabledOnOs(value = OS.WINDOWS, architectures = {"amd64", "x86_64"})
     void guardsEverySourceEntryPointWithAWindowsOfflineAttribute(@TempDir Path directory) throws Exception {
-        Path source = Files.writeString(directory.resolve("vidéo à télécharger.mkv"), "source");
+        Path source = Files.writeString(directory.resolve("vidéo à télécharger.mp4"), "source");
         Path destination = directory.resolve("sortie.mkv");
         var files = new LocalBatchFiles();
         var workspace = new LocalConversionWorkspace();
@@ -73,8 +78,11 @@ class WindowsCloudFilesTest {
                     new FfprobeDiscovery().probe(source));
             assertEquals(VideoInspectionException.Reason.SOURCE_DOWNLOAD_REQUIRED,
                     assertThrows(VideoInspectionException.class, () -> new Ffprobe().inspect(source)).reason());
+            var status = new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
+            var converter = new ConvertAv1(new FfmpegAv1Encoder(), new FfmpegAv1Verifier(), workspace, () -> status);
             assertEquals(ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED,
-                    assertThrows(ConversionPreflightException.class, () -> workspace.openAnalysis(source)).reason());
+                    assertThrows(ConversionPreflightException.class,
+                            () -> converter.analyze(source, original.sizeBytes(), 95, AudioMode.AUTO, status)).reason());
             assertEquals(ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED,
                     assertThrows(ConversionPreflightException.class, () -> workspace.open(source, destination)).reason());
             assertTrue(files.sourceFingerprint(source, original).isEmpty());

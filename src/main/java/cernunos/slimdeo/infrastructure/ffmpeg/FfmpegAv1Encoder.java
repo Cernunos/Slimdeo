@@ -56,13 +56,26 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     @Override
     public PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory, VideoTreatment treatment)
             throws IOException, InterruptedException {
+        return prepareSamples(source, sourceDuration, workDirectory, treatment, Optional.empty());
+    }
+
+    @Override
+    public PreparedSamples prepareBoundedSamples(Path source, Duration sourceDuration, Path workDirectory,
+                                                  VideoTreatment treatment) throws IOException, InterruptedException {
+        return prepareSamples(source, sourceDuration, workDirectory, treatment, Optional.of(new BoundedSampleBudget()));
+    }
+
+    private static PreparedSamples prepareSamples(Path source, Duration sourceDuration, Path workDirectory,
+                                                    VideoTreatment treatment, Optional<BoundedSampleBudget> budget)
+            throws IOException, InterruptedException {
         long sourceMillis = sourceDuration.toMillis();
         if (sourceMillis <= 0) {
             throw new IOException("A positive source duration is required for sampling");
         }
         long sampleMillis = Math.min(SAMPLE_MILLIS, sourceMillis);
         long lastStart = sourceMillis - sampleMillis;
-        var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
+        var sourcePicture = budget.isPresent() ? BoundedSampleBudget.readSource(source, workDirectory)
+                : FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
         boolean preserveQuickTimeClock = quickTimeTimeline(source, display).isPresent();
@@ -76,12 +89,13 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), preserveQuickTimeClock);
+                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), preserveQuickTimeClock,
+                        budget);
                 references.add(reference);
             }
             var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
             return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat,
-                    display, preserveQuickTimeClock);
+                    display, preserveQuickTimeClock, budget);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -104,7 +118,16 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
-        var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
+        return recipe(source, workDirectory, FfmpegPictureFormat.readSource(source, workDirectory));
+    }
+
+    @Override
+    public Recipe recipeForBoundedAnalysis(Path source, Path workDirectory) throws IOException, InterruptedException {
+        return recipe(source, workDirectory, BoundedSampleBudget.readSource(source, workDirectory));
+    }
+
+    private Recipe recipe(Path source, Path workDirectory, FfmpegPictureFormat.Source sourcePicture)
+            throws IOException, InterruptedException {
         var format = sourcePicture.picture();
         // Change the recipe version when its encoding options or picture preparation change.
         if (format.isTenBit422()) {
@@ -139,7 +162,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format,
-                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean preserveQuickTimeClock)
+                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean preserveQuickTimeClock,
+                                         Optional<BoundedSampleBudget> budget)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
@@ -155,12 +179,17 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
         addPictureOptions(command, format, lut);
         command.addAll(List.of("-f", "matroska", reference.toAbsolutePath().toString()));
-        MediaCommands.run(lut.map(FfmpegLut::directory).orElseGet(reference::getParent), command, SAMPLE_TIMEOUT);
+        if (budget.isPresent()) {
+            budget.orElseThrow().extract(source, reference, start, length, command);
+        } else {
+            MediaCommands.run(lut.map(FfmpegLut::directory).orElseGet(reference::getParent), command, SAMPLE_TIMEOUT);
+        }
     }
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
                                       long sampleMillis, FfmpegPictureFormat format,
-                                      Optional<QuickTimeDisplay> display, boolean preserveQuickTimeClock) implements PreparedSamples {
+                                      Optional<QuickTimeDisplay> display, boolean preserveQuickTimeClock,
+                                      Optional<BoundedSampleBudget> budget) implements PreparedSamples {
         @Override
         public Sample measure(int crf) throws IOException, InterruptedException {
             Path workDirectory = directory.path().getParent();
@@ -170,9 +199,9 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal weightedScore = BigDecimal.ZERO;
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
-                    encode(reference, candidate, crf, AudioMode.COPY, SAMPLE_TIMEOUT, format, Optional.empty(), false,
+                    encode(reference, candidate, crf, AudioMode.COPY, timeout(), format, Optional.empty(), false,
                             preserveQuickTimeClock, null);
-                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), SAMPLE_TIMEOUT, format, display);
+                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), timeout(), format, display);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
                             .multiply(BigDecimal.valueOf(report.frameCount())));
@@ -192,7 +221,13 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                         ? Optional.empty()
                         : Optional.of(new VideoMkvSample(encodedBytes.longValueExact(), frameCount, references.size()));
                 return new Sample(score, measurement, estimatedBytes, videoMkvSample);
+            } catch (IOException failure) {
+                throw budget.isPresent() ? budget.orElseThrow().classify(failure) : failure;
             }
+        }
+
+        private Duration timeout() throws IOException {
+            return budget.isPresent() ? budget.orElseThrow().remaining() : SAMPLE_TIMEOUT;
         }
 
         @Override
