@@ -561,6 +561,18 @@ class MessagesTest {
     }
 
     @Test
+    void distinguishesRotatedMp4ProfileAndGeometryFromUnqualifiedFrameMetadata() {
+        var french = new Messages(Locale.FRENCH);
+        var profile = new UnsupportedSourceException(UnsupportedSourceException.Reason.MP4_DISPLAY_PROFILE, null);
+        var matrix = new UnsupportedSourceException(UnsupportedSourceException.Reason.MP4_DISPLAY_MATRIX, null);
+        var frames = new UnsupportedSourceException(UnsupportedSourceException.Reason.UNSUPPORTED_VIDEO_FRAME_METADATA, null);
+
+        assertTrue(french.conversionError(profile).contains("colorimétrie BT.709 ou non déclarée"));
+        assertTrue(french.conversionError(matrix).contains("rotation ou du recadrage de ce MP4"));
+        assertTrue(french.conversionError(frames).contains("Certaines images"));
+    }
+
+    @Test
     void reportsTheTrackInventoryAndDeclaredColorInTheInspector() {
         var details = new VideoInfo.Details("High", Optional.of(BigDecimal.valueOf(50)), "progressive", "", "bt709",
                 "", "tv", List.of(), List.of(new VideoInfo.Track("data", "", "tmcd", OptionalInt.empty(),

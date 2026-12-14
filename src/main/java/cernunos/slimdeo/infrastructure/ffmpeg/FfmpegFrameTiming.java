@@ -82,13 +82,13 @@ final class FfmpegFrameTiming {
             throw mismatch("The decoded QuickTime frame clock disagrees with the source track timescale.");
         }
         boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(tracks);
-        boolean portraitMp4 = display.filter(QuickTimeDisplay::portraitMp4).isPresent();
+        boolean rotatedMp4 = display.filter(QuickTimeDisplay::rotatedMp4).isPresent();
         var expected = timeline.frames();
         var terminal = expected.getLast();
         try (var frames = new ProbeRows(report, "frame")) {
             Row observed = firstFrame(frames, tracks);
             for (var planned : expected) {
-                requireQuickTimeFrame(observed, planned, timeline.origin(), portraitMp4 && planned.pts() == terminal.pts());
+                requireQuickTimeFrame(observed, planned, timeline.origin(), rotatedMp4 && planned.pts() == terminal.pts());
                 requirePicture(observed, video, implicitLimitedRange, display);
                 observed = frames.next();
             }
@@ -98,7 +98,7 @@ final class FfmpegFrameTiming {
         }
         BigDecimal clock = timeBase(video);
         long endTicks = terminal.pts() + terminal.duration();
-        if (portraitMp4 && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
+        if (rotatedMp4 && (video.number("duration_ts") != endTicks || video.number("nb_frames") != expected.size())) {
             throw mismatch("The rotated MP4 decoder reports a different duration or frame count than its sample table.");
         }
         var end = time(endTicks, clock);

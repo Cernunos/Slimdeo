@@ -23,7 +23,9 @@ final class FfmpegPictureChecks {
         }
         boolean recognized = display.map(value -> value.allowsSourceFrame(frame)).orElseGet(() -> onlyIdentification(frame));
         if (!recognized) {
-            throw new UnsupportedSourceException(display.isPresent() ? Reason.QUICKTIME_DISPLAY_MATRIX : Reason.UNSUPPORTED_VIDEO_METADATA,
+            var reason = display.map(value -> value.rotatedMp4() ? Reason.MP4_DISPLAY_MATRIX : Reason.QUICKTIME_DISPLAY_MATRIX)
+                    .orElse(Reason.UNSUPPORTED_VIDEO_FRAME_METADATA);
+            throw new UnsupportedSourceException(reason,
                     "The input frames have additional video signal metadata outside the qualified profile.");
         }
     }

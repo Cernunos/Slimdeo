@@ -120,6 +120,38 @@ class LocalBatchStoreTest {
         assertEquals(legacy.rows().getFirst(), BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"UNSUPPORTED_SOURCE_MP4_DISPLAY_PROFILE", "UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX",
+            "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_FRAME_METADATA"})
+    void persistsSpecificVideoMetadataRefusalsWithTheLegacyFallback(String issue) throws IOException {
+        String legacyIssue = "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_METADATA";
+        var previous = batch();
+        var rejected = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(issue));
+        var batch = new StoredBatch(previous.id(), previous.targetVmaf(), previous.plan(),
+                List.of(rejected, emptyRow(Phase.BLOCKED)));
+        var snapshot = new BatchStateCodec.Snapshot(UUID.randomUUID(), batch);
+        var data = BatchStateCodec.encodeSnapshot(snapshot);
+        var rowId = batch.rowIds().getFirst();
+        var overlay = BatchStateCodec.encodeRow(batch.id(), 0, rowId, rejected);
+
+        assertEquals(legacyIssue, data.getProperty("0.row.issue"));
+        assertEquals(legacyIssue, overlay.getProperty("row.issue"));
+        assertEquals(snapshot, BatchStateCodec.decodeSnapshot(data));
+        assertEquals(rejected, BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+
+        data.remove("0.row.issue.videoMetadataReason");
+        overlay.remove("row.issue.videoMetadataReason");
+        var legacy = BatchStateCodec.decodeSnapshot(data).batch().rows().getFirst();
+        assertEquals(Optional.of(legacyIssue), legacy.issue());
+        assertEquals(legacy, BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+
+        overlay.setProperty("row.issue.videoMetadataReason", "UNSUPPORTED_SOURCE_TIMECODE_TRACK");
+        assertThrows(IOException.class, () -> BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+        overlay.setProperty("row.issue.videoMetadataReason", issue);
+        overlay.setProperty("row.issue", "UNSUPPORTED_SOURCE_TIMECODE_TRACK");
+        assertThrows(IOException.class, () -> BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+    }
+
     @Test
     void savesAConfiguredOrderWithoutReassigningTheRecipeOrAnExistingResult() throws IOException {
         var old = batch();

@@ -643,7 +643,8 @@ class DurableAv1BatchTest {
 
     @ParameterizedTest
     @CsvSource({"TIMECODE_TRACK,,", "UNSUPPORTED_PIXEL_FORMAT,,", "UNSUPPORTED_PIXEL_FORMAT,yuvj420p,",
-            "ADDITIONAL_TRACK,,", "ADDITIONAL_TRACK,,'raw '"})
+            "ADDITIONAL_TRACK,,", "ADDITIONAL_TRACK,,'raw '", "UNSUPPORTED_VIDEO_METADATA,,",
+            "MP4_DISPLAY_PROFILE,,", "MP4_DISPLAY_MATRIX,,", "UNSUPPORTED_VIDEO_FRAME_METADATA,,"})
     void restoresTheSpecificSourceRefusalAfterReopeningTheLot(UnsupportedSourceException.Reason reason,
                                                              String pixelFormat, String trackTag) throws Exception {
         var fixture = new Fixture();

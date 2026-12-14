@@ -62,6 +62,16 @@ class QuickTimeDisplayTest {
         assertTrue(QuickTimeDisplay.inspectTrack(tracks(source, AAC, List.of()), VideoTreatment.PRESERVE).isEmpty());
     }
 
+    @Test
+    void distinguishesFrameMetadataFromTrackDisplayMetadata() {
+        var source = row("stream", VIDEO, List.of());
+        var frame = row("frame", VIDEO, List.of(Map.of("side_data_type", "Display orientation")));
+
+        var refusal = assertThrows(UnsupportedSourceException.class,
+                () -> FfmpegPictureChecks.requireSourceFrame(frame, source, true, Optional.empty()));
+        assertEquals(Reason.UNSUPPORTED_VIDEO_FRAME_METADATA, refusal.reason());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"crop_top", "crop_bottom", "crop_left", "crop_right"})
     void refusesAnUnknownOrDifferentMargin(String field) {

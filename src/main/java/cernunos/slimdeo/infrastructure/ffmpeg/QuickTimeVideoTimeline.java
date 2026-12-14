@@ -35,19 +35,19 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
         if (display == null) {
             return Optional.empty();
         }
-        var tables = QuickTimeVideoTables.read(source, display.portraitMp4());
-        return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow(), display.portraitMp4());
+        var tables = QuickTimeVideoTables.read(source, display.rotatedMp4());
+        return tables.isEmpty() ? Optional.empty() : fromTables(tables.orElseThrow(), display.rotatedMp4());
     }
 
-    private static Optional<QuickTimeVideoTimeline> fromTables(QuickTimeVideoTables tables, boolean portraitMp4)
+    private static Optional<QuickTimeVideoTimeline> fromTables(QuickTimeVideoTables tables, boolean rotatedMp4)
             throws IOException, InterruptedException {
-        var frames = decodeOrder(tables, portraitMp4);
+        var frames = decodeOrder(tables, rotatedMp4);
         frames.sort(Comparator.comparingLong(Frame::pts));
         long start = frames.getFirst().pts();
         var finalFrame = frames.getLast();
         long end = finalFrame.pts() + finalFrame.duration();
         verifyComposition(tables, start, end);
-        verifyEdit(tables, start, end, portraitMp4);
+        verifyEdit(tables, start, end, rotatedMp4);
 
         long largestDecodeInterval = 0;
         for (long decodeDuration : tables.durations()) {
@@ -58,7 +58,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
                 tables.fractionalPhase().isPresent()));
     }
 
-    private static List<Frame> decodeOrder(QuickTimeVideoTables tables, boolean portraitMp4)
+    private static List<Frame> decodeOrder(QuickTimeVideoTables tables, boolean rotatedMp4)
             throws IOException, InterruptedException {
         var frames = new ArrayList<Frame>(tables.durations().length);
         long dts = 0;
@@ -68,16 +68,16 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
             frames.add(new Frame(dts + tables.offsets()[i], delta, delta));
             dts += delta;
         }
-        if (!matchesDuration(dts, tables, portraitMp4)) {
-            reconcileTerminalDuration(frames, dts - tables.mediaDuration(), tables, portraitMp4);
+        if (!matchesDuration(dts, tables, rotatedMp4)) {
+            reconcileTerminalDuration(frames, dts - tables.mediaDuration(), tables, rotatedMp4);
         }
         return frames;
     }
 
     private static void reconcileTerminalDuration(List<Frame> frames, long trim, QuickTimeVideoTables tables,
-                                                  boolean portraitMp4) throws UnsupportedSourceException {
+                                                  boolean rotatedMp4) throws UnsupportedSourceException {
         var terminal = frames.getLast();
-        if (!portraitMp4 || tables.mediaClock() != PORTRAIT_MP4_CLOCK || trim <= 0
+        if (!rotatedMp4 || tables.mediaClock() != PORTRAIT_MP4_CLOCK || trim <= 0
                 || trim > PORTRAIT_MP4_TERMINAL_TRIM_TICKS || trim >= terminal.duration()) {
             throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_DURATION,
                     "The video decode intervals do not account for the declared media duration.");
@@ -88,12 +88,12 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
         frames.set(frames.size() - 1, new Frame(terminal.pts(), effectiveDuration, terminal.expectedDecodeDuration()));
     }
 
-    private static boolean matchesDuration(long summed, QuickTimeVideoTables tables, boolean portraitMp4) {
+    private static boolean matchesDuration(long summed, QuickTimeVideoTables tables, boolean rotatedMp4) {
         long declared = tables.mediaDuration();
         // The qualified 90 kHz MP4 clock can declare one extra tick in mdhd. The actual interval
         // still comes from every stts sample and is independently compared with the decoder.
         return summed == declared
-                || (portraitMp4 && tables.mediaClock() == PORTRAIT_MP4_CLOCK && summed == declared - 1);
+                || (rotatedMp4 && tables.mediaClock() == PORTRAIT_MP4_CLOCK && summed == declared - 1);
     }
 
     private static void verifyComposition(QuickTimeVideoTables tables, long start, long end) throws IOException {
@@ -148,10 +148,10 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
         }
     }
 
-    private static void verifyEdit(QuickTimeVideoTables tables, long start, long end, boolean portraitMp4)
+    private static void verifyEdit(QuickTimeVideoTables tables, long start, long end, boolean rotatedMp4)
             throws UnsupportedSourceException {
         if (tables.edit().isEmpty()) {
-            if (start != 0 || !matchesDuration(end, tables, portraitMp4)) {
+            if (start != 0 || !matchesDuration(end, tables, rotatedMp4)) {
                 throw new UnsupportedSourceException(QUICKTIME_VIDEO_TIMELINE_EDIT,
                         "The unedited video does not cover its declared media duration from time zero.");
             }

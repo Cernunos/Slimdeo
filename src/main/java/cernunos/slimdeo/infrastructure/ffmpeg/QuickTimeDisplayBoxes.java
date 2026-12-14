@@ -35,7 +35,7 @@ final class QuickTimeDisplayBoxes {
         }
     }
 
-    static void verifyPortraitMp4(Path source, QuickTimeDisplay display) throws IOException, InterruptedException {
+    static void verifyRotatedMp4(Path source, QuickTimeDisplay display) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var movie = required(boxes(file, 0, file.length()), "moov");
             var video = videoTrack(file, movie);
@@ -49,8 +49,8 @@ final class QuickTimeDisplayBoxes {
             }
             verifyTrackMatrix(file, required(video, "tkhd"), display);
             verifyMovieMatrix(file, required(children(file, movie), "mvhd"));
-        } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
-            var refusal = invalid("The rotated MP4 geometry box is truncated or invalid.");
+        } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException failure) {
+            var refusal = new UnsupportedSourceException(Reason.MP4_DISPLAY_MATRIX, failure.getMessage());
             refusal.initCause(failure);
             throw refusal;
         }
@@ -60,7 +60,7 @@ final class QuickTimeDisplayBoxes {
         int matrixOffset = matrixOffset(file, header, 40, 52);
         for (int index = 0; index < display.matrix().size(); index++) {
             if (readInt(file, header, matrixOffset + index * 4) != display.matrix().get(index)) {
-                throw invalid("The rotated MP4 track matrix differs from the qualified quarter-turn.");
+                throw invalid("The rotated MP4 track matrix differs from the qualified rotation.");
             }
         }
         int width = readInt(file, header, matrixOffset + 36);
