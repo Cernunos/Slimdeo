@@ -89,13 +89,13 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             var references = new ArrayList<Path>(sampleStarts.size());
             for (long start : sampleStarts) {
                 Path reference = directory.path().resolve("reference-" + start + ".mkv");
-                extractReference(source, reference, start, sampleMillis, format, lut, display.isPresent(), preserveQuickTimeClock,
+                extractReference(source, reference, start, sampleMillis, format, lut, display, preserveQuickTimeClock,
                         budget);
                 references.add(reference);
             }
             var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
             return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat,
-                    display, preserveQuickTimeClock, budget);
+                    preserveQuickTimeClock, budget);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -138,7 +138,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         boolean hasQuickTimeDisplay = QuickTimeDisplay.hasDisplayData(video);
         String id = "svt-av1-420-lp" + format.encodingParallelism()
                 + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "")
-                + (hasQuickTimeDisplay ? "-quicktime-display-v2" : "-v1");
+                + (hasQuickTimeDisplay ? "-encoded-presentation-v1" : "-v1");
         if (hasQuickTimeDisplay && "1/600".equals(video.field("time_base"))) {
             var display = QuickTimeDisplay.inspectSource(source, workDirectory, video, VideoTreatment.PRESERVE);
             if (quickTimeTimeline(source, display).filter(QuickTimeVideoTimeline::fractionalCadence).isPresent()) {
@@ -162,22 +162,26 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void extractReference(Path source, Path reference, long start, long length, FfmpegPictureFormat format,
-                                         Optional<FfmpegLut> lut, boolean keepRaster, boolean preserveQuickTimeClock,
+                                         Optional<FfmpegLut> lut, Optional<QuickTimeDisplay> display, boolean preserveQuickTimeClock,
                                          Optional<BoundedSampleBudget> budget)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
                 "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
                 "-ss", seconds(start), "-noautorotate"));
-        if (keepRaster) {
-            command.addAll(List.of("-apply_cropping", "codec"));
+        if (display.isPresent()) {
+            addPresentationInputOptions(command);
         }
         command.addAll(List.of("-i", source.toAbsolutePath().toString(), "-t", seconds(length), "-map", "0:V:0", "-map_chapters", "-1",
                 "-c:v", "ffv1", "-fps_mode", "passthrough"));
         if (preserveQuickTimeClock) {
             command.addAll(List.of("-enc_time_base:v", "demux"));
         }
-        addPictureOptions(command, format, lut);
+        if (display.isPresent()) {
+            addPresentationPictureOptions(command, format, display.orElseThrow());
+        } else {
+            addPictureOptions(command, format, lut);
+        }
         command.addAll(List.of("-f", "matroska", reference.toAbsolutePath().toString()));
         if (budget.isPresent()) {
             budget.orElseThrow().extract(source, reference, start, length, command);
@@ -188,7 +192,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
                                       long sampleMillis, FfmpegPictureFormat format,
-                                      Optional<QuickTimeDisplay> display, boolean preserveQuickTimeClock,
+                                      boolean preserveQuickTimeClock,
                                       Optional<BoundedSampleBudget> budget) implements PreparedSamples {
         @Override
         public Sample measure(int crf) throws IOException, InterruptedException {
@@ -201,7 +205,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 for (Path reference : references) {
                     encode(reference, candidate, crf, AudioMode.COPY, timeout(), format, Optional.empty(), false,
                             preserveQuickTimeClock, null);
-                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), timeout(), format, display);
+                    var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), timeout(), format);
                     frameCount += report.frameCount();
                     weightedScore = weightedScore.add(report.measurement().score()
                             .multiply(BigDecimal.valueOf(report.frameCount())));
@@ -276,8 +280,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var display = QuickTimeDisplay.inspectSource(source, workDirectory, sourcePicture.video(), treatment);
         if (display.isPresent()) {
             var terminal = quickTimeTimeline(source, display).map(FfmpegAv1Encoder::terminal);
-            FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), display.orElseThrow(), audioMode, ENCODE_TIMEOUT, terminal,
-                    intermediate -> encodeRaster(source, intermediate, crf, format, encodedFrames));
+            FfmpegQuickTimeDisplayMux.encode(source, candidate.toAbsolutePath(), audioMode, ENCODE_TIMEOUT, terminal,
+                    intermediate -> encodePresentation(source, intermediate, crf, format, display.orElseThrow(), encodedFrames));
             return;
         }
         var lut = FfmpegLut.prepare(treatment, workDirectory);
@@ -298,18 +302,32 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         return new FfmpegQuickTimeDisplayMux.Terminal(offset, duration, timeline.frames().size());
     }
 
-    private static void encodeRaster(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
-                                     LongConsumer encodedFrames) throws IOException, InterruptedException {
+    private static void encodePresentation(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
+                                           QuickTimeDisplay display, LongConsumer encodedFrames)
+            throws IOException, InterruptedException {
         requireCrf(crf);
         var command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
                 "-copyts", "-start_at_zero", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-apply_cropping", "codec", "-noautorotate", "-i", source.toAbsolutePath().toString(),
+                "-noautorotate"));
+        addPresentationInputOptions(command);
+        command.addAll(List.of("-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-an", "-map_chapters", "-1", "-map_metadata", "-1", "-fps_mode", "passthrough",
                 "-enc_time_base:v", "demux"));
         addEncodingOptions(command, format, crf);
-        addPictureOptions(command, format, Optional.empty());
+        addPresentationPictureOptions(command, format, display);
         command.addAll(List.of("-f", "mp4", intermediate.toString()));
         runEncoder(intermediate.getParent(), command, ENCODE_TIMEOUT, encodedFrames);
+    }
+
+    private static void addPresentationInputOptions(List<String> command) {
+        // The qualified filter applies the container geometry. Start from the source raster and clear its inherited matrix.
+        command.addAll(List.of("-apply_cropping", "codec", "-display_rotation:v:0", "0"));
+    }
+
+    private static void addPresentationPictureOptions(List<String> command, FfmpegPictureFormat format, QuickTimeDisplay display) {
+        String normalization = format.normalizationFilter();
+        String filter = normalization.isEmpty() ? display.filter() : normalization + "," + display.filter();
+        format.addOutputOptions(command, filter);
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,

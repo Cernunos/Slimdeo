@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.math.BigDecimal;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
+
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
+import static cernunos.slimdeo.infrastructure.ffmpeg.TimedMetadataTestMedia.sha256;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@EnabledIfSystemProperty(named = "av1.integration", matches = "true")
+class Mp4PortraitIntegrationTest {
+    private static final Duration TOOL_TIMEOUT = Duration.ofSeconds(30);
+    private static final BigDecimal MAX_DIFFERENCE = new BigDecimal("0.001");
+    @TempDir
+    Path directory;
+
+    @ParameterizedTest
+    @EnumSource(value = AudioMode.class, names = {"AUTO", "COPY"})
+    void analyzesAndPublishesAnUneditedPortraitWithVariablePresentationTimes(AudioMode audioMode) throws Exception {
+        Path source = portrait(90, 1);
+        byte[] sourceDigest = sha256(source);
+        Path destination = directory.resolve("portrait-av1.mkv");
+        var converter = BoundedH264AnalysisIntegrationTest.converter();
+        var analysis = converter.analyze(source, Files.size(source), 95, audioMode, converter.validateTools());
+        assertTrue(analysis.reachesSampleTarget(), analysis::toString);
+
+        var result = converter.convert(source, destination, 95, audioMode, ignored -> { });
+        assertTrue(result.published(), result::toString);
+        assertTrue(Files.size(destination) < Files.size(source));
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(95)) >= 0, result::toString);
+        assertEquals(Optional.of(audioMode == AudioMode.COPY ? "aac" : "flac"), result.outputAudioCodec());
+        assertPortrait(destination);
+        assertTimeline(source, destination);
+        assertEquals(audioPcm(source, audioMode), audioPcm(destination, audioMode));
+
+        byte[] destinationDigest = sha256(destination);
+        assertThrows(FileAlreadyExistsException.class,
+                () -> converter.convert(source, destination, 95, audioMode, ignored -> { }));
+        assertArrayEquals(sourceDigest, sha256(source));
+        assertArrayEquals(destinationDigest, sha256(destination));
+    }
+
+    @Test
+    void refusesAVideoDurationInconsistentWithTheUneditedSampleTimes() throws Exception {
+        Path source = portrait(90, 2);
+        var converter = BoundedH264AnalysisIntegrationTest.converter();
+        var failure = assertThrows(UnsupportedSourceException.class,
+                () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
+        assertEquals(Reason.QUICKTIME_VIDEO_TIMELINE_DURATION, failure.reason());
+    }
+
+    @Test
+    void refusesAnUnqualifiedOrientationMatrix() throws Exception {
+        Path source = portrait(180, 0);
+        var converter = BoundedH264AnalysisIntegrationTest.converter();
+        var failure = assertThrows(UnsupportedSourceException.class,
+                () -> converter.analyze(source, Files.size(source), 95, AudioMode.COPY, converter.validateTools()));
+        assertEquals(Reason.UNSUPPORTED_VIDEO_METADATA, failure.reason());
+    }
+
+    private Path portrait(int rotation, int extraHeaderTicks) throws Exception {
+        Path video = directory.resolve("raster.mp4");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
+                "-f", "lavfi", "-i", "aevalsrc=0.25*sin(2*PI*440*t)|0.1*sin(2*PI*700*t):s=48000:d=1.6",
+                "-map", "0:v:0", "-map", "1:a:0", "-vf", "select=not(eq(mod(n\\,5)\\,1)),"
+                        + "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-threads:v", "2", "-bf", "0", "-pix_fmt", "yuv420p",
+                "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k", "-use_editlist", "0",
+                "-video_track_timescale", "90000", video.toString()), TOOL_TIMEOUT);
+        Path source = directory.resolve("portrait à cadence variable.mp4");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
+                "-display_rotation:v:0", Integer.toString(rotation), "-i", video.toString(), "-map", "0", "-c", "copy",
+                "-use_editlist", "0", "-video_track_timescale", "90000", source.toString()), TOOL_TIMEOUT);
+        try (var file = new RandomAccessFile(source.toFile(), "rw")) {
+            var movie = box(file, 0, file.length(), "moov");
+            var videoTrack = box(file, movie.payload(), movie.end(), "trak");
+            var media = box(file, videoTrack.payload(), videoTrack.end(), "mdia");
+            var header = box(file, media.payload(), media.end(), "mdhd");
+            file.seek(header.payload());
+            assertEquals(0, file.readInt());
+            file.seek(header.payload() + 16);
+            int duration = file.readInt();
+            file.seek(header.payload() + 16);
+            file.writeInt(duration + extraHeaderTicks);
+        }
+        return source;
+    }
+
+    private static Box box(RandomAccessFile file, long start, long end, String fourcc) throws IOException {
+        for (long offset = start; offset < end; ) {
+            var box = IsoMediaBoxes.header(file, offset, end);
+            if (box.type() == type(fourcc)) {
+                return box;
+            }
+            offset = box.end();
+        }
+        throw new IOException("Fixture box not found: " + fourcc);
+    }
+
+    private void assertPortrait(Path destination) throws Exception {
+        var video = FfmpegTrackLayout.read(destination, directory, true).video();
+        assertEquals("180", video.field("width"));
+        assertEquals("320", video.field("height"));
+        assertEquals("bt709", video.field("color_transfer"));
+        assertTrue(video.sideData().isEmpty(), video::toString);
+    }
+
+    private void assertTimeline(Path source, Path destination) throws Exception {
+        var before = frames(source);
+        var after = frames(destination);
+        assertEquals(48, before.size());
+        assertEquals(before.size(), after.size());
+        assertTrue(before.stream().map(FrameTime::duration).distinct().count() > 1);
+        for (int index = 0; index < before.size(); index++) {
+            var original = before.get(index);
+            var converted = after.get(index);
+            assertWithinTolerance(original.start(), converted.start());
+            assertWithinTolerance(original.duration(), converted.duration());
+            assertWithinTolerance(original.end(), converted.end());
+        }
+    }
+
+    private List<FrameTime> frames(Path path) throws Exception {
+        var probe = FfmpegTrackLayout.probe(path, "-select_streams", "v:0", "-show_entries",
+                "frame=pts_time,duration_time");
+        var result = new ArrayList<FrameTime>();
+        try (var rows = new ProbeRows(MediaCommands.run(directory, probe, TOOL_TIMEOUT), "frame")) {
+            for (var row = rows.next(); row != null; row = rows.next()) {
+                result.add(new FrameTime(new BigDecimal(row.field("pts_time")), new BigDecimal(row.field("duration_time"))));
+            }
+        }
+        return result;
+    }
+
+    private static void assertWithinTolerance(BigDecimal source, BigDecimal candidate) {
+        assertTrue(source.subtract(candidate).abs().compareTo(MAX_DIFFERENCE) <= 0, () -> source + " / " + candidate);
+    }
+
+    private MediaCommands.OutputDigest audioPcm(Path source, AudioMode audioMode) throws Exception {
+        String format = audioMode == AudioMode.COPY ? "f32le" : "s24le";
+        return MediaCommands.hashOutput(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-xerror",
+                "-i", source.toString(), "-map", "0:a:0", "-dither_method", "none", "-c:a", "pcm_" + format,
+                "-f", format, "pipe:1"), TOOL_TIMEOUT);
+    }
+
+    private record FrameTime(BigDecimal start, BigDecimal duration) {
+        BigDecimal end() {
+            return start.add(duration);
+        }
+    }
+}

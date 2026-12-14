@@ -13,7 +13,7 @@ import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
-/** Observes the qualified QuickTime presentation and its Matroska equivalent. */
+/** Observes a qualified source presentation and specifies the pixels to encode. */
 record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int cropBottom, int cropLeft, int cropRight,
                         int rotation, List<Integer> matrix) {
     static final String SIDE_DATA_FIELDS = "side_data_type,displaymatrix,rotation,crop_top,crop_bottom,crop_left,crop_right";
@@ -30,7 +30,6 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
     private static final int ONE_COORDINATE = 1 << 16;
     private static final int ONE_PROJECTIVE = 1 << 30;
     private static final List<Integer> SOURCE_MATRIX = rotationMatrix(RASTER_HEIGHT * ONE_COORDINATE);
-    private static final List<Integer> CANDIDATE_MATRIX = rotationMatrix(0);
 
     QuickTimeDisplay {
         matrix = List.copyOf(matrix);
@@ -53,7 +52,12 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
             throws IOException, InterruptedException {
         var display = inspectTrack(tracks, treatment);
         if (display.isPresent()) {
-            QuickTimeDisplayBoxes.verify(source, display.orElseThrow());
+            var geometry = display.orElseThrow();
+            if (geometry.portraitMp4()) {
+                QuickTimeDisplayBoxes.verifyPortraitMp4(source, geometry);
+            } else {
+                QuickTimeDisplayBoxes.verify(source, geometry);
+            }
         }
         return display;
     }
@@ -64,6 +68,9 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
         if (video.sideData().isEmpty()) {
             return Optional.empty();
         }
+        if (tracks.mp4() && hasDisplayData(video)) {
+            return Optional.of(Mp4PortraitDisplay.inspect(tracks, treatment));
+        }
         if (!hasDisplayData(video) || !tracks.camera().timedProfile().equals(Optional.of(TimedMetadataProfile.QUICKTIME_MEBX))) {
             throw invalid(Reason.UNSUPPORTED_VIDEO_METADATA,
                     "The input has additional video signal metadata outside the qualified profile.");
@@ -72,36 +79,30 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
         return Optional.of(read(video, SOURCE_MATRIX));
     }
 
-    static Optional<QuickTimeDisplay> readCandidate(Row video) throws UnsupportedSourceException {
-        if (video.sideData().isEmpty()) {
-            return Optional.empty();
-        }
-        if (!hasDisplayData(video)) {
-            throw invalid(Reason.UNSUPPORTED_VIDEO_METADATA,
-                    "The candidate has unsupported video display metadata.");
-        }
-        return Optional.of(read(video, CANDIDATE_MATRIX));
+    boolean portraitMp4() {
+        return rotation == 90;
     }
 
-    boolean matchesCandidate(Optional<QuickTimeDisplay> candidate) {
-        // Matroska stores the rotation and positions its rotated canvas at the origin.
-        // Only that known difference in the affine matrices is qualified.
-        var expected = new QuickTimeDisplay(rasterWidth, rasterHeight, cropTop, cropBottom, cropLeft, cropRight,
-                rotation, CANDIDATE_MATRIX);
-        return candidate.equals(Optional.of(expected));
+    boolean matchesCandidate(Row candidate) {
+        return matchesSize(candidate, cleanHeight(), cleanWidth()) && candidate.sideData().isEmpty();
     }
 
-    boolean allowsFrame(Row frame, boolean original) {
-        if (!expectedRaster(frame)) {
+    boolean matchesSourceSideData(Row video) {
+        return video.sideData().size() == 1 && STREAM_MATRIX.equals(type(video.sideData().getFirst()))
+                && matchesMatrix(video.sideData().getFirst(), matrix, rotation);
+    }
+
+    boolean allowsSourceFrame(Row frame) {
+        if (!matchesSize(frame, rasterWidth, rasterHeight)) {
             return false;
         }
         boolean foundMatrix = false;
         for (var data : frame.sideData()) {
-            if (original && IDENTIFICATION_SEI.equals(type(data))) {
+            if (IDENTIFICATION_SEI.equals(type(data))) {
                 continue;
             }
             if (foundMatrix || !FRAME_MATRIX.equals(type(data))
-                    || !matchesMatrix(data, original ? matrix : CANDIDATE_MATRIX)) {
+                    || !matchesMatrix(data, matrix, rotation)) {
                 return false;
             }
             foundMatrix = true;
@@ -110,6 +111,9 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
     }
 
     String filter() {
+        if (portraitMp4()) {
+            return "transpose=cclock";
+        }
         return "crop=" + cleanWidth() + ":" + cleanHeight() + ":" + cropLeft + ":" + cropTop + ":exact=1,transpose=clock";
     }
 
@@ -135,7 +139,7 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
     }
 
     private static QuickTimeDisplay read(Row video, List<Integer> expectedMatrix) throws UnsupportedSourceException {
-        if (!expectedRaster(video)) {
+        if (!matchesSize(video, RASTER_WIDTH, RASTER_HEIGHT)) {
             throw invalid(Reason.QUICKTIME_DISPLAY_PROFILE,
                     "The QuickTime display profile requires a 1440 × 1080 raster and square pixels.");
         }
@@ -145,7 +149,7 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
                     "The QuickTime display profile requires margins of 66 pixels on either side and 50 pixels above and below.");
         }
         var matrix = uniqueSideData(video, STREAM_MATRIX, Reason.QUICKTIME_DISPLAY_MATRIX);
-        if (!matchesMatrix(matrix, expectedMatrix)) {
+        if (!matchesMatrix(matrix, expectedMatrix, ROTATION)) {
             throw invalid(Reason.QUICKTIME_DISPLAY_MATRIX,
                     "The QuickTime display matrix is outside the qualified production or presentation layout.");
         }
@@ -157,10 +161,10 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
                 HORIZONTAL_CROP, HORIZONTAL_CROP, ROTATION, expectedMatrix);
     }
 
-    private static boolean expectedRaster(Row video) {
+    private static boolean matchesSize(Row video, int width, int height) {
         String aspect = video.field("sample_aspect_ratio");
-        return Integer.toString(RASTER_WIDTH).equals(video.field("width"))
-                && Integer.toString(RASTER_HEIGHT).equals(video.field("height"))
+        return Integer.toString(width).equals(video.field("width"))
+                && Integer.toString(height).equals(video.field("height"))
                 && (aspect.isEmpty() || "1:1".equals(aspect));
     }
 
@@ -179,9 +183,9 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
                 && horizontal.equals(crop.get("crop_left")) && horizontal.equals(crop.get("crop_right"));
     }
 
-    private static boolean matchesMatrix(Map<String, String> matrix, List<Integer> expected) {
+    static boolean matchesMatrix(Map<String, String> matrix, List<Integer> expected, int rotation) {
         String printed = matrix.getOrDefault("displaymatrix", "");
-        if (!Integer.toString(ROTATION).equals(matrix.get("rotation")) || printed.length() > 300) {
+        if (!Integer.toString(rotation).equals(matrix.get("rotation")) || printed.length() > 300) {
             return false;
         }
         String[] parts = printed.strip().split("\\s+");

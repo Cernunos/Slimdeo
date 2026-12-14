@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Check variable presentation intervals, both display views, native tracks and camera archives."""
+"""Check variable presentation intervals, physical orientation, native tracks and camera archives."""
 
 from fractions import Fraction
 from functools import partial

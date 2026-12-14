@@ -13,7 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 
-/** Carries qualified QuickTime presentation metadata into the candidate without re-encoding its video. */
+/** Remuxes an oriented AV1 picture with the verified source audio and optional camera archive. */
 final class FfmpegQuickTimeDisplayMux {
     private FfmpegQuickTimeDisplayMux() {
     }
@@ -31,12 +31,7 @@ final class FfmpegQuickTimeDisplayMux {
         }
     }
 
-    static void encode(Path source, Path candidate, QuickTimeDisplay display, AudioMode audio, Duration timeout,
-                       RasterEncoder encoder) throws IOException, InterruptedException {
-        encode(source, candidate, display, audio, timeout, Optional.empty(), encoder);
-    }
-
-    static void encode(Path source, Path candidate, QuickTimeDisplay display, AudioMode audio, Duration timeout,
+    static void encode(Path source, Path candidate, AudioMode audio, Duration timeout,
                        Optional<Terminal> terminal, RasterEncoder encoder) throws IOException, InterruptedException {
         Path workspace = candidate.toAbsolutePath().getParent();
         try (var temporary = new RemuxFiles()) {
@@ -47,8 +42,6 @@ final class FfmpegQuickTimeDisplayMux {
             if (Files.isSameFile(source, raster)) {
                 throw new IOException("The encoded raster is still a link to the original video.");
             }
-            Av1RasterMp4.setDisplay(raster, display);
-
             var command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
                     "-n", "-copyts", "-start_at_zero", "-protocol_whitelist", "file", "-format_whitelist",
                     MediaCommands.AV1_INPUT_FORMATS, "-apply_cropping", "codec", "-noautorotate", "-i", raster.toString(),

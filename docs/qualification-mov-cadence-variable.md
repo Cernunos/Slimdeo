@@ -1,5 +1,7 @@
 # MOV QuickTime à cadence variable
 
+Cette qualification historique documente la chronologie du raster et du rendu porté par les métadonnées. Le rendu actuel inscrit l’orientation dans le raster AV1. Utiliser le code et les outils du lot historique pour reproduire exactement les mesures ci-dessous. [Recette portrait actuelle](qualification-portrait-telephones.md)
+
 La référence est `main` après fusion de la PR #46 (`43e6f788`). Dans le parcours habituel, ajouter le MOV, garder **Audio automatique** et **Rendu d’origine**, lancer **Analyser**, puis approuver la conversion. La recherche sur extraits utilise l’horloge des images décodées et mesure le raster et l’image affichée. La conversion ne publie qu’un MKV strictement plus petit dont les deux VMAF intégraux atteignent la cible.
 
 ## Matrice du profil

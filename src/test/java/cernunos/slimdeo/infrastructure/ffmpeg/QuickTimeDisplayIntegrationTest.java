@@ -63,7 +63,7 @@ class QuickTimeDisplayIntegrationTest {
     }
 
     @Test
-    void normalPreviewPublishesSmallerVideoWithIntactRasterAndPresentation() throws Exception {
+    void normalPreviewPublishesASmallerVideoThatDisplaysUprightWithoutRotationMetadata() throws Exception {
         Path source = display.source("rotation et recadrage.mov");
         byte[] sourceDigest = sha256(source);
         var files = new LocalBatchFiles();
@@ -87,7 +87,7 @@ class QuickTimeDisplayIntegrationTest {
         display.assertGeometryAndTimestamps(source, destination);
         assertProof(source, destination, result);
         assertDisplayedPassage(source, destination, result);
-        assertRejectsMissingRotation(source, destination);
+        assertRejectsLandscapeReplacement(source, destination);
         assertNoWorkspace();
     }
 
@@ -102,10 +102,9 @@ class QuickTimeDisplayIntegrationTest {
         var measurement = verified.measurement().orElseThrow();
         assertEquals(Coverage.FULL_FILE, measurement.coverage());
         assertEquals(24, measurement.frameCount().orElseThrow());
-        BigDecimal raster = display.vmaf(source, destination, false);
-        BigDecimal presentation = display.vmaf(source, destination, true);
-        assertTrue(raster.min(presentation).compareTo(TARGET) >= 0, () -> raster + " / " + presentation);
-        assertTrue(result.vmafScore().orElseThrow().subtract(raster.min(presentation)).abs()
+        BigDecimal presentation = display.vmaf(source, destination, 24);
+        assertTrue(presentation.compareTo(TARGET) >= 0, presentation::toPlainString);
+        assertTrue(result.vmafScore().orElseThrow().subtract(presentation).abs()
                 .compareTo(new BigDecimal("0.02")) <= 0, result::toString);
     }
 
@@ -119,9 +118,10 @@ class QuickTimeDisplayIntegrationTest {
         }
     }
 
-    private void assertRejectsMissingRotation(Path source, Path destination) throws Exception {
-        Path changed = directory.resolve("rotation retirée.mkv");
-        media.ffmpeg("-display_rotation:v:0", "0", "-i", destination.toString(), "-map", "0", "-c", "copy", changed.toString());
+    private void assertRejectsLandscapeReplacement(Path source, Path destination) throws Exception {
+        Path changed = directory.resolve("vidéo couchée.mkv");
+        media.ffmpeg("-i", destination.toString(), "-map", "0", "-c", "copy", "-c:v", "libsvtav1", "-preset", "12",
+                "-svtav1-params", "lp=2", "-vf", "transpose=cclock", "-fps_mode", "passthrough", changed.toString());
         var rejected = new FfmpegAv1Verifier().verify(source, changed,
                 Files.createDirectory(directory.resolve("comparaison sans rotation")), AudioMode.AUTO);
         assertEquals(CheckResult.FAILED, rejected.mediaChecks().get(MediaCheck.DIMENSIONS));

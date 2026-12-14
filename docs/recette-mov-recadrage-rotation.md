@@ -1,5 +1,7 @@
 # Triage de six MOV refusés après la qualification `mebx`
 
+Les mesures ci-dessous décrivent la qualification historique du recadrage avec métadonnées Matroska. Le rendu actuel inscrit l’orientation dans le raster AV1. Utiliser le code et les outils du lot historique pour reproduire exactement les mesures ci-dessous. [Recette portrait actuelle](qualification-portrait-telephones.md)
+
 ## Diagnostic
 
 La recette de référence utilise `main` au merge de la PR #44 (`ffd516f`) et FFmpeg/ffprobe 8.1.4 embarqués. Les six sources privées ont été inspectées localement. Le lot manuel complet rapporté contient 32 fichiers, 6 publications, 26 refus et 645 Mio de gain. Le rejeu couvre les six MOV soumis, avec des résultats anonymisés.

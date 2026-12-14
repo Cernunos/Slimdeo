@@ -172,7 +172,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
             return rejected(sourceBytes, candidateBytes, MediaCheck.DIMENSIONS);
         }
         boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(original);
-        if (!FfmpegPictureChecks.sameStreamColor(originalVideo, convertedVideo, implicitLimitedRange, lutApplied, display)) {
+        if (!FfmpegPictureChecks.sameStreamColor(originalVideo, convertedVideo, implicitLimitedRange, lutApplied)) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.COLOR);
         }
         Path originalFrames = inspection.isPresent() ? inspection.orElseThrow().frames()

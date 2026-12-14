@@ -138,11 +138,10 @@ class QuickTimeVariableIntegrationTest {
         }
         assertEquals(media.audioHash(source, "-af", "atrim=end_sample=" + samples), media.audioHash(candidate));
         assertTrue(timeline.audioOffset(source).subtract(timeline.audioOffset(candidate)).abs().compareTo(TOLERANCE) <= 0);
-        var raster = display.vmaf(source, candidate, false, frameCount);
-        var presented = display.vmaf(source, candidate, true, frameCount);
-        var lower = raster.min(presented);
-        assertTrue(lower.compareTo(BigDecimal.valueOf(95)) >= 0, () -> raster + " / " + presented);
-        assertTrue(result.vmafScore().orElseThrow().subtract(lower).abs().compareTo(new BigDecimal("0.02")) <= 0, result::toString);
+        var presented = display.vmaf(source, candidate, frameCount);
+        assertTrue(presented.compareTo(BigDecimal.valueOf(95)) >= 0, presented::toPlainString);
+        assertTrue(result.vmafScore().orElseThrow().subtract(presented).abs().compareTo(new BigDecimal("0.02")) <= 0,
+                result::toString);
     }
 
     private void assertRefusesDriftAtEndOfLastImage(Path source, Path output) throws Exception {

@@ -37,7 +37,7 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
 
     private record MediaClock(long timescale, long duration) { }
 
-    static Optional<QuickTimeVideoTables> read(Path source) throws IOException, InterruptedException {
+    static Optional<QuickTimeVideoTables> read(Path source, boolean portraitMp4) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var top = boxes(file, 0, file.length());
             var movieBox = required(top, "moov");
@@ -48,7 +48,7 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
             if (optional(top, "moof").isPresent() || optional(movie, "mvex").isPresent()) {
                 throw invalid("A fragmented QuickTime movie does not qualify for variable video timing.");
             }
-            return readTrack(file, movie, videoTrack(file, movie));
+            return readTrack(file, movie, videoTrack(file, movie), portraitMp4);
         } catch (IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = invalid("The QuickTime video timing table is truncated or invalid.");
             refusal.initCause(failure);
@@ -56,11 +56,15 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         }
     }
 
-    private static Optional<QuickTimeVideoTables> readTrack(RandomAccessFile file, List<Box> movie, List<Box> track)
+    private static Optional<QuickTimeVideoTables> readTrack(RandomAccessFile file, List<Box> movie, List<Box> track,
+                                                          boolean portraitMp4)
             throws IOException, InterruptedException {
         var media = children(file, required(track, "mdia"));
         var information = children(file, required(media, "minf"));
         var samples = children(file, required(information, "stbl"));
+        if (portraitMp4) {
+            requireUneditedPresentation(track, samples);
+        }
         var decoding = required(samples, "stts");
         var timing = timing(file, decoding);
         if (timing == Timing.CONSTANT) {
@@ -84,6 +88,15 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         var edit = edit(file, optional(track, "edts"));
         return Optional.of(new QuickTimeVideoTables(clock.timescale(), clock.duration(), movieClock, edit, durations,
                 offsets, composition, fractionalPhase));
+    }
+
+    private static void requireUneditedPresentation(List<Box> track, List<Box> samples) throws UnsupportedSourceException {
+        if (optional(track, "edts").isPresent()) {
+            throw refusal(QUICKTIME_VIDEO_TIMELINE_EDIT, "The rotated MP4 must play the complete video without an edit list.");
+        }
+        if (optional(samples, "ctts").isPresent() || optional(samples, "cslg").isPresent()) {
+            throw invalid("The rotated MP4 must present video samples in decode order.");
+        }
     }
 
     private static Timing timing(RandomAccessFile file, Box box) throws IOException, InterruptedException {
