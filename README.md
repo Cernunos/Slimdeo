@@ -87,6 +87,8 @@ The first archival profiles cover AVI MPEG-4 Part 2 and ASF/WMV2 in SDR 4:2:0 8-
 
 **Inspect a video** shows declared frame rate, color properties and tracks. For a refused conversion, the row shows the first compatibility check that failed. A supported camera timecode is carried as a video tag in MKV. Slimdeo verifies a ZIP archive containing the original `tmcd` and `rtmd` track data and timestamps. For Sony sources with `rtmd`, it also includes the `nrtm` metadata box if present. The box can contain the camera's embedded LUT. A large ZIP is kept in numbered attachments. Editors can read the original camera file for workflows that require the native track.
 
+For qualified MP4 sources with H.264 and an `rtmd` track, Slimdeo checks H.264 Picture Timing throughout the video. It can accept a specific incomplete clock marker while still refusing a frame timecode whose preservation cannot be proved. The camera track and its supported timecode keep their separate preservation checks. [Qualification](docs/qualification-timecode-h264-sony.md)
+
 **Color rendering** keeps the recorded signal by default. For qualified 4:2:2 10-bit input with a declared BT.709 matrix and signal range, choose a 3D `.cube` that matches the recorded gamut and converts to full-range Rec.709 RGB. The output is limited-range Rec.709 YUV. Slimdeo verifies the LUT fingerprint and compares the output with a reference processed with the same LUT. Preserve the camera file and use an exported `.cube` for a LUT embedded by the camera. [Sony guide to LUTs](https://helpguide.sony.net/di/pp/v1/en/contents/TP1000756721.html)
 
 | Audio | Behaviour |

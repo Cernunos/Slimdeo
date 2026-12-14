@@ -33,8 +33,13 @@ final class FfmpegFrameTiming {
             throws IOException, InterruptedException {
         try {
             var quickTimeTimeline = QuickTimeVideoTimeline.inspect(source, tracks, display);
-            return quickTimeTimeline.isPresent() ? inspectQuickTime(frameReport, tracks, display, quickTimeTimeline.orElseThrow())
-                    : inspectConstant(frameReport, tracks, display);
+            if (quickTimeTimeline.isPresent()) {
+                return inspectQuickTime(frameReport, tracks, display, quickTimeTimeline.orElseThrow());
+            }
+            var frameClock = new H264FrameClock(tracks, display);
+            var observed = inspectConstant(frameReport, tracks, display, frameClock);
+            frameClock.requireBitstreamProof(source, frameReport.toAbsolutePath().getParent(), observed.frames());
+            return observed;
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
         } catch (ArithmeticException tooLong) {
@@ -42,8 +47,8 @@ final class FfmpegFrameTiming {
         }
     }
 
-    private static Observed inspectConstant(Path report, Tracks tracks, Optional<QuickTimeDisplay> display)
-            throws IOException, InterruptedException {
+    private static Observed inspectConstant(Path report, Tracks tracks, Optional<QuickTimeDisplay> display,
+                                            H264FrameClock frameClock) throws IOException, InterruptedException {
         Row video = tracks.video();
         BigDecimal period = framePeriod(video);
         BigDecimal clock = timeBase(video);
@@ -58,7 +63,7 @@ final class FfmpegFrameTiming {
             BigDecimal end = BigDecimal.ZERO;
             for (Row frame = first; frame != null; frame = frames.next()) {
                 var span = frameSpan(frame, origin, clock, fallbackDuration);
-                requirePicture(frame, video, implicitLimitedRange, display);
+                requirePicture(frame, video, implicitLimitedRange, display, frameClock.observeClock(frame));
                 if (!progressiveFrame(frame) || !close(span.start(), period.multiply(BigDecimal.valueOf(index)), tolerance)
                         || !close(span.duration(), period, tolerance)) {
                     throw unsupported("The input frame timestamps or durations do not follow a constant cadence.");
@@ -88,7 +93,7 @@ final class FfmpegFrameTiming {
             Row observed = firstFrame(frames, tracks);
             for (var planned : expected) {
                 requireQuickTimeFrame(observed, planned, timeline.origin(), rotatedMp4 && planned.pts() == terminal.pts());
-                requirePicture(observed, video, implicitLimitedRange, display);
+                requirePicture(observed, video, implicitLimitedRange, display, false);
                 observed = frames.next();
             }
             if (observed != null) {
@@ -130,12 +135,12 @@ final class FfmpegFrameTiming {
         return first;
     }
 
-    private static void requirePicture(Row frame, Row video, boolean implicitLimitedRange, Optional<QuickTimeDisplay> display)
-            throws UnsupportedSourceException {
+    private static void requirePicture(Row frame, Row video, boolean implicitLimitedRange, Optional<QuickTimeDisplay> display,
+                                       boolean pendingH264ClockProof) throws UnsupportedSourceException {
         if (!"0".equals(frame.field("interlaced_frame"))) {
             throw new UnsupportedSourceException(Reason.INTERLACED_VIDEO, "The input has interlaced frames.");
         }
-        FfmpegPictureChecks.requireSourceFrame(frame, video, implicitLimitedRange, display);
+        FfmpegPictureChecks.requireSourceFrame(frame, video, implicitLimitedRange, display, pendingH264ClockProof);
     }
 
     static boolean progressiveFrame(Row row) {

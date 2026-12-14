@@ -206,7 +206,24 @@ public final class FfmpegCameraTracks {
         }
     }
 
-    static List<CameraArchiveParts.Signature> expectedArchiveParts(Path source, Path directory)
+    static boolean archiveMatches(Path source, Path directory, Metadata camera, List<Row> attachments, boolean lutApplied)
+            throws IOException, InterruptedException {
+        if (!camera.needsArchive(lutApplied)) {
+            return attachments.isEmpty();
+        }
+        if (attachments.isEmpty()) {
+            return false;
+        }
+        var actual = attachments.stream().map(row -> new CameraArchiveParts.Signature(
+                tag(row, "filename").orElse(""), tag(row, "mimetype").orElse(""), row.field("extradata_hash"))).toList();
+        try {
+            return expectedArchiveParts(source, directory).equals(actual);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.CAMERA_ARCHIVE, failure);
+        }
+    }
+
+    private static List<CameraArchiveParts.Signature> expectedArchiveParts(Path source, Path directory)
             throws IOException, InterruptedException {
         Path attachment = archive(source, directory, readMetadata(source, directory));
         try {

@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -195,7 +194,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 alignment.sourceOrigin(), alignment.candidateOrigin())) {
             return rejected(sourceBytes, candidateBytes, MediaCheck.TRACKS);
         }
-        if (!cameraArchiveMatches(source, workDirectory, original.camera(), converted.attachments(), lutApplied)) {
+        if (!FfmpegCameraTracks.archiveMatches(source, workDirectory, original.camera(), converted.attachments(), lutApplied)) {
             return new PublicationEvidence(sourceBytes, candidateBytes, Optional.empty(),
                     Map.of(MediaCheck.TRACKS, CheckResult.FAILED, MediaCheck.CAMERA_ARCHIVE, CheckResult.FAILED));
         }
@@ -220,7 +219,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         if (inspection.isPresent()) {
             return inspection.orElseThrow().quickTimeTimeline();
         }
-        return display.isPresent() || tracks.camera().timedProfile().filter(TimedMetadataProfile::isPixel).isPresent()
+        return display.isPresent() || H264FrameClock.eligible(tracks, display)
+                || tracks.camera().timedProfile().filter(TimedMetadataProfile::isPixel).isPresent()
                 ? FfmpegFrameTiming.inspect(source, report, tracks, display).quickTimeTimeline() : Optional.empty();
     }
 
@@ -248,25 +248,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                     alignment.candidateOrigin(), original, converted, requestedAudio, MEDIA_TIMEOUT);
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.MEDIA_TRACKS, failure);
-        }
-    }
-
-    private static boolean cameraArchiveMatches(Path source, Path directory, FfmpegCameraTracks.Metadata camera,
-                                                List<Row> attachments, boolean lutApplied)
-            throws IOException, InterruptedException {
-        if (!camera.needsArchive(lutApplied)) {
-            return attachments.isEmpty();
-        }
-        if (attachments.isEmpty()) {
-            return false;
-        }
-        var actual = attachments.stream().map(row -> new CameraArchiveParts.Signature(
-                FfmpegCameraTracks.tag(row, "filename").orElse(""),
-                FfmpegCameraTracks.tag(row, "mimetype").orElse(""), row.field("extradata_hash"))).toList();
-        try {
-            return FfmpegCameraTracks.expectedArchiveParts(source, directory).equals(actual);
-        } catch (IOException failure) {
-            throw ConversionFailure.operation(ConversionFailure.Reason.CAMERA_ARCHIVE, failure);
         }
     }
 
