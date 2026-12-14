@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.MathContext;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -68,7 +67,7 @@ public final class Ffprobe implements VideoInspector {
                     throw new VideoInspectionException(Reason.PROBE_TIMEOUT);
                 }
                 if (process.exitValue() != 0) {
-                    throw new VideoInspectionException(Reason.PROBE_REJECTED_INPUT, readDiagnostic(report));
+                    throw new VideoInspectionException(Reason.PROBE_REJECTED_INPUT);
                 }
                 try (InputStream output = Files.newInputStream(report)) {
                     byte[] data = output.readNBytes(MAX_REPORT_BYTES + 1);
@@ -102,12 +101,6 @@ public final class Ffprobe implements VideoInspector {
                     .start();
         } catch (IOException error) {
             throw new VideoInspectionException(Reason.PROBE_UNAVAILABLE, error);
-        }
-    }
-
-    private static String readDiagnostic(Path report) throws IOException {
-        try (InputStream error = Files.newInputStream(report)) {
-            return new String(error.readNBytes(512), StandardCharsets.UTF_8).strip();
         }
     }
 

@@ -155,6 +155,7 @@ public final class ConvertAv1 {
             try (Staging staging = workspace.open(input, output)) {
                 costs.attach(staging);
                 observer.sourceIdentified(staging.sourceSha256());
+                staging.checkSourceIdentity();
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));

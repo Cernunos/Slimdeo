@@ -372,6 +372,23 @@ class ConvertAv1Test {
     }
 
     @Test
+    void refusesASourceReplacedWhileTheObserverInspectsIt() {
+        var fixture = new Fixture();
+        var changed = new ConversionPreflightException(Reason.SOURCE_CHANGED);
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void sourceIdentified(Optional<String> sourceSha256) {
+                fixture.sourceChangedDuringIdentification = changed;
+            }
+        };
+
+        assertSame(changed, assertThrows(ConversionPreflightException.class,
+                () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer)));
+        assertTrue(fixture.sampledCrfs.isEmpty());
+        assertTrue(fixture.closed);
+    }
+
+    @Test
     void reportsEachIntegralTrialAfterTheSourceFingerprintCheck() throws Exception {
         var fixture = new Fixture();
         fixture.sampleScores.put(38, new BigDecimal("94.99999"));
@@ -573,6 +590,7 @@ class ConvertAv1Test {
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
         private IOException verificationFailure;
+        private IOException sourceChangedDuringIdentification;
         private IOException sourceChangedDuringVerification;
         private IOException sourceCheckFailure;
         private IOException cleanupFailure;
@@ -726,6 +744,9 @@ class ConvertAv1Test {
 
         @Override
         public void checkSourceIdentity() throws IOException {
+            if (sourceChangedDuringIdentification != null) {
+                throw sourceChangedDuringIdentification;
+            }
             if (verificationCompleted && sourceChangedDuringVerification != null) {
                 throw sourceChangedDuringVerification;
             }

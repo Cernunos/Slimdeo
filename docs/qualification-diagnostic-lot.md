@@ -18,7 +18,7 @@ La sonde ffprobe alimente la fiche individuelle et l’enregistrement du lot. `B
 2. Exporter le bilan actif, l’archiver, puis ouvrir le bilan dans **Historique** sans sélection de ligne. Comparer les rapports. Supprimer un original de test et confirmer que sa description capturée reste disponible.
 3. Exercer un ancien lot avec une source vérifiable, puis une copie modifiée. Vérifier le statut de la description et la conservation du verdict d’origine.
 4. Utiliser des noms et des chemins de test distinctifs, ainsi que des valeurs textuelles importées non reconnues. Vérifier que le JSON ne contient aucun de ces identifiants. Tester une destination occupée et un échec d’écriture.
-5. À la taille minimale, parcourir au clavier les bilans et la fiche individuelle en français et dans une langue aux libellés longs. Vérifier la copie, le retour du focus, le choix du fichier et le retour d’état accessible. Vérifier ensuite les paquets Windows et Ubuntu.
+5. À la taille minimale, parcourir au clavier les bilans et la fiche individuelle en français et dans une langue aux libellés longs. Vérifier la copie, le retour du focus, le choix du fichier et le retour d’état accessible. Exercer aussi un échec d’inspection et vérifier que la fiche copiée contient le motif localisé. Vérifier ensuite les paquets Windows et Ubuntu.
 
 ```bash
 ./mvnw -Dmedia.integration=true -Dav1.integration=true verify

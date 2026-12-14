@@ -23,31 +23,17 @@ public final class VideoInspectionException extends IOException {
     }
 
     private final Reason reason;
-    private final String diagnostic;
 
     public VideoInspectionException(Reason reason) {
-        this(reason, "", null);
+        this(reason, null);
     }
 
     public VideoInspectionException(Reason reason, Throwable cause) {
-        this(reason, "", cause);
-    }
-
-    public VideoInspectionException(Reason reason, String diagnostic) {
-        this(reason, diagnostic, null);
-    }
-
-    private VideoInspectionException(Reason reason, String diagnostic, Throwable cause) {
         super(reason.name(), cause);
         this.reason = reason;
-        this.diagnostic = diagnostic;
     }
 
     public Reason reason() {
         return reason;
-    }
-
-    public String diagnostic() {
-        return diagnostic;
     }
 }

@@ -859,7 +859,7 @@ class MessagesTest {
     }
 
     @Test
-    void translatesEveryInspectionFailureAndKeepsTheToolDiagnostic() {
+    void translatesEveryInspectionFailureWithoutIncludingToolOutput() {
         var english = new Messages(Locale.ROOT);
         var french = new Messages(Locale.FRENCH);
 
@@ -870,8 +870,7 @@ class MessagesTest {
         }
 
         var failure = new VideoInspectionException(VideoInspectionException.Reason.PROBE_REJECTED_INPUT,
-                "Invalid data found when processing input");
-        assertEquals("ffprobe n’a pas pu lire ce fichier.\n\nInvalid data found when processing input",
-                french.inspectionError(failure));
+                new java.io.IOException("/private/vidéo.mp4: Invalid data found when processing input"));
+        assertEquals("ffprobe n’a pas pu lire ce fichier.", french.inspectionError(failure));
     }
 }
