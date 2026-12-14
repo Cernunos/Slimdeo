@@ -4,6 +4,7 @@ package cernunos.slimdeo.application.conversion;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,11 @@ public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Opt
 
     public boolean published() {
         return rejectionCode.isEmpty();
+    }
+
+    /** Cumulative processing stages measured for this result, including repeated encoding attempts. */
+    public Optional<Duration> processingTime() {
+        return costs.stream().map(StageCost::elapsed).reduce(Duration::plus);
     }
 
     Av1ConversionResult withCleanupWarning() {

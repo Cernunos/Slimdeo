@@ -1,4 +1,4 @@
-# Bilan des économies et archivage des originaux
+# Bilan des économies, temps et gestion des originaux
 
 ## Lire le bilan du lot
 
@@ -7,6 +7,8 @@ Le **Bilan du lot** affiche côte à côte le pourcentage de gain et les Mo éco
 Chaque profil indique le nombre de sorties encore vérifiées sur le nombre de vidéos du profil, les tailles avant et après et la plage de VMAF intégral mesurée. La rotation déclarée intervient dans l’orientation. Une ancienne ligne qui ne fournit pas de type reste comptée avec un profil non renseigné.
 
 Chaque pourcentage divise la somme des octets gagnés par la somme des tailles d’origine des sorties vérifiées et mesurées. Un MKV absent, remplacé ou inaccessible ne contribue pas au gain affiché. Un résultat refusé reste visible dans le bilan des décisions. Les Mo de cette vue sont décimaux, soit un million d’octets.
+
+La colonne **Temps de traitement** est triable. Pour chaque conversion terminée, elle additionne les durées des étapes enregistrées, notamment la recherche sur extraits, l’encodage et la vérification intégrale. Le lot cumule les mesures disponibles, y compris celles des conversions refusées. Ce cumul exclut l’attente en file, les pauses entre traitements et les étapes sans mesure. Lorsque des mesures manquent, le bilan indique combien de fichiers terminés ont été mesurés. Un rapport sans aucune durée disponible l’indique explicitement.
 
 | Profil du lot Pixel de référence | Sorties vérifiées | Gain sur la taille cumulée | Économie avec les MKV seuls |
 | --- | ---: | ---: | ---: |
@@ -19,7 +21,7 @@ Ce relevé applique le calcul aux neuf conversions vérifiées avec la version d
 
 ## Archiver après une conversion réussie
 
-Depuis le résultat d’un lot terminé ou son rapport dans l’historique, choisis **Actions → Archiver les originaux…**, choisis le dossier parent puis confirme le déplacement. Une action crée un répertoire `Slimdeo-originaux-…` sous ce dossier. Chaque original déplacé a son propre sous-dossier, ce qui conserve les noms même si deux vidéos portent le même nom. Le bilan d’archivage indique les fichiers déplacés et les causes des déplacements qui n’ont pas abouti.
+Depuis le résultat d’un lot terminé ou son rapport dans l’historique, choisis **Actions → Archiver les fichiers originaux…**, choisis le dossier parent puis confirme le déplacement. Une action crée un répertoire `Slimdeo-originaux-…` sous ce dossier. Chaque original déplacé a son propre sous-dossier, ce qui conserve les noms même si deux vidéos portent le même nom. Le bilan d’archivage indique les fichiers déplacés et les causes des déplacements qui n’ont pas abouti.
 
 La conversion garde l’original à son emplacement. Au moment de l’archivage, Slimdeo contrôle de nouveau les empreintes de l’original et du MKV enregistré. Il écrit et vérifie une copie d’archive avant de retirer l’original de son emplacement. Une sortie absente, modifiée ou indisponible laisse l’original en place. Une vidéo en attente dans un autre lot actif reste aussi à son emplacement. L’arrêt de l’archivage conserve les déplacements qui sont déjà terminés.
 
@@ -33,10 +35,17 @@ Si un déplacement est interrompu après le renommage temporaire de l’original
 
 Un ZIP du dossier permet de regrouper les archives après le déplacement. Sur les neuf MP4 du lot Pixel, Deflate niveau 6 a économisé 574 665 octets sur 361 281 296 octets, soit **0,57 Mo (0,16 %)**.
 
+## Mettre les originaux à la corbeille
+
+**Actions → Supprimer les fichiers originaux…** agit sur les originaux du lot dont la conversion a abouti. Après confirmation, Slimdeo contrôle de nouveau l’original et le MKV, puis demande un déplacement récupérable à la corbeille système. En cas d’indisponibilité de la corbeille, Slimdeo préserve le fichier à son emplacement et indique la cause dans le bilan. L’arrêt conserve les déplacements déjà terminés.
+
+Sous Windows, restaure le fichier depuis la **Corbeille** de l’Explorateur. Sous Ubuntu, utilise la **Corbeille** du gestionnaire de fichiers. L’espace occupé par l’original est libéré au vidage de la corbeille.
+
 ## Vérifications
 
 Les essais synthétiques d’archivage vérifient l’absence de déplacement après remplacement de la source ou du MKV, le refus d’écraser un original apparu pendant la restauration et l’état obtenu après interruption. Sous Linux, la copie vérifiée puis le déplacement ont également été exercés entre deux volumes distincts.
 
 - Exercer un lot mixte, plusieurs tailles par profil, la rotation, un ancien rapport et des MKV manquants ou modifiés. Vérifier les chiffres, le filtrage et la navigation au clavier du bilan et de l’historique.
 - Archiver des fichiers d’essai, dont deux homonymes, sur le volume source et sur un autre volume. Vérifier les empreintes, le reçu et une restauration. Interrompre en cours de copie et remplacer un MKV avant la fin. Vérifier que les fichiers écartés restent à leur emplacement.
+- Sur Windows 11 et Ubuntu Desktop, annuler une première confirmation, puis mettre une source synthétique vérifiée à la corbeille et la restaurer depuis le gestionnaire de fichiers. Dans un lot mixte, vérifier que les originaux associés aux refus restent présents. Si un support refuse la mise à la corbeille, contrôler que la source est conservée.
 - Rejouer la suite Maven avec les intégrations média et AV1, puis la qualification des paquets Windows et Ubuntu. [Recette des installateurs](qualification.md)

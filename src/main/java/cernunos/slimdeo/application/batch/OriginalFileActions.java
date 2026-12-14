@@ -13,15 +13,19 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import cernunos.slimdeo.application.batch.BatchReportActions.Row;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.OriginalArchiveFiles;
 import cernunos.slimdeo.application.files.OriginalArchiveFiles.RecoveryRequired;
+import cernunos.slimdeo.application.files.OriginalTrashFiles;
+import cernunos.slimdeo.application.files.OriginalTrashFiles.TrashUnavailable;
 import cernunos.slimdeo.domain.batch.FileIdentity;
 
-/** Archives originals on explicit request, using the durable proofs of a completed report. */
-public final class ArchiveOriginals {
+/** Applies an explicit action to originals using the durable proofs of a completed report. */
+public final class OriginalFileActions {
     public enum Outcome {
-        MOVED, SOURCE_UNAVAILABLE, SOURCE_CHANGED, SOURCE_IN_USE, OUTPUT_UNAVAILABLE, MOVE_FAILED, RECOVERY_REQUIRED
+        MOVED, TRASHED, SOURCE_UNAVAILABLE, SOURCE_CHANGED, SOURCE_IN_USE, OUTPUT_UNAVAILABLE,
+        MOVE_FAILED, TRASH_UNAVAILABLE, TRASH_FAILED, RECOVERY_REQUIRED
     }
 
     public record Item(Path source, Outcome outcome, Optional<Path> detail) { }
@@ -35,24 +39,35 @@ public final class ArchiveOriginals {
     private final BatchStore store;
     private final BatchReportActions actions;
     private final OriginalArchiveFiles archiveFiles;
+    private final OriginalTrashFiles trashFiles;
 
-    public ArchiveOriginals(BatchStore store, BatchFiles files, OriginalArchiveFiles archiveFiles) {
+    public OriginalFileActions(BatchStore store, BatchFiles files, OriginalArchiveFiles archiveFiles,
+                               OriginalTrashFiles trashFiles) {
         this.store = store;
         this.actions = new BatchReportActions(files, Optional.empty());
         this.archiveFiles = archiveFiles;
+        this.trashFiles = trashFiles;
     }
 
     public Result archive(UUID batchId, Path parent) throws IOException, InterruptedException {
+        return apply(batchId, Optional.of(parent));
+    }
+
+    public Result trash(UUID batchId) throws IOException, InterruptedException {
+        return apply(batchId, Optional.empty());
+    }
+
+    private Result apply(UUID batchId, Optional<Path> archiveParent) throws IOException, InterruptedException {
         try (var locked = store.open()) {
             var report = BatchReportActions.report(locked, batchId);
             if (report.rows().stream().anyMatch(StoredRow::resumable)) {
                 throw new BatchStoreException(BatchStoreException.Reason.UNFINISHED);
             }
-            return archivePublished(report, waitingSources(locked.load(), batchId), parent);
+            return applyToPublished(report, waitingSources(locked.load(), batchId), archiveParent);
         }
     }
 
-    private Result archivePublished(StoredBatch report, Set<Path> waiting, Path parent) throws IOException {
+    private Result applyToPublished(StoredBatch report, Set<Path> waiting, Optional<Path> archiveParent) throws IOException {
         var items = new ArrayList<Item>();
         Path folder = null;
         for (int index = 0; index < report.rows().size(); index++) {
@@ -70,10 +85,14 @@ public final class ArchiveOriginals {
             try {
                 var source = requireSource(row);
                 actions.requirePublishedOutput(row);
-                if (folder == null) {
-                    folder = archiveFiles.createArchive(parent);
+                if (archiveParent.isPresent()) {
+                    if (folder == null) {
+                        folder = archiveFiles.createArchive(archiveParent.orElseThrow());
+                    }
+                    items.add(move(folder, row, source));
+                } else {
+                    items.add(trash(row, source));
                 }
-                items.add(move(folder, row, source));
             } catch (BatchActionException changed) {
                 items.add(unavailable(row, changed));
             } catch (InterruptedException stopped) {
@@ -103,6 +122,25 @@ public final class ArchiveOriginals {
             return unavailable(row, changed);
         } catch (IOException | SecurityException inaccessible) {
             return new Item(original, Outcome.MOVE_FAILED, Optional.empty());
+        }
+    }
+
+    private Item trash(Row row, FileIdentity source) throws InterruptedException {
+        Path original = row.entry().source();
+        try {
+            trashFiles.moveToTrash(source.canonicalPath(), row.state().sourceSha256().orElseThrow(),
+                    () -> actions.requirePublishedOutput(row));
+            return new Item(original, Outcome.TRASHED, Optional.empty());
+        } catch (TrashUnavailable unavailable) {
+            return new Item(original, Outcome.TRASH_UNAVAILABLE, Optional.empty());
+        } catch (BatchActionException changed) {
+            return unavailable(row, changed);
+        } catch (ConversionPreflightException changed) {
+            var outcome = changed.reason() == ConversionPreflightException.Reason.SOURCE_CHANGED
+                    ? Outcome.SOURCE_CHANGED : Outcome.TRASH_FAILED;
+            return new Item(original, outcome, Optional.empty());
+        } catch (IOException | SecurityException inaccessible) {
+            return new Item(original, Outcome.TRASH_FAILED, Optional.empty());
         }
     }
 

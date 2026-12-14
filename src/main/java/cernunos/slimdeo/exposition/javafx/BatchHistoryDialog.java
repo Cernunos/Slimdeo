@@ -77,7 +77,7 @@ final class BatchHistoryDialog {
 
     BatchHistoryDialog(Window owner, Messages messages, DurableAv1Batch batch, PassagePreview preview,
                        boolean allowRetry, BooleanSupplier replaceDraft, Consumer<RetryDraft> showRetryDraft,
-                       ArchiveOriginalsDialog archives) {
+                       OriginalsDialog originals) {
         this.messages = messages;
         this.batch = batch;
         this.preview = preview;
@@ -86,7 +86,7 @@ final class BatchHistoryDialog {
         this.showRetryDraft = showRetryDraft;
         reportRows = new BatchTable(messages);
         reportResults = new BatchResults(messages);
-        reportActions = new BatchResultControls(messages, reportRows, archives,
+        reportActions = new BatchResultControls(messages, reportRows, originals,
                 id -> fileAction(id, batch::openSource),
                 id -> fileAction(id, batch::openPublished),
                 id -> fileAction(id, batch::showDestinationFolder),

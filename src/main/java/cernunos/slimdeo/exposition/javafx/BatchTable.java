@@ -3,6 +3,7 @@
 package cernunos.slimdeo.exposition.javafx;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -26,13 +27,10 @@ import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.collections.transformation.SortedList;
 import javafx.scene.control.Label;
-import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.SelectionMode;
-import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
-import javafx.scene.control.Tooltip;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
 import cernunos.slimdeo.application.batch.ContentDiscovery;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
@@ -56,6 +54,7 @@ final class BatchTable {
     private final TableColumn<Row, String> status;
     private final TableColumn<Row, String> verifiedOutput;
     private final TableColumn<Row, String> analysisStatus;
+    private final TableColumn<Row, Duration> processingTime;
     private final TableColumn<Row, Integer> executionRank = new TableColumn<>();
     private Optional<Outcome> activeFilter = Optional.empty();
     private List<Integer> executionOrder = List.of();
@@ -86,6 +85,12 @@ final class BatchTable {
         analysisStatus.setId("batch-analysis");
         analysisStatus.setMinWidth(150);
         analysisStatus.setVisible(false);
+        processingTime = BatchColumns.<Row, Duration>column(messages.text("batch.timing.column"), 195,
+                row -> row.processingTime, duration -> duration == null ? "–" : messages.formatDuration(duration), false);
+        processingTime.setId("batch-processing-time-column");
+        processingTime.setMinWidth(195);
+        processingTime.setMaxWidth(210);
+        processingTime.setVisible(false);
         executionRank.setId("batch-execution-order");
         executionRank.setText(messages.text("batch.queue.order"));
         executionRank.setPrefWidth(84);
@@ -94,7 +99,7 @@ final class BatchTable {
         executionRank.setReorderable(false);
         executionRank.setVisible(false);
         executionRank.setCellValueFactory(cell -> cell.getValue().executionRank);
-        table.getColumns().setAll(List.of(executionRank, source, destination, status, verifiedOutput, analysisStatus));
+        table.getColumns().setAll(List.of(executionRank, source, destination, status, processingTime, verifiedOutput, analysisStatus));
         table.setPlaceholder(new Label(messages.text("batch.empty")));
         table.getSelectionModel().selectedItemProperty().addListener((property, previous, selected) -> {
             details.textProperty().unbind();
@@ -257,6 +262,7 @@ final class BatchTable {
                       boolean saved, Optional<ContentDiscovery> discovery, Set<Path> verified, Set<Path> excluded) {
         showExecutionOrder(List.of());
         analysisStatus.setVisible(false);
+        processingTime.setVisible(saved);
         verifiedOutput.setVisible(!verified.isEmpty());
         var contentSearch = discovery.filter(ContentDiscovery::enabled);
         status.setText(messages.text(saved || contentSearch.isPresent() ? "batch.status" : "batch.destinationStatus"));
@@ -305,6 +311,7 @@ final class BatchTable {
 
     private void update(Row row, Update update) {
         row.state = update.state();
+        row.processingTime.set(update.result().flatMap(Av1ConversionResult::processingTime).orElse(null));
         row.passage = update.outputStatus().filter(status -> status == PublishedOutputStatus.MATCHES)
                 .flatMap(ignored -> update.result()).filter(Av1ConversionResult::published)
                 .flatMap(Av1ConversionResult::passage);
@@ -393,6 +400,7 @@ final class BatchTable {
         private final ReadOnlyStringWrapper analysisStatus = new ReadOnlyStringWrapper();
         private final ReadOnlyStringWrapper description = new ReadOnlyStringWrapper("");
         private final ReadOnlyObjectWrapper<Integer> executionRank = new ReadOnlyObjectWrapper<>();
+        private final ReadOnlyObjectWrapper<Duration> processingTime = new ReadOnlyObjectWrapper<>();
         private final ReadOnlyObjectWrapper<Outcome> outcome;
         private State state = State.NOT_RUN;
         private Optional<PassageReport> passage = Optional.empty();
@@ -457,31 +465,6 @@ final class BatchTable {
 
     private TableColumn<Row, String> column(String title, double width, Function<Row, ObservableValue<String>> value,
                                             boolean wrap) {
-        var column = new TableColumn<Row, String>(messages.text(title));
-        column.setPrefWidth(width);
-        column.setMinWidth(100);
-        column.setReorderable(false);
-        column.setCellValueFactory(cell -> value.apply(cell.getValue()));
-        column.setCellFactory(ignored -> {
-            var cell = new TableCell<Row, String>() {
-                private final Tooltip tooltip = new Tooltip();
-
-                @Override
-                protected void updateItem(String item, boolean empty) {
-                    super.updateItem(item, empty);
-                    setText(empty ? null : item);
-                    if (empty || item == null || item.isEmpty()) {
-                        setTooltip(null);
-                    } else {
-                        tooltip.setText(item);
-                        setTooltip(tooltip);
-                    }
-                }
-            };
-            cell.setWrapText(wrap);
-            cell.setTextOverrun(wrap ? OverrunStyle.CLIP : OverrunStyle.LEADING_ELLIPSIS);
-            return cell;
-        });
-        return column;
+        return BatchColumns.column(messages.text(title), width, value, Function.identity(), wrap);
     }
 }

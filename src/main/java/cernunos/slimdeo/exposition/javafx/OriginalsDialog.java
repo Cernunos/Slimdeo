@@ -5,6 +5,7 @@ package cernunos.slimdeo.exposition.javafx;
 import java.nio.file.Path;
 import java.util.StringJoiner;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import javafx.concurrent.Task;
 import javafx.event.ActionEvent;
 import javafx.scene.control.Button;
@@ -17,19 +18,34 @@ import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Modality;
 import javafx.stage.Window;
-import cernunos.slimdeo.application.batch.ArchiveOriginals;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Outcome;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Result;
+import cernunos.slimdeo.application.batch.OriginalFileActions;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Outcome;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Result;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 
-/** Separate, explicit archive action for a completed batch with verified publications. */
-final class ArchiveOriginalsDialog {
-    private static final String TITLE = "batch.originals.action";
-    private final Messages messages;
-    private final ArchiveOriginals originals;
+/** Explicit actions for originals of a completed batch with verified publications. */
+final class OriginalsDialog {
+    private enum Operation {
+        ARCHIVE("batch.originals.", Outcome.MOVED), TRASH("batch.originals.trash.", Outcome.TRASHED);
 
-    ArchiveOriginalsDialog(Messages messages, ArchiveOriginals originals) {
+        private final String prefix;
+        private final Outcome success;
+
+        Operation(String prefix, Outcome success) {
+            this.prefix = prefix;
+            this.success = success;
+        }
+
+        String key(String suffix) {
+            return prefix + suffix;
+        }
+    }
+
+    private final Messages messages;
+    private final OriginalFileActions originals;
+
+    OriginalsDialog(Messages messages, OriginalFileActions originals) {
         this.messages = messages;
         this.originals = originals;
     }
@@ -39,7 +55,7 @@ final class ArchiveOriginalsDialog {
                 && snapshot.updates().stream().allMatch(BatchRun::isComplete);
     }
 
-    void show(Window owner, UUID batchId) {
+    void showArchive(Window owner, UUID batchId) {
         var picker = new DirectoryChooser();
         picker.setTitle(messages.text("batch.originals.choose"));
         var chosen = picker.showDialog(owner);
@@ -49,20 +65,27 @@ final class ArchiveOriginalsDialog {
         Path destination = chosen.toPath();
         var dialogs = new BatchDialogs(owner, messages);
         if (dialogs.confirmOriginalArchive(destination)) {
-            transfer(owner, dialogs, batchId, destination);
+            run(owner, dialogs, Operation.ARCHIVE, () -> originals.archive(batchId, destination));
         }
     }
 
-    private void transfer(Window owner, BatchDialogs dialogs, UUID batchId, Path destination) {
+    void showTrash(Window owner, UUID batchId) {
+        var dialogs = new BatchDialogs(owner, messages);
+        if (dialogs.confirmOriginalTrash()) {
+            run(owner, dialogs, Operation.TRASH, () -> originals.trash(batchId));
+        }
+    }
+
+    private void run(Window owner, BatchDialogs dialogs, Operation operation, Callable<Result> action) {
         var dialog = new Dialog<Void>();
         dialog.initOwner(owner);
         dialog.initModality(Modality.WINDOW_MODAL);
-        dialog.setTitle(messages.text(TITLE));
+        dialog.setTitle(messages.text(operation.key("action")));
         var pane = dialog.getDialogPane();
         pane.setId("batch-originals-progress");
         pane.setPrefWidth(400);
 
-        var status = new Label(messages.text("batch.originals.progress"));
+        var status = new Label(messages.text(operation.key("progress")));
         status.setWrapText(true);
         var progress = new ProgressBar(ProgressBar.INDETERMINATE_PROGRESS);
         progress.setMaxWidth(Double.MAX_VALUE);
@@ -76,14 +99,14 @@ final class ArchiveOriginalsDialog {
         var task = new Task<Result>() {
             @Override
             protected Result call() throws Exception {
-                return originals.archive(batchId, destination);
+                return action.call();
             }
         };
-        var worker = Thread.ofPlatform().name("slimdeo-original-archive").unstarted(task);
+        var worker = Thread.ofPlatform().name("slimdeo-original-files").unstarted(task);
         Runnable requestStop = () -> {
             if (!stop.isDisabled()) {
                 stop.setDisable(true);
-                status.setText(messages.text("batch.originals.stopping"));
+                status.setText(messages.text(operation.key("stopping")));
                 worker.interrupt();
             }
         };
@@ -95,8 +118,8 @@ final class ArchiveOriginalsDialog {
             event.consume();
             requestStop.run();
         });
-        task.setOnSucceeded(event -> showResult(dialog, dialogs, describe(task.getValue(), messages)));
-        task.setOnFailed(event -> showResult(dialog, dialogs, error(task.getException())));
+        task.setOnSucceeded(event -> showResult(dialog, dialogs, operation, describe(task.getValue(), messages, operation)));
+        task.setOnFailed(event -> showResult(dialog, dialogs, operation, error(task.getException(), operation)));
         dialog.setOnShown(event -> {
             stop.requestFocus();
             worker.start();
@@ -104,24 +127,28 @@ final class ArchiveOriginalsDialog {
         dialog.show();
     }
 
-    private String error(Throwable failure) {
+    private String error(Throwable failure, Operation operation) {
         return failure instanceof BatchStoreException ? messages.batchActionError(failure)
-                : messages.text("batch.originals.error");
+                : messages.text(operation.key("error"));
     }
 
-    private static void showResult(Dialog<Void> progress, BatchDialogs dialogs, String result) {
+    private static void showResult(Dialog<Void> progress, BatchDialogs dialogs, Operation operation, String result) {
         progress.setOnCloseRequest(null);
         progress.close();
-        dialogs.showReport(TITLE, result);
+        dialogs.showReport(operation.key("action"), result);
     }
 
     static String describe(Result result, Messages messages) {
+        return describe(result, messages, Operation.ARCHIVE);
+    }
+
+    private static String describe(Result result, Messages messages, Operation operation) {
         var report = new StringJoiner("\n");
-        long moved = result.items().stream().filter(item -> item.outcome() == Outcome.MOVED).count();
-        report.add(messages.format("batch.originals.summary", moved, result.items().size() - moved));
+        long completed = result.items().stream().filter(item -> item.outcome() == operation.success).count();
+        report.add(messages.format(operation.key("summary"), completed, result.items().size() - completed));
         result.folder().ifPresent(path -> report.add(messages.format("batch.originals.location", path)));
         if (result.interrupted()) {
-            report.add(messages.text("batch.originals.interrupted"));
+            report.add(messages.text(operation.key("interrupted")));
         }
         for (var item : result.items()) {
             report.add("").add(item.source().toString());

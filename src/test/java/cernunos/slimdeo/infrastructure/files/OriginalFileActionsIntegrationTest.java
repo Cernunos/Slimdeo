@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import cernunos.slimdeo.application.batch.ArchiveOriginals;
-import cernunos.slimdeo.application.batch.ArchiveOriginals.Outcome;
+import cernunos.slimdeo.application.batch.OriginalFileActions;
+import cernunos.slimdeo.application.batch.OriginalFileActions.Outcome;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
@@ -25,6 +25,7 @@ import cernunos.slimdeo.application.batch.StoredRow;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.files.OriginalArchiveFiles;
+import cernunos.slimdeo.application.files.OriginalTrashFiles;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ArchiveOriginalsIntegrationTest {
+class OriginalFileActionsIntegrationTest {
     private static final String ORIGINAL = "Original video data for the archive proof";
     private static final String VERIFIED = "verified MKV";
     private static final String REPLACEMENT = "replaced MKV";
@@ -124,7 +125,7 @@ class ArchiveOriginalsIntegrationTest {
             }
         };
 
-        var result = new ArchiveOriginals(store, files, instrumented).archive(saved.id(), archives);
+        var result = archiveService(instrumented).archive(saved.id(), archives);
 
         assertEquals(Outcome.OUTPUT_UNAVAILABLE, result.items().getFirst().outcome());
         assertEquals(ORIGINAL, Files.readString(entry.source()));
@@ -170,17 +171,60 @@ class ArchiveOriginalsIntegrationTest {
             }
         };
 
-        var result = new ArchiveOriginals(store, files, instrumented).archive(saved.id(), archives);
+        var result = archiveService(instrumented).archive(saved.id(), archives);
 
         assertTrue(result.interrupted());
-        assertEquals(List.of(Outcome.MOVED), result.items().stream().map(ArchiveOriginals.Item::outcome).toList());
+        assertEquals(List.of(Outcome.MOVED), result.items().stream().map(OriginalFileActions.Item::outcome).toList());
         assertFalse(Files.exists(saved.plan().entries().getFirst().source()));
         assertEquals(ORIGINAL, Files.readString(saved.plan().entries().getLast().source()));
         assertEquals(ORIGINAL, Files.readString(result.items().getFirst().detail().orElseThrow()));
     }
 
-    private ArchiveOriginals service() {
-        return new ArchiveOriginals(store, files, new LocalOriginalArchiveFiles());
+    private OriginalFileActions service() {
+        return archiveService(new LocalOriginalArchiveFiles());
+    }
+
+    private OriginalFileActions archiveService(OriginalArchiveFiles archiveFiles) {
+        return new OriginalFileActions(store, files, archiveFiles, (path, fingerprint, verify) -> {
+            throw new AssertionError("An archive must leave the Trash untouched");
+        });
+    }
+
+    @Test
+    void sendsOnlyVerifiedOriginalsToTheTrash() throws Exception {
+        var saved = record(plan(source("first"), source("second")), Phase.PUBLISHED, Phase.PUBLISHED);
+        var first = saved.plan().entries().getFirst();
+        var second = saved.plan().entries().getLast();
+        Files.writeString(second.destination().orElseThrow(), REPLACEMENT);
+        var bin = Files.createDirectory(root.resolve("test-trash"));
+        var originals = new OriginalFileActions(store, files, new LocalOriginalArchiveFiles(), (path, hash, verify) -> {
+            assertEquals(first.source().toRealPath(), path);
+            assertEquals(files.sha256(path), hash);
+            verify.verify();
+            Files.move(path, bin.resolve(path.getFileName()));
+        });
+
+        var result = originals.trash(saved.id());
+
+        assertEquals(List.of(Outcome.TRASHED, Outcome.OUTPUT_UNAVAILABLE),
+                result.items().stream().map(OriginalFileActions.Item::outcome).toList());
+        assertFalse(Files.exists(first.source()));
+        assertEquals(ORIGINAL, Files.readString(second.source()));
+        assertEquals(VERIFIED, Files.readString(first.destination().orElseThrow()));
+        assertEquals(ORIGINAL, Files.readString(bin.resolve(first.source().getFileName())));
+    }
+
+    @Test
+    void preservesTheOriginalWhenThereIsNoRecoverableTrash() throws Exception {
+        var saved = record(plan(source("no-trash")), Phase.PUBLISHED);
+        var originals = new OriginalFileActions(store, files, new LocalOriginalArchiveFiles(), (path, hash, verify) -> {
+            throw new OriginalTrashFiles.TrashUnavailable();
+        });
+
+        var result = originals.trash(saved.id());
+
+        assertEquals(Outcome.TRASH_UNAVAILABLE, result.items().getFirst().outcome());
+        assertEquals(ORIGINAL, Files.readString(saved.plan().entries().getFirst().source()));
     }
 
     private Path source(String name) throws IOException {
