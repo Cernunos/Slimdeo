@@ -38,7 +38,7 @@ public final class Ffprobe implements VideoInspector {
     private static final int MAX_REPORT_BYTES = 64 * 1024;
     private static final String REPORT_FIELDS = "stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,"
             + "profile,avg_frame_rate,field_order,color_primaries,color_transfer,color_space,color_range,"
-            + "channels,sample_rate,bits_per_sample:stream_disposition=attached_pic:stream_side_data=side_data_type"
+            + "channels,sample_rate,bits_per_sample:stream_disposition=attached_pic:stream_side_data=side_data_type,rotation"
             + ":chapter=id:format=duration";
 
     @Override
@@ -140,10 +140,11 @@ public final class Ffprobe implements VideoInspector {
             }
             Element format = (Element) document.getElementsByTagName("format").item(0);
             int chapters = document.getElementsByTagName("chapter").getLength();
+            var sideData = sideData(video);
             var details = new Details(video.getAttribute("profile"), frameRate(video.getAttribute("avg_frame_rate")),
                     video.getAttribute("field_order"), video.getAttribute("color_primaries"),
                     video.getAttribute("color_transfer"), video.getAttribute("color_space"),
-                    video.getAttribute("color_range"), sideData(video), tracks, chapters);
+                    video.getAttribute("color_range"), sideData.types(), sideData.rotation(), tracks, chapters);
             return new VideoInfo(codec, width, height, video.getAttribute("pix_fmt"), duration(format), fileSize,
                     Optional.of(details));
         } catch (ParserConfigurationException | SAXException | ArithmeticException | NumberFormatException error) {
@@ -167,17 +168,49 @@ public final class Ffprobe implements VideoInspector {
         return disposition != null && "1".equals(disposition.getAttribute("attached_pic"));
     }
 
-    private static List<String> sideData(Element stream) {
-        var result = new ArrayList<String>();
+    private static VideoSideData sideData(Element stream) {
+        var types = new ArrayList<String>();
+        OptionalInt rotation = OptionalInt.empty();
         var values = stream.getElementsByTagName("side_data");
         for (int index = 0; index < values.getLength(); index++) {
-            String type = ((Element) values.item(index)).getAttribute("side_data_type");
+            var item = (Element) values.item(index);
+            String type = item.getAttribute("type");
+            if (type.isBlank()) {
+                type = sideDataValue(item, "side_data_type");
+            }
             if (!type.isBlank()) {
-                result.add(type);
+                types.add(type);
+            }
+            if ("Display Matrix".equals(type) && rotation.isEmpty()) {
+                rotation = rotation(sideDataValue(item, "rotation"));
             }
         }
-        return result;
+        return new VideoSideData(types, rotation);
     }
+
+    private static String sideDataValue(Element item, String key) {
+        if (item.hasAttribute(key)) {
+            return item.getAttribute(key);
+        }
+        var data = item.getElementsByTagName("side_datum");
+        for (int index = 0; index < data.getLength(); index++) {
+            var entry = (Element) data.item(index);
+            if (key.equals(entry.getAttribute("key"))) {
+                return entry.getAttribute("value");
+            }
+        }
+        return "";
+    }
+
+    private static OptionalInt rotation(String value) {
+        try {
+            return OptionalInt.of(Integer.parseInt(value));
+        } catch (NumberFormatException unavailable) {
+            return OptionalInt.empty();
+        }
+    }
+
+    private record VideoSideData(List<String> types, OptionalInt rotation) { }
 
     private static Optional<BigDecimal> frameRate(String value) {
         if (!value.matches("[1-9][0-9]*/[1-9][0-9]*")) {
