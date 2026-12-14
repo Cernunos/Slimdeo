@@ -78,6 +78,8 @@ La **bêta publique 0.1.6** permet de convertir des lots en AV1/MKV avec vérifi
 
 La priorité va à une conversion sûre et compréhensible sur des fichiers réels, puis à la réduction de son temps total. Le tableau ordonne les livraisons. Des mesures indépendantes peuvent avancer pendant la validation d’un candidat. Les numéros historiques identifient les chantiers. [Prompt du lot à engager](prompt-prochain-lot.md)
 
+Au 14 décembre 2026, la PR #56 est prête pour revue à `cca5f90e`. La CI et la qualification des paquets issus de `f9335aba` sont vertes sous Windows x64, Windows 11 Arm en émulation x64 et Ubuntu. Le DEB exact a aussi été vérifié en environnement de test, avec lancement français et conversion avec outils embarqués. La recette complémentaire a vérifié la couverture des durées, un ancien rapport sans mesure, l’archivage et son reçu, la mise à la corbeille et la restauration à l’identique. Un MKV remplacé et une corbeille indisponible laissent les originaux intacts. La recette sur les postes physiques de destination et la décision de fusion restent à consigner. [PR #56](https://github.com/Cernunos/Slimdeo/pull/56) · [Qualification des paquets](https://github.com/Cernunos/Slimdeo/actions/runs/49391085730)
+
 | Ordre | Incrément | Résultat pour l’utilisateur et preuve de fin |
 | --- | --- | --- |
 | 1 | **Terminer la bêta de la PR #56** (12, 15 et 10A) | Sur le paquet exact, retrouver le gain en Mo et en pourcentage, le temps par fichier, le cumul et la couverture du lot. Confirmer l’archivage et la mise à la corbeille sur des fichiers d’essai, la restauration, les refus et la préservation des sources. Consigner ce qui a été réellement exercé sous Windows et Ubuntu. Valider le numéro de révision et remettre les liens d’installation. |

@@ -1,14 +1,14 @@
 # Prompt du prochain lot Slimdeo
 
-Travaille sur **`Cernunos/Slimdeo`**. Lis `AGENTS.md`, `docs/architecture.md`, `docs/modele-metier.md`, `docs/feuille-de-route.md` et `docs/qualification-videotheque-multiappareils.md`. Utilise la feuille de route comme référence de priorité et livre **un seul incrément cohérent**.
+Travaille sur **`Cernunos/Slimdeo`**. Lis `AGENTS.md`, `docs/architecture.md`, `docs/modele-metier.md`, `docs/feuille-de-route.md` et `docs/qualification-videotheque-multiappareils.md`. La feuille de route et ce prompt sont maintenus sur `planning/archives-et-performance` jusqu’à leur intégration. Utilise la dernière feuille vérifiée comme référence de priorité et livre **un seul incrément cohérent**.
 
 Applique les critères de [qualification publique](feuille-de-route.md#qualification-pour-la-diffusion-publique) au périmètre touché. Décris les profils pris en charge par leurs caractéristiques et leurs preuves. Utilise les fichiers d’Alexandre pour la reproduction, des mires pour les limites et une réserve réelle indépendante pour établir la couverture annoncée. Précise le parcours CPU et les configurations effectivement exercées. Les recettes NVIDIA et AMD demandent leurs propres preuves sur les systèmes et pilotes concernés lorsqu’un lot les introduit ou les modifie.
 
-## Choisir la branche à traiter
+## Point de départ vérifié
 
-Vérifie l’état réel de `main`, de la **PR #56**, de son SHA de tête et de ses vérifications. Le point de départ documenté est `main` à `3cd9978` et #56 à `cca5f90e`. Utilise le SHA effectivement vérifié au démarrage.
+Vérifie l’état réel de `main` et de la **PR #56**. La dernière qualification documentée correspond à la tête `cca5f90e` et à la révision de construction `f9335aba`. Les vérifications CI et les paquets Windows et Ubuntu ont réussi. Les preuves et liens des installateurs figurent dans la PR. [PR #56](https://github.com/Cernunos/Slimdeo/pull/56) · [Paquets qualifiés](https://github.com/Cernunos/Slimdeo/actions/runs/49391085730)
 
-- **Si #56 est ouverte**, termine cette PR. Suis la CI et les installateurs Windows et Ubuntu jusqu’au résultat, traite les échecs récupérables, puis lie les paquets et leur révision. Exerce le bilan et l’historique, les durées disponibles et manquantes, l’archivage, la mise à la corbeille après confirmation et la restauration sur fichiers synthétiques. Vérifie le comportement si la sortie a changé ou si la corbeille est indisponible. Consigne ce qui reste à exercer sur un poste physique. Laisse la décision de fusion et de diffusion à Alexandre. Passe ensuite à la clause de passation.
+- **Si #56 est ouverte**, consigne les nouveaux retours de recette dans cette seule PR et revalide les preuves touchées si sa tête change. Si la tête et les preuves sont identiques, présente le résultat déjà qualifié et laisse la décision de fusion et de diffusion à Alexandre. La recette de bureau sur les postes physiques de destination reste à consigner. Passe ensuite à la clause de passation.
 - **Si #56 est intégrée**, repars de `main` au SHA vérifié et engage le lot Sony ci-dessous. Si elle a été fermée sans intégration, consigne le motif et résous ce point de départ avant d’engager un autre lot.
 
 ## Premier lot de développement après #56
