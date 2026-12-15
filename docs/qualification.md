@@ -22,7 +22,7 @@ python3 -m unittest discover -s packaging -p 'test_*.py'
 PYTHONPATH=packaging python3 -m unittest windows.test_resources
 ```
 
-Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`. Qualified tools: [.github/actions/qualified-ffmpeg](../.github/actions/qualified-ffmpeg/action.yml); private tools: [native build](../packaging/media/README.md). Tests that require special platform capabilities must explicitly justify skips. The exact qualification scripts reside under [tools](../tools) and [packaging](../packaging). Native fixture generation is documented [with its sources](../src/test/resources/media/README.md).
+Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`. On Linux CI the results presentation also runs on a virtual display: `xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw -Dtest=BatchStatisticsUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test`. This renders the actual JavaFX result components in French and German, checks keyboard table navigation, minimum-width layout and exact segment widths, and writes anonymous fixture screenshots under `target/batch-statistics-ui`. No physical desktop acceptance is implied. Qualified tools: [.github/actions/qualified-ffmpeg](../.github/actions/qualified-ffmpeg/action.yml); private tools: [native build](../packaging/media/README.md). Tests that require special platform capabilities must explicitly justify skips. The exact qualification scripts reside under [tools](../tools) and [packaging](../packaging). Native fixture generation is documented [with its sources](../src/test/resources/media/README.md).
 
 ## Regression matrix
 
