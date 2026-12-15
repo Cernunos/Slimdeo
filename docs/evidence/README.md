@@ -12,6 +12,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — qualification launch checkpoints](lot-a-qualification-checkpoints-2026-12-15.md) — fourth increment, partial receipts and independent corpus hash evidence.
 - [Lot A — desktop execution checkpoints](lot-a-desktop-checkpoints-2026-12-15.md) — fifth increment, shared monitoring and bounded anonymous desktop diagnostic.
 - [Lot A — preparation and integrity observations](lot-a-preparation-observations-2026-12-15.md) — sixth increment, measured integrity passes, run-level timing and launcher/fallback diagnostics.
+- [Lot A — shared outcome projection](lot-a-outcome-projection-2026-12-15.md) — seventh increment, historical versus available evidence and parity of report projections.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

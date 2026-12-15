@@ -5,6 +5,9 @@ package cernunos.slimdeo.application.batch;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -18,6 +21,11 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
+import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.CODEC;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.DISPLAY_ROTATION;
@@ -32,7 +40,7 @@ class BatchSavingsTest {
         var updates = List.of(published(0, 1000, 500, "95.7"), published(1, 9000, 1000, "97.1"),
                 published(2, 1000, 700, "96.0"));
         var descriptions = List.of(video("hevc", "0"), video("hevc", "0"), video("hevc", "-90"));
-        var report = BatchSavings.from(3, updates, index -> Optional.of(descriptions.get(index)));
+        var report = savings(3, updates, index -> Optional.of(descriptions.get(index)));
 
         assertEquals(2, report.profiles().size());
         var landscape = report.profiles().getFirst();
@@ -58,7 +66,7 @@ class BatchSavingsTest {
                 observed(4, PublishedOutputStatus.UNAVAILABLE),
                 update(5, State.PUBLISHED, result(10_000, 100, "99"), Optional.empty()),
                 update(6, State.REJECTED, result(10_000, 100, "99"), Optional.empty()));
-        var report = BatchSavings.unclassified(8, updates);
+        var report = savings(8, updates, ignored -> Optional.empty());
         var overall = report.overall();
 
         assertEquals(8, overall.total());
@@ -75,7 +83,7 @@ class BatchSavingsTest {
     void usesPixelAspectRatioAndLeavesUnqualifiedGeometryUndetermined() {
         var pixelAspect = new MediaDiagnostic(Map.of(CODEC, "h264", WIDTH, "720", HEIGHT, "720", PIXEL_ASPECT_RATIO, "2:1"),
                 List.of());
-        var report = BatchSavings.from(3, List.of(),
+        var report = savings(3, List.of(),
                 index -> Optional.of(List.of(pixelAspect, video("h264", "45"), video("hevc", "90")).get(index)));
 
         assertEquals(List.of(Orientation.LANDSCAPE, Orientation.UNSPECIFIED, Orientation.PORTRAIT),
@@ -86,10 +94,20 @@ class BatchSavingsTest {
 
     @Test
     void keepsByteCountsExactBeyondALong() {
-        var report = BatchSavings.unclassified(2, List.of(published(0, Long.MAX_VALUE, 1000, "95"),
-                published(1, Long.MAX_VALUE, 1000, "95")));
+        var report = savings(2, List.of(published(0, Long.MAX_VALUE, 1000, "95"),
+                published(1, Long.MAX_VALUE, 1000, "95")), ignored -> Optional.empty());
         assertEquals(BigInteger.valueOf(Long.MAX_VALUE).multiply(BigInteger.TWO).subtract(BigInteger.valueOf(2000)),
                 report.overall().savedBytes());
+    }
+
+    private static BatchSavings savings(int count, List<Update> updates, IntFunction<Optional<MediaDiagnostic>> descriptions) {
+        var entries = IntStream.range(0, count).mapToObj(index -> {
+            Path source = Path.of(index + ".mp4").toAbsolutePath();
+            return new BatchPlan.Entry(source, Optional.of(new FileIdentity(source, Optional.empty(), 0, Instant.EPOCH,
+                    Instant.EPOCH)), Optional.of(source.getParent()), Optional.of(Path.of(index + ".mkv")), Optional.empty());
+        }).toList();
+        return BatchOutcome.from(new BatchPlan(entries), new BatchRecipe(95, AudioMode.COPY, VideoTreatment.PRESERVE),
+                updates, descriptions).savings();
     }
 
     private static MediaDiagnostic video(String codec, String rotation) {

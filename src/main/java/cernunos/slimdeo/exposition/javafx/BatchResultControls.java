@@ -23,7 +23,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.util.StringConverter;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
-import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
+import cernunos.slimdeo.application.batch.BatchOutcome.Outcome;
 
 /** Result actions follow the selected plan identities whenever the table is sorted or filtered. */
 final class BatchResultControls {

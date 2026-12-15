@@ -110,6 +110,46 @@ class BatchDiagnosticReportTest {
         assertFalse(after.fields().toString().contains(source.getFileName().toString()));
     }
 
+    @Test
+    void exportsTheSameOutcomeAsBothSnapshotsAndRevalidatesChangedOutputs() throws Exception {
+        var files = new LocalBatchFiles();
+        var source = Files.writeString(directory.resolve("private-source.mp4"), "original data to preserve");
+        var output = Files.writeString(directory.resolve("private-output.mkv"), "verified");
+        var entry = new Entry(source, files.sourceIdentity(source), Optional.of(directory), Optional.of(output), Optional.empty());
+        var result = new Av1ConversionResult(output, 95, 30, Optional.of(new BigDecimal("95.04")),
+                Files.size(source), Files.size(output), Optional.empty(), false);
+        var row = new StoredRow(Phase.PUBLISHED, Optional.of(result), Optional.of(files.sha256(source)),
+                Optional.of(files.sha256(output)), Optional.empty())
+                .withMediaDiagnostic(Optional.of(new MediaDiagnostic(Map.of(MediaDiagnostic.Field.CODEC, "h264"), List.of())));
+        var batch = new StoredBatch(UUID.randomUUID(), 95, new BatchPlan(List.of(entry)), List.of(row));
+        var actions = new BatchReportActions(files, Optional.empty());
+        var active = BatchSnapshotProjection.from(batch, true, actions);
+        var history = BatchSnapshotProjection.from(batch, false, actions);
+        var export = BatchDiagnosticReport.capture(batch, actions, path -> {
+            throw new AssertionError("Rendering captured evidence must not inspect source");
+        });
+
+        assertEquals(active.outcome(), history.outcome());
+        assertEquals(BatchOutcomeJson.describe(active.outcome()), export.fields().get("outcome"));
+        assertEquals("MATCHES", object(rows(export).getFirst()).get("output_status"));
+        assertEquals(1, active.outcome().overall().quality().targetMet());
+        assertEquals(1, active.outcome().overall().quality().proofUnknown());
+        assertEquals(1, active.outcome().overall().savings().measured());
+
+        Files.writeString(output, "external");
+        var changed = BatchSnapshotProjection.from(batch, false, actions);
+        var after = BatchDiagnosticReport.capture(batch, actions, path -> {
+            throw new AssertionError("Rendering captured evidence must not inspect source");
+        });
+        assertEquals(BatchOutcomeJson.describe(changed.outcome()), after.fields().get("outcome"));
+        assertEquals("REPLACED", object(rows(after).getFirst()).get("output_status"));
+        assertEquals(active.outcome().overall().quality(), changed.outcome().overall().quality());
+        assertEquals(0, changed.outcome().overall().savings().measured());
+        assertFalse(after.fields().toString().contains(source.getFileName().toString()));
+        assertFalse(after.fields().toString().contains(output.getFileName().toString()));
+        assertEquals("original data to preserve", Files.readString(source));
+    }
+
     private Entry entry(String source, String output) {
         var path = directory.resolve(source);
         var identity = new FileIdentity(path, Optional.empty(), 300, Instant.EPOCH, Instant.EPOCH);

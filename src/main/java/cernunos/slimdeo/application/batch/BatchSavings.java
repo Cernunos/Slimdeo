@@ -5,12 +5,9 @@ package cernunos.slimdeo.application.batch;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.MathContext;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.IntFunction;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
@@ -52,38 +49,13 @@ public record BatchSavings(Summary overall, List<Profile> profiles) {
         profiles = List.copyOf(profiles);
     }
 
-    static BatchSavings unclassified(int totalRows, List<Update> updates) {
-        return from(totalRows, updates, ignored -> Optional.empty());
-    }
-
-    static BatchSavings from(int totalRows, List<Update> updates, IntFunction<Optional<MediaDiagnostic>> descriptions) {
-        var updatesByIndex = new HashMap<Integer, Update>();
-        updates.forEach(update -> updatesByIndex.put(update.index(), update));
-        var overall = new Accumulator();
-        var profiles = new HashMap<ProfileKey, Accumulator>();
-        for (int index = 0; index < totalRows; index++) {
-            var profile = ProfileKey.from(descriptions.apply(index));
-            Update update = updatesByIndex.get(index);
-            overall.add(update);
-            profiles.computeIfAbsent(profile, ignored -> new Accumulator()).add(update);
-        }
-        var groups = profiles.entrySet().stream().map(entry -> entry.getKey().describe(entry.getValue().summary()))
-                .sorted(Comparator.comparing((Profile profile) -> profile.codec().orElse(null),
-                        Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Profile::orientation))
-                .toList();
-        return new BatchSavings(overall.summary(), groups);
-    }
-
-    private record ProfileKey(Optional<String> codec, Orientation orientation) {
-        private static ProfileKey from(Optional<MediaDiagnostic> diagnostic) {
+    record ProfileKey(Optional<String> codec, Orientation orientation) {
+        static ProfileKey from(Optional<MediaDiagnostic> diagnostic) {
             var video = diagnostic.map(MediaDiagnostic::video).orElseGet(Map::of);
             var codec = Optional.ofNullable(video.get(CODEC));
             return new ProfileKey(codec, codec.isPresent() ? displayOrientation(video) : Orientation.UNSPECIFIED);
         }
 
-        private Profile describe(Summary summary) {
-            return new Profile(codec, orientation, summary);
-        }
     }
 
     private static Orientation displayOrientation(Map<Field, String> video) {
@@ -105,7 +77,7 @@ public record BatchSavings(Summary overall, List<Profile> profiles) {
         };
     }
 
-    private static final class Accumulator {
+    static final class Accumulator {
         private int total;
         private int available;
         private int measured;
@@ -113,13 +85,15 @@ public record BatchSavings(Summary overall, List<Profile> profiles) {
         private BigInteger mkvBytes = BigInteger.ZERO;
         private Optional<ScoreRange> vmaf = Optional.empty();
 
-        private void add(Update update) {
+        boolean add(Update update) {
+            int previouslyMeasured = measured;
             total++;
             if (update != null && update.state() == State.PUBLISHED
                     && update.outputStatus().orElse(null) == PublishedOutputStatus.MATCHES) {
                 available++;
                 update.result().filter(Av1ConversionResult::published).ifPresent(this::measure);
             }
+            return measured != previouslyMeasured;
         }
 
         private void measure(Av1ConversionResult result) {
@@ -128,12 +102,12 @@ public record BatchSavings(Summary overall, List<Profile> profiles) {
                 mkvBytes = mkvBytes.add(BigInteger.valueOf(result.candidateBytes()));
                 measured++;
             }
-            result.vmafScore().ifPresent(score -> vmaf = Optional.of(vmaf
+            result.vmafScore().filter(BatchQuality::validVmaf).ifPresent(score -> vmaf = Optional.of(vmaf
                     .map(range -> new ScoreRange(range.min().min(score), range.max().max(score)))
                     .orElseGet(() -> new ScoreRange(score, score))));
         }
 
-        private Summary summary() {
+        Summary summary() {
             return new Summary(total, available, measured, sourceBytes, mkvBytes, vmaf);
         }
     }
