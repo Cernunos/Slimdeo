@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
 import cernunos.slimdeo.application.batch.BatchRunControl;
+import cernunos.slimdeo.application.batch.RunPreparation;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
@@ -32,7 +33,8 @@ final class BatchRun {
     private final Consumer<List<Integer>> showOrder;
     private final PendingBatchUpdates pending = new PendingBatchUpdates();
     private final AtomicReference<List<Integer>> pendingOrder = new AtomicReference<>();
-    private final BatchRunControl control = new BatchRunControl(pendingOrder::set);
+    private final AtomicReference<RunPreparation> pendingPreparation = new AtomicReference<>();
+    private final BatchRunControl control = new BatchRunControl(pendingOrder::set, pendingPreparation::set);
     private final AnimationTimer refresh;
     private final Set<Integer> completed = new HashSet<>();
 
@@ -75,6 +77,10 @@ final class BatchRun {
     }
 
     private void showPendingUpdates() {
+        var preparation = pendingPreparation.getAndSet(null);
+        if (preparation != null) {
+            showProgress.accept(preparationProgress(preparation));
+        }
         for (Update update : pending.drain()) {
             showRow.accept(update);
             if (update.step().isPresent()) {
@@ -94,6 +100,13 @@ final class BatchRun {
             case PUBLISHED, REJECTED, CONFLICT, FAILED -> true;
             case RUNNING, INTERRUPTED, NOT_RUN -> false;
         };
+    }
+
+    private Progress preparationProgress(RunPreparation preparation) {
+        String label = messages.text("batch.preparation." + preparation.phase().name());
+        String phase = preparation.read().map(read -> label + " · " + FingerprintText.describe(messages, read))
+                .orElse(label);
+        return new Progress(ExecutionTimingText.describePreparation(messages, phase, preparation.timing()), preparation.fraction());
     }
 
     private Progress progress(Update update) {

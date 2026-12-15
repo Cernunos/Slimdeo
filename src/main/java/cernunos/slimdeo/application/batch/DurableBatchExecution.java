@@ -7,7 +7,6 @@ import java.io.UncheckedIOException;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.time.Instant;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.ExecutionCheckpoint.Status;
@@ -19,7 +18,7 @@ import cernunos.slimdeo.domain.batch.BatchQueue;
 final class DurableBatchExecution {
     @FunctionalInterface
     interface Preparation<E extends Exception> {
-        StoredBatch prepare() throws IOException, E;
+        StoredBatch prepare(Consumer<RunPreparation> observations) throws IOException, E;
     }
 
     private final ConvertAv1Batch converter;
@@ -44,11 +43,13 @@ final class DurableBatchExecution {
     <E extends Exception> void execute(BatchStore.Locked locked, Consumer<Update> updates, BatchRunControl control,
                                        Preparation<E> preparation) throws IOException, E {
         var checkpoint = new ExecutionCheckpoint(locked);
-        try {
-            var batch = preparation.prepare();
+        try (var observations = new RunObservations(control, checkpoint, updates)) {
+            observations.preparing(new RunPreparation(RunPreparation.Phase.APPROVING));
+            var batch = preparation.prepare(observations::preparing);
+            observations.prepared();
             checkpoint.prepared(batch.rows().size());
             var recording = new BatchRecorder(locked, batch, files, inspector);
-            run(batch, recording, updates, control, checkpoint);
+            run(batch, recording, control, observations);
             checkpoint.finish(status(recording));
         } catch (UncheckedIOException failure) {
             checkpoint.failed(failure.getCause());
@@ -66,28 +67,12 @@ final class DurableBatchExecution {
         return recording.resumable() ? Status.PAUSED : Status.COMPLETE;
     }
 
-    private void run(StoredBatch batch, BatchRecorder recording, Consumer<Update> updates, BatchRunControl control,
-                     ExecutionCheckpoint checkpoint) throws IOException {
+    private void run(StoredBatch batch, BatchRecorder recording, BatchRunControl control,
+                     RunObservations observations) throws IOException {
         var queue = new BatchQueue(batch.executionOrder(), recording::waiting);
         control.showOrder(batch.executionOrder());
-        var latest = new AtomicReference<Update>();
-        try (var monitor = new ExecutionMonitor(update -> {
-            if (update.timing().filter(ExecutionTiming::heartbeat).isEmpty()) {
-                latest.set(update);
-            }
-            updates.accept(update);
-        })) {
-            control.connect(monitor);
-            try {
-                converter.run(batch.plan(), batch.defaultRecipe(), () -> next(queue, recording, control), raw -> {
-                    monitor.accept(raw);
-                    // Never write on a JavaFX pulse or while the monitor's delivery lock is held.
-                    checkpoint.observe(latest.get());
-                }, recording);
-            } finally {
-                control.disconnect();
-            }
-        }
+        converter.run(batch.plan(), batch.defaultRecipe(), () -> next(queue, recording, control),
+                observations::row, recording);
     }
 
     private static OptionalInt next(BatchQueue queue, BatchRecorder recording, BatchRunControl control)

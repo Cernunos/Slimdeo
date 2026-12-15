@@ -233,8 +233,11 @@ class LocalBatchFilesTest {
         long expectedBytes = Files.size(output);
         String fingerprint = files.sha256(output);
 
+        var progress = new java.util.ArrayList<cernunos.slimdeo.application.files.ReadProgress>();
         assertEquals(PublishedOutputStatus.MATCHES,
-                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));
+                files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes, progress::add));
+        assertEquals(0, progress.getFirst().bytesRead());
+        assertEquals(expectedBytes, progress.getLast().bytesRead());
         Files.delete(output);
         assertEquals(PublishedOutputStatus.MISSING,
                 files.inspectPublishedOutput(directory, output, fingerprint, expectedBytes));

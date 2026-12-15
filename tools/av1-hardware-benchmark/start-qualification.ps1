@@ -20,7 +20,7 @@ if ($gpus.Count -gt 1) {
 }
 Write-Host "GPU : $($gpu.Name) / $($gpu.DriverVersion)"
 Write-Host 'L essai compare CPU et Radeon, conserve les originaux et utilise ses propres dossiers temporaires.'
-Write-Host 'Le binaire FFmpeg de qualification sera telecharge et verifie. Seuls summary.json et checkpoint.json sont a partager, meme si le test est interrompu.'
+Write-Host 'Le binaire FFmpeg de qualification sera telecharge et verifie. Seuls launcher-checkpoint.json et les rapports summary.json et checkpoint.json sont a partager, meme si le test est interrompu.'
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Title = 'Choisir 3 a 5 videos courtes (Annuler = mires uniquement)'
 $dialog.Multiselect = $true

@@ -41,6 +41,8 @@ import cernunos.slimdeo.application.conversion.PassagePreview;
 import cernunos.slimdeo.application.conversion.SelectLut;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
+import cernunos.slimdeo.application.files.ReadProgress;
+import java.util.function.Consumer;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic.Field;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.application.power.KeepAwake;
@@ -72,6 +74,43 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class DurableAv1BatchTest {
     @TempDir
     Path directory;
+
+    @Test
+    void resumeReconcilesTheExistingPublicationWithRunLevelReadObservations() throws Exception {
+        var fixture = new Fixture();
+        assertThrows(StopProcess.class, () -> fixture.controller(Cut.AFTER_LINK).start(fixture.plan, 95, update -> { }));
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        UUID id;
+        try (var locked = store.open()) {
+            id = locked.load().orElseThrow().id();
+        }
+        var preparations = new ArrayList<RunPreparation>();
+        fixture.controller(Cut.NONE).resume(id, update -> { }, new BatchRunControl(order -> { }, preparations::add));
+        assertTrue(preparations.stream().anyMatch(value -> value.phase() == RunPreparation.Phase.RECOVER_WORKSPACE));
+        assertTrue(preparations.stream().flatMap(value -> value.read().stream()).anyMatch(value ->
+                value.purpose() == ReadProgress.Purpose.OUTPUT && value.bytesRead() == 8));
+        assertEquals(1, fixture.encoder.encodes);
+        assertEquals("verified", Files.readString(fixture.output));
+        assertTrue(Files.readString(store.executionCheckpointPath()).contains("\"read_purpose\": \"OUTPUT\""));
+    }
+
+    @Test
+    void observesCandidateThenSourceProofWithoutChangingPublication() throws Exception {
+        var fixture = new Fixture();
+        var reads = new ArrayList<ReadProgress>();
+        fixture.controller(Cut.NONE).start(fixture.plan, 95, update -> {
+            if (update.step().filter(ConversionStage.PUBLISHING::equals).isPresent()) {
+                update.fingerprint().ifPresent(reads::add);
+            }
+        });
+        var completed = reads.stream().filter(read -> read.fraction().orElse(0) == 1).toList();
+        assertEquals(List.of(ReadProgress.Purpose.CANDIDATE,
+                        ReadProgress.Purpose.SOURCE),
+                completed.stream().map(ReadProgress::purpose).toList());
+        assertEquals(List.of(8L, 14L), completed.stream().map(ReadProgress::bytesRead).toList());
+        assertEquals("verified", Files.readString(fixture.output));
+        assertEquals("original bytes", Files.readString(fixture.source));
+    }
 
     @Test
     void finishesTheCurrentVideoAndPersistsTheWaitingOrderBeforeReopening() throws Exception {
@@ -917,6 +956,11 @@ class DurableAv1BatchTest {
         @Override
         public void checkSource() throws IOException, InterruptedException {
             delegate.checkSource();
+        }
+
+        @Override
+        public void checkSource(Consumer<ReadProgress> read) throws IOException, InterruptedException {
+            delegate.checkSource(read);
         }
 
         @Override

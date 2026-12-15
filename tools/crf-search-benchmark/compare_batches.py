@@ -350,13 +350,17 @@ def stop_process_tree(process):
 
 # Mirror only the anonymous, fixed-schema progress records; native diagnostics may contain private paths.
 PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUBLISHED|REJECTED|CONFLICT|FAILED|INTERRUPTED|NOT_RUN) "
-                             rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|CORPUS_FINGERPRINT|CORPUS_INITIAL_FINGERPRINT|CORPUS_FINAL_FINGERPRINT|-) "
+                             rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|PREPARATION_APPROVING|PREPARATION_RETRY_CHECKS|PREPARATION_RECOVER_WORKSPACE|PREPARATION_RECOVER_QUEUE|CORPUS_FINGERPRINT|CORPUS_INITIAL_FINGERPRINT|CORPUS_FINAL_FINGERPRINT|-) "
                              rb"attempt=(?:[0-9]+|-) fraction=(?:[01]\.[0-9]{4}|-) "
                              rb"bytes=(?:[0-9]+|-) total=(?:[0-9]+|-) average_bps=(?:[0-9]+|-) elapsed_ms=(?:[0-9]+|-)"
                              rb"(?: max_attempts=(?:[0-9]+|-) encoder=(?:libsvtav1|libaom-av1|av1_amf|-) "
                              rb"setting_kind=(?:CRF|Q_INDEX|-) setting=(?:[0-9]+|-))?"
                              rb"(?: batch_ms=[0-9]+ row_ms=[0-9]+ stage_ms=[0-9]+ since_change_ms=[0-9]+ "
-                             rb"activity=(?:MEASURED|UNMEASURED|NO_RECENT_PROGRESS|ENDED) eta_ms=(?:[0-9]+|-) heartbeat=[01])?\r?\n")
+                             rb"activity=(?:MEASURED|UNMEASURED|NO_RECENT_PROGRESS|ENDED) eta_ms=(?:[0-9]+|-) heartbeat=[01])?(?: read_purpose=(?:SOURCE|CANDIDATE|OUTPUT))?\r?\n")
+
+
+def read_purpose(record):
+    return record.rpartition(" read_purpose=")[2] if " read_purpose=" in record else None
 
 
 def mirror_progress(log, observe=None):
@@ -517,9 +521,29 @@ class CampaignCheckpoint:
         previous = self.snapshot["last_progress"]
         self.snapshot["last_progress"] = record
         # The first observation, row/stage transitions and terminal outcomes survive a short arm.
-        transition = previous is None or previous.split(" attempt=", 1)[0] != record.split(" attempt=", 1)[0]
+        transition = (previous is None or previous.split(" attempt=", 1)[0] != record.split(" attempt=", 1)[0]
+                      or read_purpose(previous) != read_purpose(record))
         if transition or self.clock() - self.last_written >= 2:
             self.flush()
+
+    def cpu_fallback(self, reasons):
+        """Keep only bounded reason counts, before a CPU arm starts; never case IDs or native output."""
+        known = {"ENCODER_NOT_IN_BUILD", "WINDOWS_DEVICE_UNAVAILABLE", "DEVICE_OPEN_FAILED",
+                 "ADAPTER_NOT_AMD", "ADAPTER_MODEL_MISMATCH", "DRIVER_UNCONFIRMED", "NATIVE_PROBE_FAILED",
+                 "ENCODE_OR_PROOF_FAILED", "PROFILE_OUTSIDE_TRIAL", "INSPECTION_FAILED",
+                 "MISSING_VMAF_MEASUREMENT", "PARTIAL_VMAF_MEASUREMENT", "INCOMPLETE_MEDIA_CHECKS",
+                 "UNREADABLE_CANDIDATE", "DIMENSIONS_CHANGED", "TIMELINE_CHANGED", "COLOR_CHANGED",
+                 "CHROMA_NOT_VERIFIED", "CHROMA_BELOW_THRESHOLD", "CAMERA_ARCHIVE_CHANGED",
+                 "AUDIO_COPY_NOT_VERIFIED", "TRACKS_CHANGED", "BELOW_QUALITY_TARGET", "NO_SIZE_GAIN",
+                 "HARDWARE_NOT_PUBLISHED"}
+        counts = {}
+        for reason in reasons:
+            code = reason if (isinstance(reason, str) and (reason in known or re.fullmatch(
+                r"FAILURE:(SAMPLING|ENCODING|VERIFYING):(PROCESSING|VIDEO_DECODE|MEDIA_TRACKS)", reason))) else "HARDWARE_NOT_PUBLISHED"
+            counts[code] = counts.get(code, 0) + 1
+        self.snapshot["last_cpu_fallback"] = {"planned_rows": sum(counts.values()), "reason_counts": counts}
+        self.flush()
+        print("CPU fallback planned: " + ", ".join(f"{code}: {count}" for code, count in sorted(counts.items())), flush=True)
 
     def flush(self):
         now = self.clock()

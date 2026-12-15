@@ -246,8 +246,8 @@ class VerifiedDraftOutputsTest {
 
         @Override
         public PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256,
-                                                           long expectedBytes) throws InterruptedException {
-            return delegate.inspectPublishedOutput(root, destination, expectedSha256, expectedBytes);
+                                                           long expectedBytes, Consumer<cernunos.slimdeo.application.files.ReadProgress> read) throws InterruptedException {
+            return delegate.inspectPublishedOutput(root, destination, expectedSha256, expectedBytes, read);
         }
 
         @Override

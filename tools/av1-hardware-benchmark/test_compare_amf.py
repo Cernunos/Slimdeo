@@ -98,6 +98,20 @@ class RoutingTest(unittest.TestCase):
         return [SimpleNamespace(id="clip"), SimpleNamespace(id="sony")]
 
     @patch.object(amf, "profile", side_effect=["ELIGIBLE", "PROFILE_OUTSIDE_TRIAL"])
+    def test_fallback_diagnostic_is_recorded_before_software_arm(self, profile):
+        seen = []
+        checkpoint = SimpleNamespace(cpu_fallback=lambda reasons: seen.append(list(reasons)))
+        args = SimpleNamespace(checkpoint=checkpoint)
+        with TemporaryDirectory() as work, patch.object(amf, "arm") as arm:
+            def software(*unused):
+                self.assertEqual([["ENCODER_NOT_IN_BUILD", "PROFILE_OUTSIDE_TRIAL"]], seen)
+                return {"status": "complete", "rows": [{"id": "clip"}, {"id": "sony"}]}
+            arm.side_effect = software
+            result = amf.candidate(args, {"amf": "overlay"}, Path(work) / "candidate",
+                                   self.cases(), "ENCODER_NOT_IN_BUILD")
+        self.assertEqual("complete", result["status"])
+
+    @patch.object(amf, "profile", side_effect=["ELIGIBLE", "PROFILE_OUTSIDE_TRIAL"])
     @patch.object(amf, "arm", return_value={"status": "complete", "rows": [{"id": "clip"}, {"id": "sony"}]})
     def test_cpu_fallback_is_one_batch(self, arm, profile):
         with TemporaryDirectory() as work:

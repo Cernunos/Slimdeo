@@ -122,6 +122,42 @@ class ExecutionMonitorTest {
         assertTrue(updates.getLast().timing().isEmpty());
     }
 
+    @Test
+    void preparationUsesTheSameClockWithoutInventingARowAndStopsBeforeConversion() {
+        var before = new ArrayList<RunPreparation>();
+        var monitor = new ExecutionMonitor(updates::add, before::add, clock::get);
+        var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE);
+        monitor.prepare(phase);
+        advance(10);
+        monitor.heartbeat();
+        assertTrue(updates.isEmpty());
+        assertEquals(ExecutionTiming.Activity.NO_RECENT_PROGRESS, before.getLast().timing().orElseThrow().activity());
+        monitor.prepare(phase.reading(new ReadProgress(10, 100, Duration.ofSeconds(1), ReadProgress.Purpose.OUTPUT)));
+        assertEquals(ExecutionTiming.Activity.MEASURED, before.getLast().timing().orElseThrow().activity());
+        monitor.prepared();
+        int count = before.size();
+        advance(10);
+        monitor.heartbeat();
+        assertEquals(count, before.size());
+        monitor.accept(running(0, ConversionStage.VALIDATING, 0, OptionalDouble.empty()));
+        assertEquals(Duration.ZERO, timing().rowElapsed());
+        assertEquals(Duration.ofSeconds(20), timing().batchElapsed());
+    }
+
+    @Test
+    void changingFingerprintPurposeResetsTheMeasuredOperation() {
+        monitor.accept(reading(0, 0, 0, 1000));
+        advance(1);
+        monitor.accept(reading(0, 100, 1, 1000));
+        advance(1);
+        monitor.accept(reading(0, 200, 2, 1000));
+        assertTrue(timing().operationEta().isPresent());
+        var next = new ReadProgress(300, 1000, Duration.ofSeconds(3), ReadProgress.Purpose.CANDIDATE);
+        monitor.accept(new Update(0, State.RUNNING, Optional.of(ConversionStage.VALIDATING), Optional.empty(),
+                Optional.empty(), next.fraction(), OptionalInt.empty(), Optional.empty(), Optional.of(next)));
+        assertTrue(timing().operationEta().isEmpty());
+    }
+
     private ExecutionTiming timing() {
         return updates.getLast().timing().orElseThrow();
     }

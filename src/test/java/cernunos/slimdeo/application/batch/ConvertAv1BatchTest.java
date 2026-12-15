@@ -232,7 +232,7 @@ class ConvertAv1BatchTest {
 
         @Override
         public PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256,
-                                                           long expectedBytes) {
+                                                           long expectedBytes, Consumer<ReadProgress> read) {
             throw new AssertionError("The session-only runner does not restore published outputs");
         }
 

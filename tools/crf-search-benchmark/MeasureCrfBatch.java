@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.BatchRunControl;
+import cernunos.slimdeo.application.batch.RunPreparation;
+import cernunos.slimdeo.application.batch.ExecutionTiming;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -135,10 +137,11 @@ public final class MeasureCrfBatch {
         long start = System.nanoTime();
         var plan = application.planner().plan(request);
         long planned = System.nanoTime();
-        var control = new BatchRunControl(order -> { });
+        var log = new ProgressLog();
+        var control = new BatchRunControl(order -> { }, log::preparing);
         try (var ticker = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory())) {
             ticker.scheduleAtFixedRate(control::heartbeat, 250, 250, TimeUnit.MILLISECONDS);
-            application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), new ProgressLog(), control);
+            application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), log, control);
         }
         long converted = System.nanoTime();
         Snapshot snapshot = application.batches().restore().orElseThrow();
@@ -161,25 +164,30 @@ public final class MeasureCrfBatch {
         private String previous = "";
         private long previousTime;
 
+        void preparing(RunPreparation preparation) {
+            var stage = "PREPARATION_" + preparation.phase().name();
+            var read = preparation.read();
+            String key = stage + ":" + read.map(ReadProgress::purpose);
+            if (!allow(key, read)) {
+                return;
+            }
+            System.out.printf("SLIMDEO_PROGRESS row=0 state=RUNNING stage=%s attempt=- fraction=%s %s%s%s%n",
+                    stage, fraction(preparation.fraction()), readFields(read), timingFields(preparation.timing()),
+                    purposeField(read));
+            System.out.flush();
+        }
+
         @Override
         public void accept(Update update) {
             String stage = update.step().map(Enum::name).orElse("-");
             String attempt = update.attempt().isPresent() ? Integer.toString(update.attempt().getAsInt()) : "-";
-            String key = update.index() + ":" + update.state() + ":" + stage + ":" + attempt + ":" + update.fingerprint().isPresent() + ":" + update.attemptDetails();
-            long now = System.nanoTime();
-            boolean completedRead = update.fingerprint().filter(value -> value.fraction().orElse(0) == 1).isPresent();
-            if (previous.equals(key) && now - previousTime < 1_000_000_000L && !completedRead) {
+            var read = update.fingerprint();
+            String key = update.index() + ":" + update.state() + ":" + stage + ":" + attempt + ":"
+                    + read.map(ReadProgress::purpose) + ":" + update.attemptDetails();
+            if (!allow(key, read)) {
                 return;
             }
-            previous = key;
-            previousTime = now;
-            var read = update.fingerprint();
-            String fraction = update.progress().isPresent() ? String.format(Locale.ROOT, "%.4f", update.progress().getAsDouble()) : "-";
-            String bytes = read.map(value -> Long.toString(value.bytesRead())).orElse("-");
-            String total = read.map(value -> Long.toString(value.expectedBytes())).orElse("-");
-            String elapsed = read.map(value -> Long.toString(value.elapsed().toMillis())).orElse("-");
-            String rate = read.filter(value -> value.bytesPerSecond().isPresent())
-                    .map(value -> Long.toString(Math.round(value.bytesPerSecond().orElseThrow()))).orElse("-");
+            String fraction = fraction(update.progress());
             var details = update.attemptDetails();
             var invocation = details.flatMap(value -> value.invocation());
             String maximum = details.map(value -> Integer.toString(value.maximumAttempts())).orElse("-");
@@ -187,14 +195,42 @@ public final class MeasureCrfBatch {
             String kind = invocation.map(value -> value.encoder().settingName().replace(' ', '_').toUpperCase(Locale.ROOT)).orElse("-");
             String setting = invocation.filter(value -> value.qualitySetting().isPresent())
                     .map(value -> Integer.toString(value.qualitySetting().orElseThrow())).orElse("-");
-            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s max_attempts=%s encoder=%s setting_kind=%s setting=%s%s%n",
-                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed, maximum, encoder, kind, setting,
-                    timingFields(update));
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s %s max_attempts=%s encoder=%s setting_kind=%s setting=%s%s%s%n",
+                    update.index() + 1, update.state(), stage, attempt, fraction, readFields(read), maximum, encoder, kind, setting,
+                    timingFields(update.timing()), purposeField(read));
             System.out.flush();
         }
 
-        private static String timingFields(Update update) {
-            return update.timing().map(timing -> String.format(Locale.ROOT,
+        private boolean allow(String key, Optional<ReadProgress> read) {
+            long now = System.nanoTime();
+            boolean completedRead = read.filter(value -> value.fraction().orElse(0) == 1).isPresent();
+            if (previous.equals(key) && now - previousTime < 1_000_000_000L && !completedRead) {
+                return false;
+            }
+            previous = key;
+            previousTime = now;
+            return true;
+        }
+
+        private static String fraction(java.util.OptionalDouble fraction) {
+            return fraction.isPresent() ? String.format(Locale.ROOT, "%.4f", fraction.getAsDouble()) : "-";
+        }
+
+        private static String readFields(Optional<ReadProgress> read) {
+            String bytes = read.map(value -> Long.toString(value.bytesRead())).orElse("-");
+            String total = read.map(value -> Long.toString(value.expectedBytes())).orElse("-");
+            String elapsed = read.map(value -> Long.toString(value.elapsed().toMillis())).orElse("-");
+            String rate = read.filter(value -> value.bytesPerSecond().isPresent())
+                    .map(value -> Long.toString(Math.round(value.bytesPerSecond().orElseThrow()))).orElse("-");
+            return String.format(Locale.ROOT, "bytes=%s total=%s average_bps=%s elapsed_ms=%s", bytes, total, rate, elapsed);
+        }
+
+        private static String purposeField(Optional<ReadProgress> read) {
+            return read.map(value -> " read_purpose=" + value.purpose()).orElse("");
+        }
+
+        private static String timingFields(Optional<ExecutionTiming> observation) {
+            return observation.map(timing -> String.format(Locale.ROOT,
                     " batch_ms=%d row_ms=%d stage_ms=%d since_change_ms=%d activity=%s eta_ms=%s heartbeat=%d",
                     timing.batchElapsed().toMillis(), timing.rowElapsed().toMillis(), timing.stageElapsed().toMillis(),
                     timing.sinceChange().toMillis(), timing.activity(),

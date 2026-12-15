@@ -39,6 +39,24 @@ class CampaignCheckpointTest(unittest.TestCase):
             self.assertEqual("CANCELLED", json.loads((path / "checkpoint.json").read_text())["state"])
             self.assertEqual("CANCELLED", json.loads((path / "summary.json").read_text())["termination"])
 
+    def test_purpose_transition_and_fallback_are_bounded_anonymous_observations(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            checkpoint = batches.CampaignCheckpoint(path, {"schema": 1, "status": "in_progress"}, lambda: 0)
+            base = ("SLIMDEO_PROGRESS row=1 state=RUNNING stage=PUBLISHING attempt=1 "
+                    "fraction=0.1000 bytes=10 total=100 average_bps=5 elapsed_ms=2000")
+            checkpoint.progress(base + " read_purpose=CANDIDATE")
+            checkpoint.progress(base + " read_purpose=SOURCE")
+            checkpoint.progress(base + " read_purpose=private.mov")
+            data = json.loads((path / "checkpoint.json").read_text())
+            self.assertTrue(data["last_progress"].endswith("read_purpose=SOURCE"))
+            checkpoint.cpu_fallback(["ENCODER_NOT_IN_BUILD", "BELOW_QUALITY_TARGET", "private.mov"])
+            checkpoint.phase("ARM", "software")
+            data = json.loads((path / "checkpoint.json").read_text())
+            self.assertEqual({"ENCODER_NOT_IN_BUILD": 1, "BELOW_QUALITY_TARGET": 1, "HARDWARE_NOT_PUBLISHED": 1},
+                             data["last_cpu_fallback"]["reason_counts"])
+            self.assertNotIn("private.mov", str(data))
+
     def test_partial_arm_persists_without_fabricating_pair(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)

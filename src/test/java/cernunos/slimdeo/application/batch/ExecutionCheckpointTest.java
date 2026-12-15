@@ -76,6 +76,26 @@ class ExecutionCheckpointTest {
         }
     }
 
+    @Test
+    void recordsPreparationAndItsFailureWithoutAFalseRowOrPrivateCause() throws Exception {
+        var store = new LocalBatchStore(directory);
+        try (var locked = store.open()) {
+            var checkpoint = new ExecutionCheckpoint(locked);
+            var prep = new RunPreparation(RunPreparation.Phase.RETRY_CHECKS);
+            checkpoint.observe(prep);
+            checkpoint.observe(prep.reading(new ReadProgress(12, 100, Duration.ofSeconds(1), ReadProgress.Purpose.OUTPUT)));
+            checkpoint.failed(new BatchActionException(BatchActionException.Reason.SOURCE_CHANGED,
+                    new IOException("private-file.mkv")));
+            String json = Files.readString(store.executionCheckpointPath());
+            assertTrue(json.contains("\"status\": \"FAILED\""));
+            assertTrue(json.contains("\"phase\": \"RETRY_CHECKS\""));
+            assertTrue(json.contains("\"read_purpose\": \"OUTPUT\""));
+            assertTrue(json.contains("\"reason\": \"SOURCE_CHANGED\""));
+            assertFalse(json.contains("\"row\":"));
+            assertFalse(json.contains("private-file"));
+        }
+    }
+
     private static Update reading(long bytes) {
         var read = new ReadProgress(bytes, 100, Duration.ofSeconds(1));
         return new Update(0, State.RUNNING, Optional.of(ConversionStage.VALIDATING), Optional.empty(),
