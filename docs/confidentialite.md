@@ -10,6 +10,8 @@ Slimdeo stores your language and keep-awake preferences on your computer. **Help
 
 When you save a collection, Slimdeo keeps its name, ordered folder paths and discovery settings in its local state directory. Use **Collections…** to remove a definition or **Help → Clear all local data…** to remove all of them. The folders and their media stay where they are.
 
+At the start of a conversion, retry or resume, Slimdeo replaces one bounded local execution diagnostic. It contains only anonymous run states, timing, numeric read and encoding observations, and known technical reason codes; no paths, names, media fingerprints or raw exception messages. It is not uploaded automatically. **Help → Latest execution diagnostic…** shows its location; **Clear all local data…** removes it.
+
 During a conversion, a private registry keeps the staging directory path and the identity of the process using it. Slimdeo uses it to recognize staging files left after an abrupt stop.
 
 You can remove an individual report from the history. **Attempt journal** offers a restricted action for the technical journal and **Help** offers an action to clear all local data. Original videos, converted videos and CSV copies you exported are separate files that you manage in your operating system.

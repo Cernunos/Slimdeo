@@ -14,6 +14,8 @@ import cernunos.slimdeo.application.history.StoredAttempt;
 
 /** Machine-local state. One lock covers a complete start, resume or maintenance operation. */
 public interface BatchStore {
+    Path executionCheckpointPath();
+
     Locked open() throws IOException;
 
     interface Locked extends AutoCloseable {
@@ -35,6 +37,8 @@ public interface BatchStore {
         void saveRow(UUID batchId, int index, StoredRow row) throws IOException;
 
         void record(StoredAttempt attempt) throws IOException;
+
+        void saveExecutionCheckpoint(ExecutionCheckpoint.Snapshot checkpoint) throws IOException;
 
         AttemptHistory.Journal readAttemptHistory() throws IOException;
 

@@ -11,7 +11,6 @@ import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
 import cernunos.slimdeo.application.batch.BatchRunControl;
-import cernunos.slimdeo.application.batch.ExecutionMonitor;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
@@ -32,7 +31,6 @@ final class BatchRun {
     private final Consumer<Progress> showProgress;
     private final Consumer<List<Integer>> showOrder;
     private final PendingBatchUpdates pending = new PendingBatchUpdates();
-    private final ExecutionMonitor monitor = new ExecutionMonitor(pending::add);
     private final AtomicReference<List<Integer>> pendingOrder = new AtomicReference<>();
     private final BatchRunControl control = new BatchRunControl(pendingOrder::set);
     private final AnimationTimer refresh;
@@ -50,7 +48,7 @@ final class BatchRun {
         refresh = new AnimationTimer() {
             @Override
             public void handle(long now) {
-                monitor.heartbeat();
+                control.heartbeat();
                 showPendingUpdates();
             }
         };
@@ -65,19 +63,14 @@ final class BatchRun {
         return new Task<>() {
             @Override
             protected Void call() throws Exception {
-                try {
-                    work.run(monitor, control);
-                    return null;
-                } finally {
-                    monitor.close();
-                }
+                work.run(pending::add, control);
+                return null;
             }
         };
     }
 
     void finish() {
         refresh.stop();
-        monitor.close();
         showPendingUpdates();
     }
 

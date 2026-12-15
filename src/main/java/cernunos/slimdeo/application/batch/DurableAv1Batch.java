@@ -111,9 +111,14 @@ public final class DurableAv1Batch {
     private final VideoInspector inspector;
     private final BatchStore store;
     private final BatchReportActions actions;
+    private final DurableBatchExecution execution;
 
     public DurableAv1Batch(ConvertAv1Batch converter, BatchFiles files, VideoInspector inspector, BatchStore store) {
         this(converter, files, inspector, store, Optional.empty());
+    }
+
+    public Path executionCheckpointPath() {
+        return store.executionCheckpointPath();
     }
 
     public DurableAv1Batch(ConvertAv1Batch converter, BatchFiles files, VideoInspector inspector, BatchStore store,
@@ -128,6 +133,7 @@ public final class DurableAv1Batch {
         this.inspector = inspector;
         this.store = store;
         actions = new BatchReportActions(files, desktop);
+        execution = new DurableBatchExecution(converter, files, inspector);
     }
 
     public List<Integer> supportedTargets() {
@@ -180,8 +186,8 @@ public final class DurableAv1Batch {
     public void start(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment videoTreatment,
                       Consumer<Update> updates, BatchRunControl control) throws IOException {
         try (var locked = store.open()) {
-            var previous = availableSlot(locked);
-            start(locked, previous, StoredBatch.start(plan, vmafTarget, audioMode, videoTreatment), updates, control);
+            execution.execute(locked, updates, control, () -> DurableBatchExecution.approve(locked,
+                    availableSlot(locked), StoredBatch.start(plan, vmafTarget, audioMode, videoTreatment)));
         }
     }
 
@@ -211,31 +217,33 @@ public final class DurableAv1Batch {
                            VideoTreatment treatment, Consumer<Update> updates, BatchRunControl control)
             throws IOException, InterruptedException {
         try (var locked = store.open()) {
-            var previous = availableSlot(locked);
-            var origin = report(locked, retry.originBatchId());
-            var selected = new HashMap<Path, BatchReportActions.Row>();
-            for (var row : BatchReportActions.selectedRows(origin, retry.rowIds())) {
-                selected.putIfAbsent(row.entry().source(), row);
-            }
-            if (!selected.keySet().equals(new HashSet<>(retry.sources())) || plan.readyCount() == 0) {
-                throw new BatchActionException(BatchActionException.Reason.RETRY_SELECTION_CHANGED);
-            }
-            var proofs = new HashMap<Path, String>();
-            for (var entry : plan.entries()) {
-                var previousRow = selected.remove(entry.source());
-                if (previousRow == null) {
+            execution.execute(locked, updates, control, () -> {
+                var previous = availableSlot(locked);
+                var origin = report(locked, retry.originBatchId());
+                var selected = new HashMap<Path, BatchReportActions.Row>();
+                for (var row : BatchReportActions.selectedRows(origin, retry.rowIds())) {
+                    selected.putIfAbsent(row.entry().source(), row);
+                }
+                if (!selected.keySet().equals(new HashSet<>(retry.sources())) || plan.readyCount() == 0) {
                     throw new BatchActionException(BatchActionException.Reason.RETRY_SELECTION_CHANGED);
                 }
-                if (entry.ready()) {
-                    var identity = actions.retrySource(previousRow);
-                    if (entry.sourceIdentity().filter(identity::equals).isEmpty()) {
-                        throw new BatchActionException(BatchActionException.Reason.SOURCE_CHANGED);
+                var proofs = new HashMap<Path, String>();
+                for (var entry : plan.entries()) {
+                    var previousRow = selected.remove(entry.source());
+                    if (previousRow == null) {
+                        throw new BatchActionException(BatchActionException.Reason.RETRY_SELECTION_CHANGED);
                     }
-                    previousRow.state().sourceSha256().ifPresent(proof -> proofs.put(entry.source(), proof));
+                    if (entry.ready()) {
+                        var identity = actions.retrySource(previousRow);
+                        if (entry.sourceIdentity().filter(identity::equals).isEmpty()) {
+                            throw new BatchActionException(BatchActionException.Reason.SOURCE_CHANGED);
+                        }
+                        previousRow.state().sourceSha256().ifPresent(proof -> proofs.put(entry.source(), proof));
+                    }
                 }
-            }
-            var next = StoredBatch.start(plan, vmafTarget, audioMode, treatment, Optional.of(origin.id()), proofs);
-            start(locked, previous, next, updates, control);
+                var next = StoredBatch.start(plan, vmafTarget, audioMode, treatment, Optional.of(origin.id()), proofs);
+                return DurableBatchExecution.approve(locked, previous, next);
+            });
         }
     }
 
@@ -247,15 +255,6 @@ public final class DurableAv1Batch {
         return current;
     }
 
-    private void start(BatchStore.Locked locked, Optional<StoredBatch> previous, StoredBatch next,
-                       Consumer<Update> updates, BatchRunControl control) throws IOException {
-        if (previous.isPresent()) {
-            locked.archiveActive(previous.orElseThrow().id(), Instant.now());
-        }
-        locked.replace(next);
-        run(locked, next, updates, control);
-    }
-
     public void resume(UUID expectedBatchId, Consumer<Update> updates) throws IOException, InterruptedException {
         resume(expectedBatchId, updates, new BatchRunControl(order -> { }));
     }
@@ -263,9 +262,11 @@ public final class DurableAv1Batch {
     public void resume(UUID expectedBatchId, Consumer<Update> updates, BatchRunControl control)
             throws IOException, InterruptedException {
         try (var locked = store.open()) {
-            var batch = expected(locked, expectedBatchId);
-            converter.recoverWorkspace();
-            run(locked, recover(locked, batch, true), updates, control);
+            execution.execute(locked, updates, control, () -> {
+                var batch = expected(locked, expectedBatchId);
+                converter.recoverWorkspace();
+                return recover(locked, batch, true);
+            });
         }
     }
 
@@ -415,25 +416,6 @@ public final class DurableAv1Batch {
                     Optional.of(EXISTS)).withMediaDiagnostic(prepared.mediaDiagnostic());
             case UNAVAILABLE -> prepared;
         };
-    }
-
-    private void run(BatchStore.Locked locked, StoredBatch batch, Consumer<Update> updates, BatchRunControl control)
-            throws IOException {
-        var recording = new BatchRecorder(locked, batch, files, inspector);
-        var queue = new BatchQueue(batch.executionOrder(), recording::waiting);
-        control.showOrder(batch.executionOrder());
-        converter.run(batch.plan(), batch.defaultRecipe(), () -> {
-            boolean changed = false;
-            for (var move : control.drainMoves()) {
-                changed |= queue.move(move.index(), move.direction());
-            }
-            if (changed) {
-                var order = queue.order();
-                recording.saveExecutionOrder(order);
-                control.showOrder(order);
-            }
-            return control.finishRequested() ? OptionalInt.empty() : queue.next();
-        }, updates, recording);
     }
 
 }

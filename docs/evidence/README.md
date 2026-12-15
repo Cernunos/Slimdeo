@@ -10,6 +10,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — native encoder and attempt observation](lot-a-encoder-observation-2026-12-15.md) — second implementation, real CPU pipeline smoke and AMF command contract.
 - [Lot A — execution timing and liveness](lot-a-execution-timing-2026-12-15.md) — third increment, deterministic timing and real CPU heartbeat evidence.
 - [Lot A — qualification launch checkpoints](lot-a-qualification-checkpoints-2026-12-15.md) — fourth increment, partial receipts and independent corpus hash evidence.
+- [Lot A — desktop execution checkpoints](lot-a-desktop-checkpoints-2026-12-15.md) — fifth increment, shared monitoring and bounded anonymous desktop diagnostic.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

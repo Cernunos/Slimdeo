@@ -109,6 +109,7 @@ class DurableAv1BatchTest {
         assertEquals(List.of(0, 2, 1), paused.executionOrder());
         assertEquals(plan, paused.plan());
         assertTrue(paused.resumable());
+        assertTrue(Files.readString(reopened.executionCheckpointPath()).contains("\"status\": \"PAUSED\""));
         assertEquals("verified", Files.readString(plan.entries().getFirst().destination().orElseThrow()));
 
         var started = new ArrayList<Integer>();
@@ -127,6 +128,10 @@ class DurableAv1BatchTest {
         assertEquals(List.of(2, 1), started);
         assertEquals(paused.rowIds(), completed.rowIds());
         assertFalse(completed.resumable());
+        var diagnostic = Files.readString(reopened.executionCheckpointPath());
+        assertTrue(diagnostic.contains("\"status\": \"COMPLETE\""));
+        assertTrue(diagnostic.contains("\"resolved_this_run\": 2"));
+        assertFalse(diagnostic.contains("été.mkv"));
         for (var entry : plan.entries()) {
             assertEquals("original bytes", Files.readString(entry.source()));
             assertEquals("verified", Files.readString(entry.destination().orElseThrow()));

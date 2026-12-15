@@ -2,6 +2,7 @@
 
 package cernunos.slimdeo.exposition.javafx;
 
+import java.nio.file.Path;
 import java.util.function.BooleanSupplier;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -32,7 +33,7 @@ final class DesktopHelp {
         this.dialogs = dialogs;
     }
 
-    MenuButton menu(Runnable showAbout, Runnable chooseLanguage, Runnable purgeData) {
+    MenuButton menu(Runnable showAbout, Runnable chooseLanguage, Runnable purgeData, Path diagnosticPath) {
         var quality = new MenuItem(explain("help.quality", QUALITY_HELP));
         quality.setOnAction(event -> showQuality());
         var keyboard = new MenuItem(messages.text("help.keyboard"));
@@ -42,10 +43,14 @@ final class DesktopHelp {
         var language = new MenuItem(messages.text("language.menu"));
         language.setId("desktop-language");
         language.setOnAction(event -> chooseLanguage.run());
+        var diagnostic = new MenuItem(messages.text("help.executionDiagnostic"));
+        diagnostic.setId("execution-diagnostic");
+        diagnostic.setOnAction(event -> dialogs.showReport("help.executionDiagnostic",
+                messages.format("help.executionDiagnosticDetails", diagnosticPath)));
         var purge = new MenuItem(messages.text("batch.data.purge"));
         purge.setId("batch-purge-all");
         purge.setOnAction(event -> purgeData.run());
-        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about, language,
+        var menu = new MenuButton(messages.text("help.menu"), null, quality, keyboard, about, language, diagnostic,
                 new SeparatorMenuItem(), purge);
         menu.setId("desktop-help");
         return menu;

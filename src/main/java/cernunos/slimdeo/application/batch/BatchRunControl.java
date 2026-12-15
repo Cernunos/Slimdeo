@@ -19,6 +19,7 @@ public final class BatchRunControl {
     private final AtomicBoolean finishRequested = new AtomicBoolean();
     private final ConcurrentLinkedQueue<MoveRequest> moves = new ConcurrentLinkedQueue<>();
     private final Consumer<List<Integer>> showOrder;
+    private volatile ExecutionMonitor monitor;
 
     public BatchRunControl(Consumer<List<Integer>> showOrder) {
         this.showOrder = Objects.requireNonNull(showOrder);
@@ -32,6 +33,22 @@ public final class BatchRunControl {
     /** Use the approved plan index, which is stable throughout this run. */
     public void movePending(int index, Move direction) {
         moves.add(new MoveRequest(index, Objects.requireNonNull(direction)));
+    }
+
+    void connect(ExecutionMonitor observations) {
+        monitor = observations;
+    }
+
+    void disconnect() {
+        monitor = null;
+    }
+
+    /** Presentation requests a heartbeat without any filesystem work. */
+    public void heartbeat() {
+        var observation = monitor;
+        if (observation != null) {
+            observation.heartbeat();
+        }
     }
 
     boolean finishRequested() {

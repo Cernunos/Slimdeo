@@ -201,7 +201,7 @@ public final class SlimdeoView {
         history.setTooltip(new Tooltip(messages.text("batch.history.title")));
         history.setOnAction(event -> showHistory(Optional.empty()));
         var actions = new FlowPane(8, 8, inspect, history, journalMenu(),
-                help.menu(this::showAbout, this::chooseLanguage, this::purgeAllData));
+                help.menu(this::showAbout, this::chooseLanguage, this::purgeAllData, batch.executionCheckpointPath()));
         actions.setAlignment(Pos.CENTER_RIGHT);
         HBox.setHgrow(actions, Priority.ALWAYS);
         var heading = new HBox(8, title, actions);

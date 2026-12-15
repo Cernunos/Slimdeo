@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchStoreException;
-import cernunos.slimdeo.application.batch.ExecutionMonitor;
+import cernunos.slimdeo.application.batch.BatchRunControl;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -135,10 +135,10 @@ public final class MeasureCrfBatch {
         long start = System.nanoTime();
         var plan = application.planner().plan(request);
         long planned = System.nanoTime();
-        try (var monitor = new ExecutionMonitor(new ProgressLog());
-             var ticker = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory())) {
-            ticker.scheduleAtFixedRate(monitor::heartbeat, 250, 250, TimeUnit.MILLISECONDS);
-            application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), monitor);
+        var control = new BatchRunControl(order -> { });
+        try (var ticker = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory())) {
+            ticker.scheduleAtFixedRate(control::heartbeat, 250, 250, TimeUnit.MILLISECONDS);
+            application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), new ProgressLog(), control);
         }
         long converted = System.nanoTime();
         Snapshot snapshot = application.batches().restore().orElseThrow();
