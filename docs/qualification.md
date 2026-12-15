@@ -18,6 +18,7 @@ For every run record revision and clean/dirty state, exact binaries, OS/device/d
 ./mvnw --batch-mode --no-transfer-progress -Dmedia.integration=true -Dav1.integration=true verify
 python3 -m unittest discover -s tools/crf-search-benchmark -p 'test_*.py'
 python3 -m unittest discover -s tools/av1-hardware-benchmark -p 'test_*.py'
+python3 -m unittest discover -s packaging -p 'test_*.py'
 PYTHONPATH=packaging python3 -m unittest windows.test_resources
 ```
 
@@ -39,6 +40,8 @@ Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`
 | Power | Preference off by default, OS inhibitor acquire/release for analyze/convert, failure visible, natural sleep/wake/manual sleep and release; physical Windows/Ubuntu Desktop test |
 
 For fingerprint progress, assert that start/end counts match the existing read, throttling uses a simulated monotonic clock, short or inconsistent observations remain unknown, and source changes or interruption still refuse publication. Verify that progress resets after a fingerprint and that a slow presentation consumer retains terminal rows without queuing every frame. Mirror only fixed-schema anonymous console records; test an incomplete line and unrelated/private native output.
+
+For the installed Windows abrupt-stop scenario, a gated bootstrap is assigned to an isolated Windows job before launching the unmodified installed application. Terminate that job (rather than enumerating a changing process tree by PID), require the explicit interruption exit code and zero live job processes, and then retain the existing interrupted-row, same-ID resumption, no-premature-publication and workspace-cleanup assertions. An ordinary process exit, failed job assignment or incomplete termination is not successful crash qualification. Linux uses the existing isolated process group and verifies SIGKILL termination. The Windows job contract is exercised by native Windows tests in the package workflow.
 
 Use simulated deterministic barriers for file identity changes and blocking I/O, not sleeps alone. Verify external process cleanup and exact published bytes. For long mixed tasks compare actual stage times and logical/physical reads where available, including observation overhead. No invented ETAs or activity causes. Fit workspaces to local volumes, preserve source data and report limitations.
 

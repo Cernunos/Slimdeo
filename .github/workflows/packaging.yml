@@ -91,7 +91,7 @@ jobs:
           MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
           SLIMDEO_DEB_MAINTAINER: ${{ vars.SLIMDEO_DEB_MAINTAINER }}
         run: |
-          python3 -m unittest discover -s packaging -p 'test_package.py'
+          python3 -m unittest discover -s packaging -p 'test_*.py'
           python3 packaging/package.py --type deb --media-dir target/private-media/payload --output-dir target/beta-build
 
       - name: Qualify the exact DEB
@@ -158,6 +158,7 @@ jobs:
           PYTHONPATH: packaging
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest discover -s packaging -p 'test_*.py'
           python -m unittest windows.test_resources
           python packaging/package.py --type exe --media-dir target/private-media/payload --output-dir target/beta-build
 

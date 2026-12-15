@@ -19,12 +19,14 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from qualification_verdicts import QUALITY_SOURCE, SIZE_SOURCE, prepare_refusal_sources
+from windows.process_job import WindowsProcessJob
 
 
 VERSION = "0.1.7"
@@ -718,14 +720,11 @@ def wait_for_native_conversion(process, row, output):
     raise RuntimeError("The installed conversion did not reach an interruptible native command")
 
 
-def stop_launched_conversion(desktop, process):
+def stop_launched_conversion(process):
     check(process.poll() is None, "The installed conversion exited before interruption")
-    if desktop.windows:
-        taskkill = Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"
-        run(taskkill, "/F", "/T", "/PID", str(process.pid), capture_output=True)
-    else:
-        os.killpg(process.pid, signal.SIGKILL)
-    check(process.wait(timeout=15) != 0, "The interrupted conversion reported normal completion")
+    os.killpg(process.pid, signal.SIGKILL)
+    check(process.wait(timeout=15) == -signal.SIGKILL,
+          "The installed conversion did not exit with the interruption signal")
 
 
 def interrupt_conversion(desktop, launcher, profile, source, output, report, work):
@@ -737,15 +736,21 @@ def interrupt_conversion(desktop, launcher, profile, source, output, report, wor
     arguments, env = desktop.launch_arguments(launcher, arguments, profile, None)
     check(not output.exists() and not list(output.parent.glob(".slimdeo-*")),
           "The crash scenario requires an unused destination directory")
-    with (work / "interruption.log").open("wb") as log:
-        process = subprocess.Popen((launcher, *arguments), env=env, stdout=log, stderr=subprocess.STDOUT,
-                                   start_new_session=not desktop.windows)
+    with (work / "interruption.log").open("wb") as log, (
+            WindowsProcessJob() if desktop.windows else nullcontext()) as job:
+        options = dict(env=env, stdout=log, stderr=subprocess.STDOUT)
+        process = (job.start((launcher, *arguments), **options) if job is not None
+                   else subprocess.Popen((launcher, *arguments), start_new_session=True, **options))
         try:
             wait_for_native_conversion(process, row, output)
-            stop_launched_conversion(desktop, process)
+            if job is not None:
+                job.stop(process)
+            else:
+                stop_launched_conversion(process)
         finally:
-            if process.poll() is None:
-                stop_launched_conversion(desktop, process)
+            # The Windows job owns cleanup even if the native marker check fails.
+            if job is None and process.poll() is None:
+                stop_launched_conversion(process)
     stored = read_receipt(row)
     check(stored["row.phase"] == "RUNNING" and stored["row.id"] == row_id
           and stored["batch.id"] == plan["batch.id"] and not report.exists() and not output.exists(),
