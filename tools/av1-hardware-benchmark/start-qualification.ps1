@@ -20,7 +20,7 @@ if ($gpus.Count -gt 1) {
 }
 Write-Host "GPU : $($gpu.Name) / $($gpu.DriverVersion)"
 Write-Host 'L essai compare CPU et Radeon, conserve les originaux et utilise ses propres dossiers temporaires.'
-Write-Host 'Le binaire FFmpeg de qualification sera telecharge et verifie. Seul summary.json est a partager.'
+Write-Host 'Le binaire FFmpeg de qualification sera telecharge et verifie. Seuls summary.json et checkpoint.json sont a partager, meme si le test est interrompu.'
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Title = 'Choisir 3 a 5 videos courtes (Annuler = mires uniquement)'
 $dialog.Multiselect = $true
@@ -49,7 +49,7 @@ try {
         PreparedKit=$PSScriptRoot; Repeats=3; Processors=[Math]::Min(256,[Environment]::ProcessorCount)}
     if ($manifest) { $arguments.Corpus=$manifest }
     & (Join-Path $PSScriptRoot 'tools/av1-hardware-benchmark/run-windows.ps1') @arguments
-    Write-Host "Termine. Rapport a transmettre : $base\results\summary.json"
+    Write-Host "Termine. Rapports a transmettre : $base\results\summary.json et checkpoint.json"
 } finally {
     if ($manifest) { Remove-Item -LiteralPath $manifest -ErrorAction SilentlyContinue }
 }

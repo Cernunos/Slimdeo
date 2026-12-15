@@ -22,7 +22,7 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reas
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;

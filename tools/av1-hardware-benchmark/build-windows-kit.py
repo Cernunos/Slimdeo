@@ -24,7 +24,7 @@ def bundle(work, destination):
         shutil.copytree(work / name, destination / name)
     shutil.copytree(amf.ROOT / "target/classes", destination / "classes")
     for directory, files in ((amf.HERE, ("compare_amf.py", "generate_corpus.py", "run-windows.ps1")),
-                             (amf.batches.HERE, ("compare_batches.py", "compare_history.py"))):
+                             (amf.batches.HERE, ("compare_batches.py", "compare_history.py", "source_availability.py"))):
         target = destination / directory.relative_to(amf.ROOT)
         target.mkdir(parents=True)
         for name in files:

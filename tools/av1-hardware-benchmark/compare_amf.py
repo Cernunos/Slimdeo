@@ -225,9 +225,10 @@ def arm(args, classpaths, parent, cases, name, hardware=False):
     manifest = parent / "input.private.tsv"
     batches.write_manifest(manifest, cases)
     options = (f"-Dslimdeo.trial.amf={args.amf_ffmpeg}", f"-Dslimdeo.trial.adapter={args.adapter}") if hardware else ()
-    result = batches.run_condition(args, classpaths["amf" if hardware else "cpu"], parent,
-                                   manifest, cases, 95, name, java_options=options, include_diagnostic=True)
-    return translate_settings(result, args.grid) if hardware else result
+    transform = (lambda result: translate_settings(result, args.grid)) if hardware else None
+    return batches.run_condition(args, classpaths["amf" if hardware else "cpu"], parent,
+                                 manifest, cases, 95, name, java_options=options, include_diagnostic=True,
+                                 receipt_transform=transform)
 
 
 def valid_publications(result):
@@ -341,14 +342,20 @@ def main():
         parser.error("Adapter index and driver version must be explicit technical values")
     args.work = args.work.resolve()
     args.work.mkdir()
-    summary = {"schema": 1, "status": "in_progress", "host": batches.host_context(args.processors),
+    summary = {"schema": 1, "status": "in_progress",
                "target": 95, "trials": [], "source_integrity_verified": False}
+    checkpoint = args.checkpoint = batches.CampaignCheckpoint(args.work, summary)
+    reason = None
     try:
+        checkpoint.phase("PREPARING")
+        summary["host"] = batches.host_context(args.processors)
         summary["engine"] = engine_identity(args.prepared)
         summary["host"].update(windows_host_details())
         classpaths, summary["versions"], ffmpeg = prepare(args)
         summary["amf_q_indices"] = list(args.grid.values())
+        checkpoint.phase("FIXTURES")
         generate(args.work / "fixtures", ffmpeg)
+        checkpoint.phase("MANIFEST")
         fixtures = batches.manifest_cases(args.work / "fixtures/corpus.tsv")
         probes = [case for case in fixtures if case.cohort == "probe"]
         cases = [case for case in fixtures if case.cohort == "reserve"]
@@ -356,12 +363,16 @@ def main():
             cases.extend(batches.manifest_cases(args.corpus.resolve()))
         if len({case.id for case in cases + probes}) != len(cases + probes):
             raise batches.BenchError("Duplicate anonymous source ID")
-        identities = source_digests(cases + probes)
         summary["sources"] = [case.public_labels() for case in cases]
+        batches.write_summary(args.work, summary)
+        checkpoint.phase("INITIAL_INTEGRITY")
+        identities = source_digests(cases + probes, checkpoint)
+        checkpoint.phase("CAPABILITY")
         report = capability(args)
         qualification_start = time.perf_counter_ns()
         summary["capability"] = report
         if report["status"] == "DEVICE_OPENED":
+            checkpoint.phase("PROOFS")
             summary["short_proofs"] = short_proofs(args, classpaths, probes)
             report["status"] = "PROVEN" if hardware_allowed(summary["short_proofs"]) else "ENCODE_OR_PROOF_FAILED"
             if report["status"] == "PROVEN":
@@ -381,13 +392,17 @@ def main():
             pair = args.work / f"pair-{repeat + 1}"
             pair.mkdir()
             trial = {"repeat": repeat + 1, "order": ["cpu", "candidate"] if repeat % 2 == 0 else ["candidate", "cpu"]}
+            summary["pending_trial"] = trial
+            batches.write_summary(args.work, summary)
             for name in trial["order"]:
                 if name == "cpu":
                     trial["cpu"] = arm(args, classpaths, pair / "baseline", cases, "cpu")
                 else:
                     trial["candidate"] = candidate(args, classpaths, pair / "candidate", cases, report["status"])
+                batches.write_summary(args.work, summary)
             trial["comparison"] = compare(trial["cpu"], trial["candidate"], report["elapsed_ms"], len(cases))
             summary["trials"].append(trial)
+            summary.pop("pending_trial", None)
             batches.write_summary(args.work, summary)
         if report["status"] == "PROVEN":
             after = capability(args)
@@ -396,15 +411,22 @@ def main():
                                                 and after["device"] == report["device"] else "DEVICE_CHANGED")
         else:
             summary["qualification_status"] = "CPU_FALLBACK_ONLY"
-        summary["source_integrity_verified"] = identities == source_digests(cases + probes)
+        checkpoint.phase("FINAL_INTEGRITY")
+        summary["source_integrity_verified"] = identities == source_digests(cases + probes, checkpoint)
         summary["status"] = ("complete" if summary["source_integrity_verified"] and fault_passed
                              and summary["qualification_status"] != "DEVICE_CHANGED"
                              and all(t["comparison"]["status"] == "complete"
                                      and t["comparison"]["publication_issues"] == 0 for t in summary["trials"])
                              else "incomplete")
-        return 0 if summary["status"] == "complete" else 1
-    finally:
-        batches.write_summary(args.work, summary)
+        state = "COMPLETE" if summary["status"] == "complete" else "INCOMPLETE"
+    except KeyboardInterrupt:
+        summary["status"], state = "incomplete", "CANCELLED"
+    except Exception as failure:
+        summary["status"], state = "incomplete", "FAILED"
+        reason = failure.reason if isinstance(failure, batches.SourceAvailabilityError) else None
+        print("The qualification could not complete its campaign", file=sys.stderr)
+    checkpoint.finish(summary, state, reason)
+    return 0 if state == "COMPLETE" else 1
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ Install the exact candidate of the same revision as the standalone kit from the 
 
 For a new device first select **Cancel** at the media picker to run only synthetic probes/fixtures. Then choose 3–5 short 10–30 s H.264/HEVC clips actually inside the AMF profile, copied to a local non-synchronized SSD. Include a short out-of-profile fallback witness only when needed. Do not select large 4K professional rushes to measure AMF. Keep machine on power, avoid sleep and competing work. Check Task Manager Video Encode, not global GPU activity.
 
-The current launcher performs **three pairs**, puts results under Documents/Slimdeo-qualification-* (may be OneDrive), and uses a 3600-second timeout per arm. The current bench hashes directly before the capability check and repeats hashes across arms; it can wait on cloud placeholders unlike the product. It also ignores progress callbacks and checkpoints only after a pair. These are known limitations, to be fixed in Lot A; don't infer a stall from Python waiting on Java. A large campaign can be expensive even with local videos. Copy only local available media, keep work on local volumes in the next improved kit.
+The launcher performs **three pairs**, puts results under Documents/Slimdeo-qualification-* (which may be OneDrive), and defaults to a 3600-second timeout per arm. With the fourth Lot A increment, the Python campaign creates anonymous summary.json and checkpoint.json before preparation and source reads, preserves partial receipts, and refuses known on-demand or unknown Windows source availability before hashing. The independent initial/final corpus passes report bytes read. See [checkpoint semantics](architecture.md#qualification-checkpoints-and-corpus-integrity). The external FFmpeg download and launcher checks precede Python and do not yet have durable checkpoints. The original PR #62 kit is unchanged and does not have these improvements. A large campaign remains expensive, and low throughput is not proof of cloud wait. Copy only local available media; use a local work directory for developer reproduction.
 
 Find the latest result:
 
@@ -30,12 +30,13 @@ $test = Get-ChildItem ([Environment]::GetFolderPath('MyDocuments')) -Directory -
     Sort-Object CreationTime -Descending | Select-Object -First 1
 $results = Join-Path $test.FullName 'results'
 Test-Path (Join-Path $results 'summary.json')
+Test-Path (Join-Path $results 'checkpoint.json')
 Get-Process python,java,ffmpeg,ffprobe -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,CPU
 Get-ChildItem -LiteralPath $results -Recurse -File -Filter '*.log' |
     Sort-Object LastWriteTime -Descending | Select-Object -First 5 @{n='Log';e={$_.FullName.Substring($results.Length+1)}},Length,LastWriteTime
 ```
 
-CPU counters are cumulative; compare deltas and current descendants, not old fixed PIDs. A file named software/cpu.log indicates the CPU arm but not activity. If an oversized campaign must stop, save any current summary, then Ctrl+C in the original kit console and keep private work untouched until reviewed. Do not indiscriminately kill all Java/FFmpeg processes. Share only summary.json, even if partial. 'in_progress' or source_integrity_verified=false is not terminal success; inspect each completed pair and probe separately.
+CPU counters are cumulative; compare deltas and current descendants, not old fixed PIDs. A file named software/cpu.log indicates the CPU arm but not activity. If an oversized campaign must stop, save any current summary, then Ctrl+C in the original kit console and keep private work untouched until reviewed. Do not indiscriminately kill all Java/FFmpeg processes. Share only summary.json and checkpoint.json if present, even if partial. 'in_progress' or source_integrity_verified=false is not terminal success; a RUNNING checkpoint after interruption is the last observed state, not evidence that a process is still alive. Inspect each completed pair and probe separately. The new checkpoint is not available in the original kit.
 
 ## Developer reproduction
 
@@ -54,7 +55,7 @@ capture01	group01	D:\Videos\Example.mp4	h264-sdr-420	reserve
 capture02	group02	D:\Videos\Other.mp4	hevc-sdr-420	reserve
 ```
 
-`-Repeats` defaults to 3, `-Processors` 4 in developer runner; standalone launcher selects machine CPU count. `-OutputDirectory` may select a new local directory. Report engine identity, driver, native tools, actual trial results, qualification status, reasoned fallbacks, source integrity, duration and bytes. Keep logs, manifest, media paths and hashes private. The historical protocol, including Debian unavailable-device measurements, is preserved in [original PR #62 record](https://github.com/Cernunos/Slimdeo/blob/d924bdbaf92bb882f1325f7c392a45e6518a1c8c/docs/qualification-av1-amf-windows.md).
+`-Repeats` defaults to 3, `-Processors` 4 in developer runner; standalone launcher selects machine CPU count. `-OutputDirectory` may select a new local directory. `-TimeoutSeconds` sets the per-arm limit (1–86400 seconds, default 3600); this does not bound the full campaign or a Python read blocked by the operating system. Report engine identity, driver, native tools, actual trial results, qualification status, reasoned fallbacks, source integrity, duration and bytes. Keep logs, manifest, media paths and hashes private. The historical protocol, including Debian unavailable-device measurements, is preserved in [original PR #62 record](https://github.com/Cernunos/Slimdeo/blob/d924bdbaf92bb882f1325f7c392a45e6518a1c8c/docs/qualification-av1-amf-windows.md).
 
 ## Distribution decision
 

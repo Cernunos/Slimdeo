@@ -21,6 +21,8 @@ import subprocess
 import sys
 import time
 
+from source_availability import windows_status
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -63,6 +65,20 @@ def label(value, pattern=LABEL):
     return value
 
 
+class SourceAvailabilityError(BenchError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def require_local_source(path):
+    status = windows_status(path)
+    if status == "DOWNLOAD_REQUIRED":
+        raise SourceAvailabilityError("SOURCE_DOWNLOAD_REQUIRED")
+    if status == "UNKNOWN":
+        raise SourceAvailabilityError("SOURCE_AVAILABILITY_UNKNOWN")
+
+
 def manifest_cases(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, delimiter="\t")
@@ -73,7 +89,10 @@ def manifest_cases(path):
         for row in reader:
             if None in row or any(value is None for value in row.values()):
                 raise BenchError("Malformed manifest row")
-            source = (path.parent / row["path"]).resolve()
+            unresolved = path.parent / row["path"]
+            if row["path"]:
+                require_local_source(unresolved)
+            source = unresolved.resolve()
             if not row["path"] or not source.is_file() or any(char in str(source) for char in "\t\r\n"):
                 raise BenchError("A manifest source is unavailable or cannot be represented in TSV")
             identity, group, profile, cohort = (
@@ -331,7 +350,7 @@ def stop_process_tree(process):
 
 # Mirror only the anonymous, fixed-schema progress records; native diagnostics may contain private paths.
 PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUBLISHED|REJECTED|CONFLICT|FAILED|INTERRUPTED|NOT_RUN) "
-                             rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|CORPUS_FINGERPRINT|-) "
+                             rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|CORPUS_FINGERPRINT|CORPUS_INITIAL_FINGERPRINT|CORPUS_FINAL_FINGERPRINT|-) "
                              rb"attempt=(?:[0-9]+|-) fraction=(?:[01]\.[0-9]{4}|-) "
                              rb"bytes=(?:[0-9]+|-) total=(?:[0-9]+|-) average_bps=(?:[0-9]+|-) elapsed_ms=(?:[0-9]+|-)"
                              rb"(?: max_attempts=(?:[0-9]+|-) encoder=(?:libsvtav1|libaom-av1|av1_amf|-) "
@@ -340,7 +359,7 @@ PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUB
                              rb"activity=(?:MEASURED|UNMEASURED|NO_RECENT_PROGRESS|ENDED) eta_ms=(?:[0-9]+|-) heartbeat=[01])?\r?\n")
 
 
-def mirror_progress(log):
+def mirror_progress(log, observe=None):
     while True:
         start = log.tell()
         line = log.readline(4096)
@@ -348,10 +367,13 @@ def mirror_progress(log):
             log.seek(start)
             return
         if PROGRESS_RECORD.fullmatch(line):
-            print(line.decode("ascii").strip(), flush=True)
+            record = line.decode("ascii").strip()
+            print(record, flush=True)
+            if observe is not None:
+                observe(record)
 
 
-def wait_with_progress(process, log_path, timeout):
+def wait_with_progress(process, log_path, timeout, observe=None):
     deadline = time.monotonic() + timeout
     with log_path.open("rb") as reader:
         while True:
@@ -361,26 +383,31 @@ def wait_with_progress(process, log_path, timeout):
             try:
                 code = process.wait(timeout=min(1, remaining))
             except subprocess.TimeoutExpired:
-                mirror_progress(reader)
+                mirror_progress(reader, observe)
                 continue
-            mirror_progress(reader)
+            mirror_progress(reader, observe)
             return code
 
 
-def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None, include_diagnostic=False):
+def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None, include_diagnostic=False, receipt_transform=None):
     work = parent / condition
     command = [args.java, "-XX:-UsePerfData", f"-XX:ActiveProcessorCount={args.processors}",
                f"-Dslimdeo.media.dir={args.media}", *java_options, "-cp", classpath, DRIVER, work, str(target), manifest]
     log_path = parent / f"{condition}.log"
+    checkpoint = getattr(args, "checkpoint", None)
+    if checkpoint is not None:
+        checkpoint.phase("ARM", condition)
     print(f"Starting condition: {condition}", flush=True)
     with log_path.open("wb") as log:
         start = time.perf_counter_ns()
         with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                               start_new_session=os.name != "nt") as process:
             try:
-                code = wait_with_progress(process, log_path, args.timeout_seconds)
+                code = wait_with_progress(process, log_path, args.timeout_seconds, checkpoint.progress if checkpoint else None)
             except subprocess.TimeoutExpired:
                 stop_process_tree(process)
+                if checkpoint:
+                    checkpoint.flush()
                 return {"status": "timeout"}
             except BaseException:
                 stop_process_tree(process)
@@ -396,12 +423,16 @@ def run_condition(args, classpath, parent, manifest, cases, target, condition, *
             raise BenchError("Diagnostic report does not match the batch")
     except (OSError, KeyError, TypeError, ValueError, BenchError):
         return {"status": "invalid_metrics", "process_ms": process_ms}
-    if not (args.keep_work if keep_work is None else keep_work):
-        shutil.rmtree(work)
-        (parent / f"{condition}.log").unlink()
     receipt = {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
     if diagnostic is not None:
         receipt["diagnostic"] = diagnostic
+    if receipt_transform is not None:
+        receipt = receipt_transform(receipt)
+    if checkpoint is not None:
+        checkpoint.arm_completed(condition, receipt)
+    if not (args.keep_work if keep_work is None else keep_work):
+        shutil.rmtree(work)
+        (parent / f"{condition}.log").unlink()
     return receipt
 
 
@@ -426,17 +457,97 @@ def run_campaign(args, cases, classpaths, summary):
                     "profile": members[0].profile if kind == "individual" else "mixed",
                     "cohort": members[0].cohort if kind == "individual" else "mixed"}
             print(f"{kind} {' '.join(labels)} VMAF {target} pair {repeat + 1}: {' then '.join(order)}", flush=True)
+            summary["pending_pair"] = pair
+            write_summary(args.work, summary)
             for condition in order:
                 pair[condition] = run_condition(args, classpaths[condition], working, manifest, members, target, condition)
+                write_summary(args.work, summary)
             pair["comparison"] = compare_pair(pair["baseline"], pair["adaptive"], target)
             summary["pairs"].append(pair)
+            summary.pop("pending_pair", None)
             save_summary(args.work, summary)
 
 
+def atomic_json(path, payload):
+    temporary = path.with_suffix(".tmp.json")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(payload, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
 def write_summary(work, summary):
-    temporary = work / "summary.tmp.json"
-    temporary.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    temporary.replace(work / "summary.json")
+    atomic_json(work / "summary.json", summary)
+
+
+class CampaignCheckpoint:
+    """One bounded anonymous snapshot, separate from the growing results summary."""
+    PHASES = {"STARTING", "MANIFEST", "PREPARING", "FIXTURES", "INITIAL_INTEGRITY",
+              "CAPABILITY", "PROOFS", "CAMPAIGN", "ARM", "FINAL_INTEGRITY", "FINISHED"}
+    ARMS = {"baseline", "adaptive", "guarded", "advised", "cpu", "hardware", "software", "fallback", "amf"}
+    STATES = {"RUNNING", "COMPLETE", "INCOMPLETE", "CANCELLED", "FAILED"}
+
+    def __init__(self, work, summary, clock=time.monotonic):
+        self.work = work
+        self.summary = summary
+        self.clock = clock
+        self.started = clock()
+        self.last_written = self.started
+        self.snapshot = {"schema": 1, "state": "RUNNING", "phase": "STARTING", "last_progress": None}
+        write_summary(work, summary)
+        self.flush()
+        print(f"Anonymous reports: {work / 'summary.json'} and {work / 'checkpoint.json'}", flush=True)
+
+    def phase(self, phase, arm=None):
+        if phase not in self.PHASES or (arm is not None and arm not in self.ARMS):
+            raise ValueError("Invalid checkpoint phase or arm")
+        self.snapshot.update(phase=phase, arm=arm, last_progress=None)
+        self.flush()
+
+    def progress(self, record):
+        # Validate even direct callers, so a private native error cannot become a shareable record.
+        try:
+            line = record.encode("ascii") + b"\n"
+        except UnicodeEncodeError:
+            return
+        if len(line) > 4096 or not PROGRESS_RECORD.fullmatch(line):
+            return
+        previous = self.snapshot["last_progress"]
+        self.snapshot["last_progress"] = record
+        # The first observation, row/stage transitions and terminal outcomes survive a short arm.
+        transition = previous is None or previous.split(" attempt=", 1)[0] != record.split(" attempt=", 1)[0]
+        if transition or self.clock() - self.last_written >= 2:
+            self.flush()
+
+    def flush(self):
+        now = self.clock()
+        self.snapshot["elapsed_ms"] = int((now - self.started) * 1000)
+        atomic_json(self.work / "checkpoint.json", self.snapshot)
+        self.last_written = now
+
+    def arm_completed(self, arm, receipt):
+        if arm not in self.ARMS:
+            raise ValueError("Invalid completed arm")
+        self.summary["last_completed_arm"] = {"arm": arm, "receipt": receipt}
+        write_summary(self.work, self.summary)
+        self.flush()
+
+    def finish(self, summary, state, reason=None):
+        if state not in self.STATES - {"RUNNING"}:
+            raise ValueError("Invalid terminal checkpoint state")
+        self.snapshot["state"] = state
+        if state == "COMPLETE":
+            self.snapshot["phase"] = "FINISHED"
+            summary.pop("last_completed_arm", None)
+        if reason in {"SOURCE_DOWNLOAD_REQUIRED", "SOURCE_AVAILABILITY_UNKNOWN"}:
+            self.snapshot["reason"] = reason
+        summary["termination"] = state
+        if "reason" in self.snapshot:
+            summary["termination_reason"] = self.snapshot["reason"]
+        write_summary(self.work, summary)
+        self.flush()
 
 
 def save_summary(work, summary):
@@ -503,27 +614,38 @@ def host_context(processors):
 def main():
     args = arguments()
     summary = {"schema": 1, "status": "in_progress", "targets": args.targets, "repeats": args.repeats,
-               "host": host_context(args.processors), "pairs": []}
+               "pairs": []}
     try:
-        cases = selected_cases(args)
         args.work.mkdir(parents=True)
-    except (BenchError, OSError):
-        print("Cannot open the selected manifest or create a fresh experiment directory", file=sys.stderr)
+    except OSError:
+        print("Cannot create a fresh experiment directory", file=sys.stderr)
         return 2
+    checkpoint = args.checkpoint = CampaignCheckpoint(args.work, summary)
+    reason = None
     try:
+        summary["host"] = host_context(args.processors)
+        checkpoint.phase("MANIFEST")
+        cases = selected_cases(args)
+        checkpoint.phase("PREPARING")
         classpaths, versions = prepare(args)
         summary["versions"] = versions
         summary["sources"] = [case.public_labels() for case in cases]
+        checkpoint.phase("CAMPAIGN")
         run_campaign(args, cases, classpaths, summary)
         incomplete = any(arm["status"] != "complete"
                          for pair in summary["pairs"] for arm in (pair["baseline"], pair["adaptive"]))
         violated = any(pair["comparison"]["invariant_violations"] for pair in summary["pairs"])
         summary["status"] = "incomplete" if incomplete or violated else "complete"
-    except (BenchError, OSError, subprocess.SubprocessError, KeyboardInterrupt):
-        summary["status"] = "incomplete"
+        state = "INCOMPLETE" if incomplete or violated else "COMPLETE"
+    except KeyboardInterrupt:
+        summary["status"], state = "incomplete", "CANCELLED"
+    except Exception as failure:
+        summary["status"], state = "incomplete", "FAILED"
+        reason = failure.reason if isinstance(failure, SourceAvailabilityError) else None
         print("The benchmark could not complete its planned campaign", file=sys.stderr)
     save_summary(args.work, summary)
-    return 0 if summary["status"] == "complete" else 1
+    checkpoint.finish(summary, state, reason)
+    return 0 if state == "COMPLETE" else 1
 
 
 if __name__ == "__main__":

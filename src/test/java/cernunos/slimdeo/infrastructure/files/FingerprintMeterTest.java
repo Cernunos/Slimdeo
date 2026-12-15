@@ -5,7 +5,7 @@ package cernunos.slimdeo.infrastructure.files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicLong;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;

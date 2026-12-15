@@ -5,7 +5,7 @@ package cernunos.slimdeo.infrastructure.files;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.infrastructure.files.WorkspaceSource.FileIdentity;
 
 import java.io.IOException;

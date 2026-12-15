@@ -77,7 +77,12 @@ public interface BatchFiles {
     Optional<FileIdentity> sourceIdentity(Path source) throws IOException;
 
     /** Hashes a regular file without following a symbolic link. */
-    String sha256(Path file) throws IOException, InterruptedException;
+    default String sha256(Path file) throws IOException, InterruptedException {
+        return sha256(file, ignored -> { });
+    }
+
+    /** Observes the same integrity pass when measurements are available. */
+    String sha256(Path file, Consumer<ReadProgress> progress) throws IOException, InterruptedException;
 
     /** Returns the digest only if the direct file still has its discovery identity. */
     default Optional<String> sourceFingerprint(Path source, FileIdentity observed) throws IOException, InterruptedException {

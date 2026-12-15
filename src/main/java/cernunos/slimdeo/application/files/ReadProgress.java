@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package cernunos.slimdeo.application.conversion;
+package cernunos.slimdeo.application.files;
 
 import java.time.Duration;
 import java.util.Objects;

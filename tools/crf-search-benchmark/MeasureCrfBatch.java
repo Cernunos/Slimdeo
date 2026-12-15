@@ -32,6 +32,7 @@ import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
@@ -101,11 +102,29 @@ public final class MeasureCrfBatch {
         var originals = new ArrayList<SourceIdentity>();
         for (Source source : sources) {
             int row = originals.size() + 1;
-            System.out.printf("SLIMDEO_PROGRESS row=%d state=RUNNING stage=CORPUS_FINGERPRINT attempt=- fraction=- bytes=- total=- average_bps=- elapsed_ms=- max_attempts=- encoder=- setting_kind=- setting=-%n", row);
-            System.out.flush();
-            originals.add(new SourceIdentity(Files.size(source.path()), files.sha256(source.path())));
+            long bytes = files.sourceIdentity(source.path()).orElseThrow(() -> new IOException("Corpus source unavailable")).sizeBytes();
+            originals.add(new SourceIdentity(bytes, corpusDigest(files, source.path(), row, "CORPUS_INITIAL_FINGERPRINT")));
         }
         return List.copyOf(originals);
+    }
+
+    private static String corpusDigest(BatchFiles files, Path path, int row, String stage)
+            throws IOException, InterruptedException {
+        corpusProgress(row, stage, Optional.empty());
+        return files.sha256(path, read -> corpusProgress(row, stage, Optional.of(read)));
+    }
+
+    private static void corpusProgress(int row, String stage, Optional<ReadProgress> read) {
+        String fraction = read.filter(value -> value.fraction().isPresent())
+                .map(value -> String.format(Locale.ROOT, "%.4f", value.fraction().orElseThrow())).orElse("-");
+        String bytes = read.map(value -> Long.toString(value.bytesRead())).orElse("-");
+        String total = read.map(value -> Long.toString(value.expectedBytes())).orElse("-");
+        String elapsed = read.map(value -> Long.toString(value.elapsed().toMillis())).orElse("-");
+        String rate = read.filter(value -> value.bytesPerSecond().isPresent())
+                .map(value -> Long.toString(Math.round(value.bytesPerSecond().orElseThrow()))).orElse("-");
+        System.out.printf("SLIMDEO_PROGRESS row=%d state=RUNNING stage=%s attempt=- fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s%n",
+                row, stage, fraction, bytes, total, rate, elapsed);
+        System.out.flush();
     }
 
     private static BatchMeasurement measure(DesktopComponents application, Path work, Path published, int target,
@@ -201,8 +220,8 @@ public final class MeasureCrfBatch {
             if (!entry.source().equals(source.path())) {
                 throw new IllegalStateException("Different source order in the saved lot");
             }
-            boolean unchanged = Files.isRegularFile(source.path(), LinkOption.NOFOLLOW_LINKS)
-                    && Files.size(source.path()) == original.bytes() && files.sha256(source.path()).equals(original.digest());
+            boolean unchanged = files.sourceIdentity(source.path()).filter(identity -> identity.sizeBytes() == original.bytes()).isPresent()
+                    && corpusDigest(files, source.path(), index + 1, "CORPUS_FINAL_FINGERPRINT").equals(original.digest());
             String state = update == null ? "BLOCKED" : update.state().name();
             String reason = update == null ? entry.problem().map(Enum::name).orElseThrow() : reason(update);
             var result = update == null ? Optional.<Av1ConversionResult>empty() : update.result();

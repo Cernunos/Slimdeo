@@ -2,7 +2,7 @@
 
 package cernunos.slimdeo.exposition.javafx;
 
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 
 /** Formats an application read measurement without deriving new progress or speed estimates. */
 final class FingerprintText {

@@ -2,6 +2,8 @@
 
 package cernunos.slimdeo.application.conversion;
 
+import cernunos.slimdeo.application.files.ReadProgress;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Path;

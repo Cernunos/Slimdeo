@@ -5,7 +5,7 @@ package cernunos.slimdeo.infrastructure.files;
 import java.time.Duration;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 
 /** Reports the existing digest loop, at most twice a second plus its boundaries. */
 final class FingerprintMeter {
