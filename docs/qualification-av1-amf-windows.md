@@ -52,6 +52,14 @@ Les contrats rapides exercent également les sessions inaccessibles, la coexiste
 
 ## Exécuter sur Windows 11
 
+### Kit sans environnement de développement
+
+La PR de qualification construit un EXE Slimdeo candidat et, dans l'action **AV1 hardware qualification**, le compagnon `Slimdeo-qualification-Windows-x64`. Installer l'EXE de la même révision, décompresser le kit, puis ouvrir `Tester-Slimdeo.cmd`. Le compagnon vérifie la révision de l'installation, utilise ses outils média embarqués pour le CPU et les preuves, télécharge et vérifie le binaire AMF d'essai, demande les originaux à comparer et lance trois paires alternées. Il contient le moteur et le banc précompilés, un runtime Java 25 et le runtime Python standard, sans Git, Maven ou JDK à installer. L'interface de Slimdeo normale conserve le CPU et ses garanties ; la qualification ne modifie ni son historique ni ses préférences. Le réglage expérimental reste hors de la version stable.
+
+Le rapport `summary.json` dans Documents inclut le diagnostic anonymisé existant `slimdeo-batch-diagnostic` pour chaque lot, les tentatives, les durées, les économies, la révision, les caractéristiques CPU/RAM, le pilote et le périphérique. Les Q-index AMF remplacent les CRF expérimentaux dans les reçus de qualification. Ne partager que ce fichier. Commencer par quelques vidéos courtes ; les trois paires peuvent être longues sur des rushs volumineux. Le script .cmd autorise l'exécution PowerShell pour ce processus uniquement, sans modifier la politique du poste. La CI éprouve les composants du kit et le parcours de repli ; les preuves sur carte physique restent à obtenir.
+
+### Depuis le dépôt (développement)
+
 Prérequis de développement : Git, Java 25, Python 3.11 ou plus récent et PowerShell. Le wrapper Maven construit le moteur. Le script peut utiliser les deux outils d'une installation Slimdeo qualifiée et un FFmpeg d'essai externe. Sans chemins explicites, il télécharge la même archive d'essai Windows que l'action CI actuelle, vérifie son SHA-256, puis exécute la comparaison. L'archive est un outil d'essai local, sans changement du paquet Slimdeo.
 
 Depuis le dépôt contenant le banc, vérifier d'abord les cartes et leurs pilotes.

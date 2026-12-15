@@ -56,9 +56,11 @@ jobs:
         run: |
           $tokens = $null
           $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'tools/av1-hardware-benchmark/run-windows.ps1'), [ref]$tokens, [ref]$errors)
-          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+          foreach ($script in @('run-windows.ps1', 'start-qualification.ps1')) {
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path "tools/av1-hardware-benchmark/$script"), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+          }
 
       - name: Measure native CPU reference and unavailable hardware fallback
         id: measure
@@ -85,4 +87,31 @@ jobs:
         with:
           name: av1-hardware-${{ matrix.os }}
           path: ${{ runner.temp }}/av1-hardware-results/summary.json
+          if-no-files-found: error
+
+      - name: Assemble and exercise the self-contained Windows qualification kit
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $results = Join-Path $env:RUNNER_TEMP 'av1-hardware-results'
+          $kit = Join-Path $env:RUNNER_TEMP 'Slimdeo-qualification-Windows'
+          python tools/av1-hardware-benchmark/build-windows-kit.py $results $kit
+          $ffmpeg = (Get-Command ffmpeg -CommandType Application).Source
+          $media = Split-Path -Parent $ffmpeg
+          $smoke = Join-Path $env:RUNNER_TEMP 'qualification-kit-smoke'
+          & "$kit/python/python.exe" -E -s "$kit/tools/av1-hardware-benchmark/compare_amf.py" $smoke --prepared $kit --java "$kit/runtime/bin/java.exe" --media $media --amf-ffmpeg $ffmpeg --adapter 0 --driver-version unavailable --repeats 1 --processors 4
+          $report = Get-Content -Raw (Join-Path $smoke 'summary.json') | ConvertFrom-Json
+          if ($report.status -ne 'complete' -or -not $report.engine.prepared -or $report.engine.revision -ne $env:GITHUB_SHA -or
+              $report.trials[0].cpu.diagnostic.format -ne 'slimdeo-batch-diagnostic' -or
+              $report.trials[0].candidate.fallback.diagnostic.row_count -ne 3) {
+            throw 'The packaged qualification kit did not preserve the diagnostic contract'
+          }
+
+      - name: Upload the tested qualification kit (Windows x64)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Slimdeo-qualification-Windows-x64
+          path: ${{ runner.temp }}/Slimdeo-qualification-Windows/
           if-no-files-found: error

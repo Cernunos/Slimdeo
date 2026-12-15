@@ -329,7 +329,7 @@ def stop_process_tree(process):
     process.wait(timeout=15)
 
 
-def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None):
+def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None, include_diagnostic=False):
     work = parent / condition
     command = [args.java, "-XX:-UsePerfData", f"-XX:ActiveProcessorCount={args.processors}",
                f"-Dslimdeo.media.dir={args.media}", *java_options, "-cp", classpath, DRIVER, work, str(target), manifest]
@@ -350,12 +350,19 @@ def run_condition(args, classpath, parent, manifest, cases, target, condition, *
         return {"status": "driver_exit", "returncode": code, "process_ms": process_ms}
     try:
         batch, results = parse_run(work, cases, target)
+        diagnostic = json.loads((work / "report.json").read_text(encoding="utf-8")) if include_diagnostic else None
+        if diagnostic is not None and (diagnostic.get("format") != "slimdeo-batch-diagnostic"
+                                       or diagnostic.get("row_count") != len(cases)):
+            raise BenchError("Diagnostic report does not match the batch")
     except (OSError, KeyError, TypeError, ValueError, BenchError):
         return {"status": "invalid_metrics", "process_ms": process_ms}
     if not (args.keep_work if keep_work is None else keep_work):
         shutil.rmtree(work)
         (parent / f"{condition}.log").unlink()
-    return {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
+    receipt = {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
+    if diagnostic is not None:
+        receipt["diagnostic"] = diagnostic
+    return receipt
 
 
 def scenarios(cases, targets, mixed_batch):

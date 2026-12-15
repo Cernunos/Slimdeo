@@ -34,6 +34,14 @@ class OverlayTest(unittest.TestCase):
 
 
 class EngineIdentityTest(unittest.TestCase):
+    def test_prepared_identity_does_not_require_git(self):
+        with TemporaryDirectory() as work:
+            path = Path(work)
+            (path / "revision.json").write_text('{"revision":"' + 'a' * 40 + '"}', encoding="utf-8")
+            with patch.object(amf.subprocess, "check_output") as git:
+                self.assertEqual({"revision": "a" * 40, "prepared": True}, amf.engine_identity(path))
+                git.assert_not_called()
+
     @patch.object(amf.subprocess, "check_output", side_effect=["a" * 40 + "\n", b" M private-name.py\n"])
     def test_engine_identity_does_not_export_worktree_paths(self, output):
         self.assertEqual({"revision": "a" * 40, "tracked_worktree_clean": False}, amf.engine_identity())
@@ -128,9 +136,12 @@ class RoutingTest(unittest.TestCase):
                                           "published_bytes": 0, "original_unchanged": True}))
 
     def test_receipt_translates_slots_to_native_q_indices(self):
-        value = {"rows": [{"crf": 40, "attempts": [{"crf": 48}]}]}
+        value = {"rows": [{"crf": 40, "attempts": [{"crf": 48}]}],
+                 "diagnostic": {"rows": [{"result": {"crf": 40}}]}}
         amf.translate_settings(value, {40: 160, 48: 192})
-        self.assertEqual({"rows": [{"amf_q_index": 160, "attempts": [{"amf_q_index": 192}]}]}, value)
+        self.assertEqual({"rows": [{"amf_q_index": 160, "attempts": [{"amf_q_index": 192}]}],
+                          "diagnostic": {"rows": [{"result": {"amf_q_index": 160}}],
+                                         "experimental_encoder": "AMF_CQP"}}, value)
 
 
 if __name__ == "__main__":

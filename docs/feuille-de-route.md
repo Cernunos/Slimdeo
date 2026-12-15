@@ -79,6 +79,23 @@ La **bêta publique 0.1.6** permet de convertir des lots en AV1/MKV avec vérifi
 | 12 et 15 · Bilan de traitement et originaux | Intégré, poste physique à recetter | Temps mesuré par fichier et cumul par lot, avec couverture. Après confirmation, archivage vérifié ou déplacement récupérable à la corbeille. [Recette](qualification-bilan-et-archivage.md) |
 | Socle Java · Complexité | Contrôle intégré au build | Mesures par méthode et par type, seuils Java et plafonds hérités suivis par symbole. Les décisions de découpage restent fondées sur les responsabilités. [Critères et audit](qualite-java.md) |
 
+## Cible de publication 0.2.0
+
+Le périmètre stable doit être suffisamment utile et sûr indépendamment de la qualification matérielle. Préparer rapidement un candidat 0.2.0-rc, à partir de `main` et de la recette du paquet exact. L'activation GPU, les modes AV2 / sans perte vérifiée et la prise en charge universelle des profils restent hors engagement tant que leurs preuves manquent. Ne pas retarder une version CPU solide pour un encodeur expérimental. Le premier pilote peut utiliser les candidats installables accompagnés d'un kit de mesure distinct qui ne transforme pas le produit canonique.
+
+| Priorité | Chantier | État / porte de décision |
+| --- | --- | --- |
+| P0 | Conversion AV1/MKV CPU, preuves intégrales, protection et reprise | Intégré pour profils qualifiés ; rejouer les parcours sur poste et sur sources réelles indépendantes, 95/97/99. |
+| P0 | Bilan, historique, diagnostics et gestion des originaux | Intégré ; vérifier anciens états, lot long, restauration de corbeille/archive, compte de gains et temps, export anonymisé. |
+| P0 | EXE Windows et DEB Ubuntu, mise à niveau 0.1.6/0.1.7 | Candidats disponibles ; qualifier exact 0.2.0-rc hors ligne sur Windows 11 x64 et Ubuntu Desktop, avec tests d'installation, mise à jour, désinstallation. |
+| P0 | Publication Microsoft Store | Première fiche 0.1.x publiée ; réserver le paquet MSIX 0.2.0 et sa recette, vérifier identité, numérotation, signature, installation/mise à niveau et conservation des données. Publier après décision d'Alexandre. |
+| P0 | Distribution Linux | DEB bêta proposé ; publier DEB 0.2.0 avec checksums, sources correspondantes, notes et guide. Pilote Snap en parallèle, Flatpak ensuite selon besoin. |
+| P1 | AMD AMF Windows | Banc et kit candidat ; rapport carte physique attendu. Activer uniquement les combinaisons prouvées et après décision vitesse/taille, distribution et replis. |
+| P1 | Performance CPU et prédiction | Bancs comparatifs existants ; aucune activation de nouveau classement sans preuve sur réserve réelle, profils indépendants et temps complet. |
+| P1 | AMD VA-API Ubuntu et NVIDIA NVENC | À qualifier séparément après le premier essai matériel ; prévoir parcours CPU sans carte supportée. |
+| P2 | 4K/10 bits/HDR et métadonnées atypiques, anciens appareils | Étendre au fil des profils réels et de leurs preuves ; préserver le refus explicite quand la fidélité est incertaine. |
+| P2 | Sans perte vérifié, AV2, LUT embarquée, statistiques avancées | Incréments futurs avec leurs recettes ; non bloquants pour 0.2.0 CPU. |
+
 ## Ordre des prochains lots
 
 La priorité va à une conversion sûre et compréhensible sur des fichiers réels, puis à la réduction de son temps total. Le tableau ordonne les livraisons. Des mesures indépendantes peuvent avancer pendant la validation d’un candidat. Les numéros historiques identifient les chantiers. [Prompt du lot à engager](prompt-prochain-lot.md)

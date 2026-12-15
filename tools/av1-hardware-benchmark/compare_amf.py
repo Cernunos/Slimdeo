@@ -36,7 +36,7 @@ def create_overlay(source, change, directory):
 
 
 def prepare(args):
-    args.java, args.javac = batches.locate_tool(args.java), batches.locate_tool(args.javac)
+    args.java = batches.locate_tool(args.java)
     suffix = ".exe" if os.name == "nt" else ""
     ffmpeg = batches.locate_tool(args.media / ("ffmpeg" + suffix))
     ffprobe = batches.locate_tool(args.media / ("ffprobe" + suffix))
@@ -44,17 +44,23 @@ def prepare(args):
     if ffprobe.parent != args.media:
         raise batches.BenchError("The qualified tools must come from the same directory")
     args.amf_ffmpeg = batches.locate_tool(args.amf_ffmpeg)
-    baseline = args.classes.resolve()
-    if not baseline.is_dir():
-        raise batches.BenchError("Compile Slimdeo before running the qualification")
-    driver, overlay = args.work / "driver-classes", args.work / "amf-classes"
-    driver.mkdir()
-    overlay.mkdir()
-    generated = create_overlay(ROOT / SOURCE, HERE / "FfmpegAv1Encoder.patch", args.work / "amf-source")
-    batches.run_compiler(args, baseline, driver, [batches.HERE / "MeasureCrfBatch.java"])
-    classes = list((HERE / "src/main/java").rglob("*.java"))
-    contracts = list((HERE / "src/test/java").rglob("*.java"))
-    batches.run_compiler(args, baseline, overlay, [generated, *classes, *contracts])
+    if args.prepared:
+        baseline, driver, overlay = (args.prepared / name for name in ("classes", "driver-classes", "amf-classes"))
+        if not all(directory.is_dir() for directory in (baseline, driver, overlay)):
+            raise batches.BenchError("The prepared qualification classes are incomplete")
+    else:
+        args.javac = batches.locate_tool(args.javac)
+        baseline = args.classes.resolve()
+        if not baseline.is_dir():
+            raise batches.BenchError("Compile Slimdeo before running the qualification")
+        driver, overlay = args.work / "driver-classes", args.work / "amf-classes"
+        driver.mkdir()
+        overlay.mkdir()
+        generated = create_overlay(ROOT / SOURCE, HERE / "FfmpegAv1Encoder.patch", args.work / "amf-source")
+        batches.run_compiler(args, baseline, driver, [batches.HERE / "MeasureCrfBatch.java"])
+        classes = list((HERE / "src/main/java").rglob("*.java"))
+        contracts = list((HERE / "src/test/java").rglob("*.java"))
+        batches.run_compiler(args, baseline, overlay, [generated, *classes, *contracts])
     classpaths = {"cpu": os.pathsep.join(map(str, (driver, baseline))),
                   "amf": os.pathsep.join(map(str, (driver, overlay, baseline)))}
     subprocess.run([args.java, "-cp", classpaths["amf"],
@@ -71,7 +77,13 @@ def prepare(args):
     return classpaths, versions, ffmpeg
 
 
-def engine_identity():
+def engine_identity(prepared=None):
+    if prepared:
+        metadata = json.loads((prepared / "revision.json").read_text(encoding="utf-8"))
+        revision = metadata.get("revision", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise batches.BenchError("The prepared engine revision is invalid")
+        return {"revision": revision, "prepared": True}
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, encoding="ascii", timeout=30).strip()
     tracked_changes = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
                                                cwd=ROOT, timeout=30)
@@ -89,6 +101,23 @@ def driver_inventory():
     result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True)
     records = json.loads(result.stdout)
     return [records] if isinstance(records, dict) else records
+
+
+def windows_host_details():
+    if platform.system() != "Windows":
+        return {}
+    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+               "$cpu = @(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors); "
+               "$ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; "
+               "@{processors=$cpu; memory_bytes=$ram} | ConvertTo-Json -Compress"]
+    try:
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True)
+        facts = json.loads(result.stdout)
+        processors = [{"model": row["Name"].strip(), "cores": int(row["NumberOfCores"]),
+                       "logical_processors": int(row["NumberOfLogicalProcessors"])} for row in facts["processors"]]
+        return {"processors": processors, "memory_bytes": int(facts["memory_bytes"])}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        return {"inventory_status": "UNAVAILABLE"}
 
 
 def capability(args):
@@ -181,6 +210,13 @@ def translate_settings(result, grid):
         row.pop("crf", None)
         for attempt in row["attempts"]:
             attempt["amf_q_index"] = grid[attempt.pop("crf")]
+    for row in result.get("diagnostic", {}).get("rows", []):
+        outcome = row.get("result", {})
+        if "crf" in outcome:
+            slot = outcome.pop("crf")
+            outcome["amf_q_index"] = grid[slot] if slot is not None else None
+    if "diagnostic" in result:
+        result["diagnostic"]["experimental_encoder"] = "AMF_CQP"
     return result
 
 
@@ -190,7 +226,7 @@ def arm(args, classpaths, parent, cases, name, hardware=False):
     batches.write_manifest(manifest, cases)
     options = (f"-Dslimdeo.trial.amf={args.amf_ffmpeg}", f"-Dslimdeo.trial.adapter={args.adapter}") if hardware else ()
     result = batches.run_condition(args, classpaths["amf" if hardware else "cpu"], parent,
-                                   manifest, cases, 95, name, java_options=options)
+                                   manifest, cases, 95, name, java_options=options, include_diagnostic=True)
     return translate_settings(result, args.grid) if hardware else result
 
 
@@ -293,6 +329,7 @@ def main():
     parser.add_argument("--expected-gpu", help="Expected DXGI adapter model for this qualification")
     parser.add_argument("--driver-version", required=True, help="Display driver version, e.g. 32.0.22013.1005")
     parser.add_argument("--classes", type=Path, default=ROOT / "target/classes")
+    parser.add_argument("--prepared", type=Path, help="Use the precompiled qualification kit without Git or a JDK")
     parser.add_argument("--java", default="java")
     parser.add_argument("--javac", default="javac")
     parser.add_argument("--processors", type=batches.positive_integer, default=min(4, os.cpu_count() or 1))
@@ -307,7 +344,8 @@ def main():
     summary = {"schema": 1, "status": "in_progress", "host": batches.host_context(args.processors),
                "target": 95, "trials": [], "source_integrity_verified": False}
     try:
-        summary["engine"] = engine_identity()
+        summary["engine"] = engine_identity(args.prepared)
+        summary["host"].update(windows_host_details())
         classpaths, summary["versions"], ffmpeg = prepare(args)
         summary["amf_q_indices"] = list(args.grid.values())
         generate(args.work / "fixtures", ffmpeg)

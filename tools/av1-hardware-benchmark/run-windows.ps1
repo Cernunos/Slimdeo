@@ -7,6 +7,7 @@ param(
     [string]$MediaDirectory,
     [string]$AmfFfmpeg,
     [string]$Corpus,
+    [string]$PreparedKit,
     [ValidateRange(1, 10)][int]$Repeats = 3,
     [ValidateRange(1, 256)][int]$Processors = [Math]::Min(4, [Environment]::ProcessorCount)
 )
@@ -19,6 +20,12 @@ if ($gpus.Count -ne 1 -or -not $gpus[0].DriverVersion) {
 }
 $driver = $gpus[0].DriverVersion
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$python = 'python'
+if ($PreparedKit) {
+    $PreparedKit = (Resolve-Path -LiteralPath $PreparedKit).Path
+    $python = Join-Path $PreparedKit 'python/python.exe'
+    $java = Join-Path $PreparedKit 'runtime/bin/java.exe'
+}
 if ($Corpus) { $Corpus = (Resolve-Path -LiteralPath $Corpus).Path }
 if ($MediaDirectory) { $MediaDirectory = (Resolve-Path -LiteralPath $MediaDirectory).Path }
 if ($AmfFfmpeg) { $AmfFfmpeg = (Resolve-Path -LiteralPath $AmfFfmpeg).Path }
@@ -43,8 +50,10 @@ if (-not $MediaDirectory -or -not $AmfFfmpeg) {
 
 Push-Location $root
 try {
-    & .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile
-    if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
+    if (-not $PreparedKit) {
+        & .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile
+        if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
+    }
     $results = Join-Path $OutputDirectory 'results'
     $arguments = @(
         'tools/av1-hardware-benchmark/compare_amf.py', $results,
@@ -53,7 +62,8 @@ try {
         '--repeats', $Repeats, '--processors', $Processors
     )
     if ($Corpus) { $arguments += @('--corpus', $Corpus) }
-    & python @arguments
+    if ($PreparedKit) { $arguments += @('--prepared', $PreparedKit, '--java', $java) }
+    & $python -E -s @arguments
     $code = $LASTEXITCODE
     Write-Host "Rapport anonymise : $(Join-Path $results 'summary.json')"
     if ($code -ne 0) { throw "Qualification incomplete (code $code)." }
