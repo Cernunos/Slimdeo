@@ -18,4 +18,4 @@ You can remove an individual report from the history. **Attempt journal** offers
 
 Questions about Slimdeo can be directed to its maintainer through the [project repository](https://github.com/Cernunos/Slimdeo).
 
-The optional, separate hardware qualification kit downloads a pinned test FFmpeg binary and measures local videos. Its private manifests and logs stay on the computer; share only the anonymized summary voluntarily. No telemetry is sent automatically.
+The optional, separate hardware qualification kit downloads a pinned test FFmpeg binary and measures local videos. Its private manifests and logs stay on the computer; share only its anonymous summary and checkpoint files, including the launcher checkpoint, voluntarily. No telemetry is sent automatically.
