@@ -1,5 +1,25 @@
 # Comparer les recherches CRF
 
+## Conversions de bout en bout
+
+Le banc de lots exécute la planification, la conversion, la publication et le rapport de Slimdeo. Il compare deux recherches à cible, recette et source identiques. Chaque mesure utilise un nouveau lot et une nouvelle destination. L’ordre peut changer entre répétitions pour équilibrer les effets de cache. La recherche adaptative est compilée uniquement dans le répertoire du banc. [Protocole et décision](../../docs/qualification-recherche-crf-bout-en-bout.md)
+
+Préparer le JDK 25 et les deux outils natifs qualifiés dans le `PATH`, puis compiler l’application. Le répertoire utilisé pour les sources et celui des résultats doivent être neufs.
+
+```bash
+./mvnw -DskipTests compile
+python3 tools/crf-search-benchmark/generate_batch_corpus.py /tmp/crf-sources
+python3 tools/crf-search-benchmark/compare_batches.py /tmp/crf-resultats \
+  --corpus /tmp/crf-sources/corpus.tsv --classes target/classes \
+  --targets 95 97 99 --repeats 2 --processors 4 --mixed-batch
+```
+
+Le manifeste peut désigner des originaux locaux. Il contient les colonnes `id`, `group`, `path`, `profile` et `cohort` séparées par une tabulation. Utiliser des identifiants anonymes. Rassembler dans un groupe toutes les variantes et prises proches. `--processors` fixe le parallélisme annoncé par la JVM. Le contexte natif est propre à l’hôte et commun aux deux parcours. Exécuter un seul banc mesuré à la fois sur un hôte.
+
+`summary.json` contient les paires, les métriques par ligne et les agrégats. Les manifestes, sorties et journaux de travail restent locaux. Par défaut, les conversions mesurées libèrent les sorties et les états de travail une fois les preuves lues. `--keep-work` les conserve pour le diagnostic. Un refus de conversion peut être un résultat mesuré. Un processus incomplet ou une violation des invariants rend la campagne incomplète. Les écarts de verdict ou de taille entre stratégies restent visibles même lorsque la campagne est complète.
+
+## Rejeu sur la grille complète
+
 L’essai mesure avec l’encodeur, le vérificateur et les grilles CRF de Slimdeo. Il exécute la préparation, la mesure sur extraits, l’encodage complet et la vérification intégrale pour chaque réglage. Il applique à la même preuve les règles de publication des cibles VMAF 95, 97 et 99. Les candidats temporaires restent dans le dossier de l’essai et sont supprimés après la mesure. La génération synthétique recourt à `libx264`.
 
 Construire la révision de référence avec le JDK 25. Utiliser les exécutables FFmpeg et FFprobe qualifiés pour Slimdeo, en suivant la [recette](../../docs/qualification.md).

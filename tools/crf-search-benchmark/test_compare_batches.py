@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+
+import unittest
+
+from compare_batches import compare_pair, measurement_summary, pair_order, scenarios
+
+
+def published(output_bytes=50, frames=30):
+    return {"id": "sample", "state": "PUBLISHED", "original_unchanged": True, "source_bytes": 100,
+            "published_bytes": output_bytes, "full_vmaf": 97.0, "chroma_frames": frames,
+            "chroma_min_cb_psnr": 26.0, "chroma_min_cr_psnr": 27.0, "chroma_required_psnr": 20.0,
+            "attempts": [{"coverage": "FULL_FILE", "outcome": "PASSED", "frames": frames}]}
+
+
+def complete(row, milliseconds):
+    return {"status": "complete", "batch": {"elapsed_ms": milliseconds}, "rows": [row]}
+
+
+class CompareBatchesTest(unittest.TestCase):
+    def test_orders_reverse_between_repeats_and_scenarios(self):
+        baseline_first = ("baseline", "adaptive")
+        for scenario, repeat in ((0, 0), (1, 1), (2, 0), (3, 5)):
+            self.assertEqual(baseline_first, pair_order(scenario, repeat))
+            self.assertEqual(baseline_first[::-1], pair_order(scenario, repeat + 1))
+        self.assertEqual(
+            [("individual", ("one",), 95), ("individual", ("two",), 95), ("mixed_batch", ("one", "two"), 95)],
+            list(scenarios(["one", "two"], [95], mixed_batch=True)),
+        )
+
+    def test_faster_run_may_have_a_lost_publication(self):
+        rejected = {**published(), "state": "REJECTED", "published_bytes": None}
+        result = compare_pair(complete(published(), 100), complete(rejected, 60), 95)
+        self.assertEqual(40, result["wall_saved_percent"])
+        self.assertEqual(1, result["lost_publications"])
+        self.assertEqual(0, result["invariant_violations"])
+
+    def test_faster_run_may_publish_some_files_larger(self):
+        result = compare_pair(complete(published(50), 100), complete(published(65), 60), 95)
+        self.assertEqual(1, result["larger_outputs"])
+        self.assertEqual(15, result["extra_output_bytes"])
+        self.assertEqual(0, result["lost_publications"])
+
+    def test_keeps_measured_gain_and_same_output_without_guardrail_violation(self):
+        result = compare_pair(complete(published(), 100), complete(published(), 70), 95)
+        self.assertEqual(30, result["wall_saved_ms"])
+        self.assertEqual(30, result["wall_saved_percent"])
+        self.assertEqual(0, result["invariant_violations"])
+        self.assertEqual(0, result["extra_output_bytes"])
+
+    def test_checks_every_published_candidate_against_quality_and_integrity(self):
+        changed = {**published(100, 25), "original_unchanged": False, "full_vmaf": 94,
+                   "chroma_min_cr_psnr": 19}
+        result = compare_pair(complete(published(), 100), complete(changed, 100), 95)
+        self.assertEqual({"source_identity", "publication_quality", "publication_size", "publication_chroma",
+                          "different_measurement_coverage"}, set(result["rows"][0]["issues"]["adaptive"]))
+
+    def test_incomplete_pairs_have_no_speed_estimate(self):
+        missing = {"status": "timeout"}
+        result = compare_pair(complete(published(), 100), missing, 95)
+        self.assertEqual([], result["rows"])
+        self.assertIsNone(result["wall_saved_percent"])
+
+    def test_chroma_and_vmaf_must_cover_the_same_frames(self):
+        partial = {**published(), "chroma_frames": 20}
+        result = compare_pair(complete(published(), 100), complete(partial, 100), 95)
+        self.assertIn("publication_chroma", result["rows"][0]["issues"]["adaptive"])
+
+    def test_reports_nearest_rank_p90_only_with_enough_observations(self):
+        self.assertIsNone(measurement_summary(range(1, 10))["p90"])
+        self.assertEqual({"n": 10, "median": 5.5, "p90": 9}, measurement_summary(range(1, 11)))
+
+
+if __name__ == "__main__":
+    unittest.main()
