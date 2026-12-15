@@ -41,7 +41,8 @@ import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchQueue.Move;
 import cernunos.slimdeo.domain.conversion.BatchRecipe;
-import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
+import cernunos.slimdeo.application.batch.BatchOutcome;
+import cernunos.slimdeo.application.batch.BatchOutcome.Outcome;
 
 /** Présente le plan affiché et les résultats des mêmes lignes pendant son exécution. */
 final class BatchTable {
@@ -317,7 +318,7 @@ final class BatchTable {
                 .flatMap(Av1ConversionResult::passage);
         row.status.set(messages.batchStatus(update));
         row.describe(messages.batchUpdate(update));
-        row.outcome.set(BatchReport.outcome(update));
+        row.outcome.set(BatchOutcome.outcome(update));
     }
 
     void showSaved(BatchPlan plan, List<Update> updates, List<UUID> ids, BatchRecipe defaultRecipe) {

@@ -46,7 +46,7 @@ public final class DurableAv1Batch {
 
     public record Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable,
                            AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
-                           Optional<UUID> retryOf, List<Integer> executionOrder, BatchSavings savings) {
+                           Optional<UUID> retryOf, List<Integer> executionOrder, BatchOutcome outcome) {
         public Snapshot(UUID id, BatchPlan plan, int targetVmaf, List<Update> updates, boolean resumable) {
             this(id, plan, targetVmaf, updates, resumable, AudioMode.COPY);
         }
@@ -73,7 +73,7 @@ public final class DurableAv1Batch {
                         AudioMode audioMode, VideoTreatment videoTreatment, List<UUID> rowIds,
                         Optional<UUID> retryOf, List<Integer> executionOrder) {
             this(id, plan, targetVmaf, updates, resumable, audioMode, videoTreatment, rowIds, retryOf, executionOrder,
-                    BatchSavings.unclassified(plan.entries().size(), updates));
+                    BatchOutcome.from(plan, new BatchRecipe(targetVmaf, audioMode, videoTreatment), updates, ignored -> Optional.empty()));
         }
 
         public Snapshot {
@@ -82,10 +82,14 @@ public final class DurableAv1Batch {
             executionOrder = List.copyOf(executionOrder);
             Objects.requireNonNull(videoTreatment);
             Objects.requireNonNull(retryOf);
-            Objects.requireNonNull(savings);
+            Objects.requireNonNull(outcome);
             if (rowIds.size() != plan.entries().size()) {
                 throw new IllegalArgumentException("The view requires one identity for each planned row");
             }
+        }
+
+        public BatchSavings savings() {
+            return outcome.savings();
         }
     }
 

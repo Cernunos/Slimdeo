@@ -23,7 +23,7 @@ import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.FileIdentity;
-import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
+import cernunos.slimdeo.application.batch.BatchOutcome.Outcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -45,7 +45,7 @@ class BatchReportTest {
                 update(5, State.FAILED, null),
                 update(6, State.INTERRUPTED, null),
                 update(7, State.NOT_RUN, null));
-        var report = BatchReport.from(new Snapshot(UUID.randomUUID(), new BatchPlan(plan), 97, updates, true));
+        var report = new Snapshot(UUID.randomUUID(), new BatchPlan(plan), 97, updates, true).outcome();
 
         assertEquals(9, report.total());
         assertEquals(Map.of(Outcome.SAVED, 3, Outcome.REJECTED, 1, Outcome.CONFLICT, 1,
@@ -63,8 +63,8 @@ class BatchReportTest {
     @Test
     void reportsUnavailableSavingsForAPresentOutputWithoutSizeEvidence() {
         var plan = new BatchPlan(List.of(ready(0)));
-        var report = BatchReport.from(new Snapshot(UUID.randomUUID(), plan, 95,
-                List.of(published(0, result(0, 0, 0, null), PublishedOutputStatus.MATCHES)), false));
+        var report = new Snapshot(UUID.randomUUID(), plan, 95,
+                List.of(published(0, result(0, 0, 0, null), PublishedOutputStatus.MATCHES)), false).outcome();
 
         var english = new Messages(Locale.ENGLISH);
         assertEquals("Batch results · 1 file", english.format("batch.results.title", report.total()));
@@ -82,7 +82,7 @@ class BatchReportTest {
                 update(4, State.PUBLISHED, result(4, 4500, 1000, null)),
                 update(5, State.REJECTED, result(5, 6000, 1500, "BELOW_QUALITY_TARGET")));
 
-        var report = BatchReport.from(new Snapshot(UUID.randomUUID(), plan, 97, updates, false));
+        var report = new Snapshot(UUID.randomUUID(), plan, 97, updates, false).outcome();
 
         assertEquals(6, report.total());
         for (var outcome : List.of(Outcome.SAVED, Outcome.MISSING, Outcome.REPLACED, Outcome.UNAVAILABLE,

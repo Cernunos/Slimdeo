@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import cernunos.slimdeo.application.batch.BatchReportActions.Row;
+import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -41,6 +43,9 @@ public final class BatchDiagnosticReport {
 
     static BatchDiagnosticReport capture(StoredBatch batch, BatchReportActions actions, VideoInspector inspector)
             throws InterruptedException {
+        var snapshot = BatchSnapshotProjection.from(batch, false, actions);
+        var outputs = new HashMap<Integer, PublishedOutputStatus>();
+        snapshot.updates().forEach(update -> update.outputStatus().ifPresent(status -> outputs.put(update.index(), status)));
         var rows = new ArrayList<Map<String, Object>>(batch.rows().size());
         var totals = new LinkedHashMap<String, Long>();
         for (int index = 0; index < batch.rows().size(); index++) {
@@ -48,7 +53,7 @@ public final class BatchDiagnosticReport {
                 throw new InterruptedException("Batch diagnostic export interrupted");
             }
             var row = BatchReportActions.rowAt(batch, index);
-            rows.add(describeRow(batch, index, row, actions, inspector));
+            rows.add(describeRow(batch, index, row, actions, inspector, Optional.ofNullable(outputs.get(index))));
             totals.merge(row.state().phase().name(), 1L, Long::sum);
         }
         var report = new LinkedHashMap<String, Object>();
@@ -58,6 +63,7 @@ public final class BatchDiagnosticReport {
         report.put("row_count", rows.size());
         report.put("state_counts", immutable(totals));
         report.put("rows", List.copyOf(rows));
+        report.put("outcome", BatchOutcomeJson.describe(snapshot.outcome()));
         return new BatchDiagnosticReport(report);
     }
 
@@ -75,12 +81,13 @@ public final class BatchDiagnosticReport {
     }
 
     private static Map<String, Object> describeRow(StoredBatch batch, int index, Row row, BatchReportActions actions,
-                                                   VideoInspector inspector) throws InterruptedException {
+                                                   VideoInspector inspector, Optional<PublishedOutputStatus> outputStatus) throws InterruptedException {
         var stored = row.state();
         var recipe = batch.recipeFor(index);
         var fields = new LinkedHashMap<String, Object>();
         fields.put("row", index + 1);
         fields.put("state", stored.phase().name());
+        outputStatus.ifPresent(value -> fields.put("output_status", value.name()));
         reason(row).ifPresent(value -> fields.put("reason", value));
         var settings = new LinkedHashMap<String, Object>();
         settings.put("target_vmaf", recipe.targetVmaf());

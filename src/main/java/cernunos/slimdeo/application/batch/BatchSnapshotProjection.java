@@ -34,9 +34,10 @@ final class BatchSnapshotProjection {
                 updates.add(update(index, BatchReportActions.rowAt(batch, index), actions));
             }
         }
-        var savings = BatchSavings.from(rows.size(), updates, index -> rows.get(index).mediaDiagnostic());
+        var outcome = BatchOutcome.from(batch.plan(), batch.defaultRecipe(),
+                updates, index -> rows.get(index).mediaDiagnostic());
         return new Snapshot(batch.id(), batch.plan(), batch.targetVmaf(), updates, active && batch.resumable(),
-                batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder(), savings);
+                batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder(), outcome);
     }
 
     private static Update update(int index, BatchReportActions.Row row, BatchReportActions actions)

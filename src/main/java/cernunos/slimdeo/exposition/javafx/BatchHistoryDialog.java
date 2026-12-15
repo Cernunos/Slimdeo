@@ -261,7 +261,7 @@ final class BatchHistoryDialog {
             displayed = snapshot;
             reportRows.showSaved(snapshot.plan(), snapshot.updates(), snapshot.rowIds(),
                     new BatchRecipe(snapshot.targetVmaf(), snapshot.audioMode(), snapshot.videoTreatment()));
-            reportResults.show(BatchReport.from(snapshot));
+            reportResults.show(snapshot.outcome());
             reportSettings.setText(messages.archivedBatchSettings(snapshot));
             origin.setVisible(snapshot.retryOf().isPresent());
             screen.getChildren().setAll(report);

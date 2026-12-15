@@ -13,7 +13,8 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import cernunos.slimdeo.application.batch.BatchProcessingTime;
-import cernunos.slimdeo.exposition.javafx.BatchReport.Outcome;
+import cernunos.slimdeo.application.batch.BatchOutcome;
+import cernunos.slimdeo.application.batch.BatchOutcome.Outcome;
 
 /** The shared batch outcomes and savings summary. */
 final class BatchResults {
@@ -54,7 +55,7 @@ final class BatchResults {
         return panel;
     }
 
-    void show(BatchReport report) {
+    void show(BatchOutcome report) {
         title.setText(messages.format("batch.results.title", report.total()));
         showSavings(report);
         showProcessingTime(report.processingTime());
@@ -69,7 +70,7 @@ final class BatchResults {
         }
     }
 
-    private void showSavings(BatchReport report) {
+    private void showSavings(BatchOutcome report) {
         var summary = report.savings().overall();
         savings.setText(summary.available() == 0 ? "" : savingsMessages.gain(summary));
         scope.setText(summary.measured() == 0 ? "" : messages.text("batch.savings.scope"));

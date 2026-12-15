@@ -1045,7 +1045,7 @@ public final class SlimdeoView {
                 new BatchRecipe(snapshot.targetVmaf(), snapshot.audioMode(), snapshot.videoTreatment()));
         rows.showExecutionOrder(snapshot.resumable() ? snapshot.executionOrder() : List.of());
         savedSummary.setText(messages.savedBatchSettings(snapshot));
-        batchResults.show(BatchReport.from(snapshot));
+        batchResults.show(snapshot.outcome());
         feedback.setText(snapshot.resumable() ? messages.text("batch.queue.paused") : "");
     }
 
