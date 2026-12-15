@@ -14,6 +14,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — preparation and integrity observations](lot-a-preparation-observations-2026-12-15.md) — sixth increment, measured integrity passes, run-level timing and launcher/fallback diagnostics.
 - [Lot A — shared outcome projection](lot-a-outcome-projection-2026-12-15.md) — seventh increment, historical versus available evidence and parity of report projections.
 - [Lot A — graphical results presentation](lot-a-results-presentation-2026-12-15.md) — eighth increment, actual JavaFX results, accessible charts, localization and remaining qualification.
+- [Lot A — acceptance readiness and analysis observations](lot-a-acceptance-readiness-2026-12-15.md) — ninth increment, exact qualified beta artifacts, short physical pilot and remaining P0 gap matrix.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity
