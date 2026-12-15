@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
 import cernunos.slimdeo.application.batch.BatchRunControl;
+import cernunos.slimdeo.application.batch.ExecutionMonitor;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
@@ -31,6 +32,7 @@ final class BatchRun {
     private final Consumer<Progress> showProgress;
     private final Consumer<List<Integer>> showOrder;
     private final PendingBatchUpdates pending = new PendingBatchUpdates();
+    private final ExecutionMonitor monitor = new ExecutionMonitor(pending::add);
     private final AtomicReference<List<Integer>> pendingOrder = new AtomicReference<>();
     private final BatchRunControl control = new BatchRunControl(pendingOrder::set);
     private final AnimationTimer refresh;
@@ -48,6 +50,7 @@ final class BatchRun {
         refresh = new AnimationTimer() {
             @Override
             public void handle(long now) {
+                monitor.heartbeat();
                 showPendingUpdates();
             }
         };
@@ -62,14 +65,19 @@ final class BatchRun {
         return new Task<>() {
             @Override
             protected Void call() throws Exception {
-                work.run(pending::add, control);
-                return null;
+                try {
+                    work.run(monitor, control);
+                    return null;
+                } finally {
+                    monitor.close();
+                }
             }
         };
     }
 
     void finish() {
         refresh.stop();
+        monitor.close();
         showPendingUpdates();
     }
 
@@ -97,7 +105,8 @@ final class BatchRun {
 
     private Progress progress(Update update) {
         var source = plan.entries().get(update.index()).source().getFileName().toString();
-        return new Progress(messages.format("batch.progress", source, messages.phaseProgress(update),
-                completed.size(), readyCount), update.progress());
+        String phase = messages.phaseProgress(update);
+        String label = messages.format("batch.progress", source, phase, completed.size(), readyCount);
+        return new Progress(ExecutionTimingText.describe(messages, label, update.timing()), update.progress());
     }
 }

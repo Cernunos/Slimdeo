@@ -18,9 +18,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.ExecutionMonitor;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -113,7 +116,11 @@ public final class MeasureCrfBatch {
         long start = System.nanoTime();
         var plan = application.planner().plan(request);
         long planned = System.nanoTime();
-        application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), new ProgressLog());
+        try (var monitor = new ExecutionMonitor(new ProgressLog());
+             var ticker = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory())) {
+            ticker.scheduleAtFixedRate(monitor::heartbeat, 250, 250, TimeUnit.MILLISECONDS);
+            application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), monitor);
+        }
         long converted = System.nanoTime();
         Snapshot snapshot = application.batches().restore().orElseThrow();
         long restored = System.nanoTime();
@@ -161,9 +168,19 @@ public final class MeasureCrfBatch {
             String kind = invocation.map(value -> value.encoder().settingName().replace(' ', '_').toUpperCase(Locale.ROOT)).orElse("-");
             String setting = invocation.filter(value -> value.qualitySetting().isPresent())
                     .map(value -> Integer.toString(value.qualitySetting().orElseThrow())).orElse("-");
-            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s max_attempts=%s encoder=%s setting_kind=%s setting=%s%n",
-                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed, maximum, encoder, kind, setting);
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s max_attempts=%s encoder=%s setting_kind=%s setting=%s%s%n",
+                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed, maximum, encoder, kind, setting,
+                    timingFields(update));
             System.out.flush();
+        }
+
+        private static String timingFields(Update update) {
+            return update.timing().map(timing -> String.format(Locale.ROOT,
+                    " batch_ms=%d row_ms=%d stage_ms=%d since_change_ms=%d activity=%s eta_ms=%s heartbeat=%d",
+                    timing.batchElapsed().toMillis(), timing.rowElapsed().toMillis(), timing.stageElapsed().toMillis(),
+                    timing.sinceChange().toMillis(), timing.activity(),
+                    timing.operationEta().map(value -> Long.toString(value.toMillis())).orElse("-"),
+                    timing.heartbeat() ? 1 : 0)).orElse("");
         }
     }
 

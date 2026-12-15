@@ -102,6 +102,14 @@ class ProgressStreamTest(unittest.TestCase):
             mirror_progress(BytesIO(record + invalid + self.RECORD))
         self.assertEqual((record + self.RECORD).decode(), captured.getvalue())
 
+    def test_timing_heartbeat_schema_allows_only_declared_activity(self):
+        record = self.RECORD.rstrip(b"\n") + b" batch_ms=10000 row_ms=10000 stage_ms=8000 since_change_ms=500 activity=MEASURED eta_ms=2000 heartbeat=1\n"
+        invalid = record.replace(b"MEASURED", b"C:\\private")
+        captured = StringIO()
+        with redirect_stdout(captured):
+            mirror_progress(BytesIO(record + invalid + self.RECORD))
+        self.assertEqual((record + self.RECORD).decode(), captured.getvalue())
+
     def test_wait_mirrors_records_written_by_a_real_process(self):
         with TemporaryDirectory() as work:
             path = Path(work) / "run.log"
