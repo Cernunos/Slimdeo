@@ -21,6 +21,7 @@ import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Estimate;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.ExecutionTiming;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.conversion.AnalysisBudgetExceededException;
 import cernunos.slimdeo.application.conversion.Av1Analysis;
@@ -565,6 +566,21 @@ class MessagesTest {
         assertTrue(status.contains("av1_amf (Q index 160)"), status);
         assertTrue(status.contains("/"), status);
         assertFalse(status.contains("CRF"), status);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void displaysExecutionTimingAndUnknownEtaInEveryLanguage(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var elapsed = Duration.ofSeconds(12);
+        var timing = new ExecutionTiming(elapsed.multipliedBy(3), elapsed.multipliedBy(2), elapsed,
+                elapsed, ExecutionTiming.Activity.NO_RECENT_PROGRESS, Optional.empty(), true);
+        String status = ExecutionTimingText.describe(messages, "phase", Optional.of(timing));
+        assertTrue(status.contains("0:00:12"));
+        assertTrue(status.contains("0:00:24"));
+        assertTrue(status.contains("0:00:36"));
+        assertTrue(status.contains(messages.text("batch.progress.etaUnknown")));
+        assertTrue(status.contains(messages.format("batch.progress.noRecent", "0:00:12")));
     }
 
     @ParameterizedTest

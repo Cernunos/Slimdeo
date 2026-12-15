@@ -45,7 +45,19 @@ public final class ConvertAv1Batch {
     public record Update(int index, State state, Optional<ConversionStage> step,
                          Optional<Av1ConversionResult> result, Optional<IOException> error,
                          OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus,
-                         Optional<ReadProgress> fingerprint, Optional<AttemptDetails> attemptDetails) {
+                         Optional<ReadProgress> fingerprint, Optional<AttemptDetails> attemptDetails,
+                         Optional<ExecutionTiming> timing) {
+        public Update(int index, State state, Optional<ConversionStage> step,
+                      Optional<Av1ConversionResult> result, Optional<IOException> error,
+                      OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus,
+                      Optional<ReadProgress> fingerprint, Optional<AttemptDetails> attemptDetails) {
+            this(index, state, step, result, error, progress, attempt, outputStatus, fingerprint, attemptDetails, Optional.empty());
+        }
+
+        public Update withTiming(ExecutionTiming observation) {
+            return new Update(index, state, step, result, error, progress, attempt, outputStatus, fingerprint,
+                    attemptDetails, Optional.of(observation));
+        }
         public Update(int index, State state, Optional<ConversionStage> step,
                       Optional<Av1ConversionResult> result, Optional<IOException> error,
                       OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus,
@@ -72,6 +84,7 @@ public final class ConvertAv1Batch {
             Objects.requireNonNull(outputStatus);
             Objects.requireNonNull(fingerprint);
             Objects.requireNonNull(attemptDetails);
+            Objects.requireNonNull(timing);
             if (state != State.PUBLISHED && outputStatus.isPresent()) {
                 throw new IllegalArgumentException("Only a published row has a published output status");
             }
