@@ -2,8 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import unittest
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+import sys
 
-from compare_batches import BenchError, REASON_LABEL, compare_pair, label, measurement_summary, pair_order, scenarios
+from compare_batches import mirror_progress, wait_with_progress, BenchError, REASON_LABEL, compare_pair, label, measurement_summary, pair_order, scenarios
 
 
 def published(output_bytes=50, frames=30):
@@ -74,6 +80,29 @@ class CompareBatchesTest(unittest.TestCase):
     def test_reports_nearest_rank_p90_only_with_enough_observations(self):
         self.assertIsNone(measurement_summary(range(1, 10))["p90"])
         self.assertEqual({"n": 10, "median": 5.5, "p90": 9}, measurement_summary(range(1, 11)))
+
+
+class ProgressStreamTest(unittest.TestCase):
+    RECORD = b"SLIMDEO_PROGRESS row=1 state=RUNNING stage=VALIDATING attempt=- fraction=0.5000 bytes=512 total=1024 average_bps=512 elapsed_ms=1000\n"
+
+    def test_only_fixed_schema_records_are_mirrored_and_partial_line_is_retained(self):
+        content = b"private C:\\home\\test.mp4\n" + self.RECORD + self.RECORD[:-1]
+        reader = BytesIO(content)
+        captured = StringIO()
+        with redirect_stdout(captured):
+            mirror_progress(reader)
+        self.assertEqual(self.RECORD.decode(), captured.getvalue())
+        self.assertEqual(len(content) - len(self.RECORD) + 1, reader.tell())
+
+    def test_wait_mirrors_records_written_by_a_real_process(self):
+        with TemporaryDirectory() as work:
+            path = Path(work) / "run.log"
+            captured = StringIO()
+            with path.open("wb") as writer, redirect_stdout(captured):
+                command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(" + repr(self.RECORD) + ")"]
+                with subprocess.Popen(command, stdout=writer, stderr=subprocess.STDOUT) as process:
+                    self.assertEqual(0, wait_with_progress(process, path, 10))
+            self.assertEqual(self.RECORD.decode(), captured.getvalue())
 
 
 if __name__ == "__main__":

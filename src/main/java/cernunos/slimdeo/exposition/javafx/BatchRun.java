@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalDouble;
 import java.util.Set;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javafx.animation.AnimationTimer;
@@ -15,7 +14,7 @@ import cernunos.slimdeo.application.batch.BatchRunControl;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
-/** Transmet les événements du worker à JavaFX à chaque rafraîchissement. */
+/** Delivers the latest row snapshots to JavaFX on each pulse. */
 final class BatchRun {
     @FunctionalInterface
     interface Work {
@@ -31,7 +30,7 @@ final class BatchRun {
     private final Consumer<Update> showRow;
     private final Consumer<Progress> showProgress;
     private final Consumer<List<Integer>> showOrder;
-    private final ConcurrentLinkedQueue<Update> pending = new ConcurrentLinkedQueue<>();
+    private final PendingBatchUpdates pending = new PendingBatchUpdates();
     private final AtomicReference<List<Integer>> pendingOrder = new AtomicReference<>();
     private final BatchRunControl control = new BatchRunControl(pendingOrder::set);
     private final AnimationTimer refresh;
@@ -75,8 +74,7 @@ final class BatchRun {
     }
 
     private void showPendingUpdates() {
-        Update update;
-        while ((update = pending.poll()) != null) {
+        for (Update update : pending.drain()) {
             showRow.accept(update);
             if (update.step().isPresent()) {
                 showProgress.accept(progress(update));

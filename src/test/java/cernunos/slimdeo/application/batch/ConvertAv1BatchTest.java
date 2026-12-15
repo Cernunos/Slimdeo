@@ -26,6 +26,7 @@ import cernunos.slimdeo.application.conversion.ConversionWorkspace;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
@@ -145,6 +146,23 @@ class ConvertAv1BatchTest {
         assertTrue(fixture.updates.isEmpty());
     }
 
+    @Test
+    void forwardsFingerprintMeasurementsDuringValidationAndThenReturnsToAnUnmeasuredStage() {
+        var fixture = new Fixture();
+        fixture.reportHashes = true;
+        fixture.runner().run(new BatchPlan(List.of(fixture.entry("one"))), 95, fixture.updates::add);
+        var measured = fixture.updates.stream().filter(update -> update.fingerprint().isPresent()).toList();
+        assertEquals(1, measured.size());
+        var update = measured.getFirst();
+        assertEquals(ConversionStage.VALIDATING, update.step().orElseThrow());
+        assertEquals(500, update.fingerprint().orElseThrow().bytesRead());
+        assertEquals(0.5, update.progress().orElseThrow());
+        var next = fixture.updates.get(fixture.updates.indexOf(update) + 1);
+        assertEquals(ConversionStage.VALIDATING, next.step().orElseThrow());
+        assertTrue(next.progress().isEmpty());
+        assertEquals(List.of(State.PUBLISHED), fixture.terminalStates());
+    }
+
     private static final class Fixture implements BatchFiles, Av1Encoder, Av1Verifier, ConversionWorkspace, Staging {
         private final Path outputRoot = Path.of("batch-output").toAbsolutePath();
         private final HashMap<Path, FileIdentity> identities = new HashMap<>();
@@ -155,6 +173,7 @@ class ConvertAv1BatchTest {
         private int toolChecks;
         private boolean toolsAvailable = true;
         private boolean interruptAfterPublication;
+        private boolean reportHashes;
         private Path currentSource;
 
         Entry entry(String name) {
@@ -227,6 +246,14 @@ class ConvertAv1BatchTest {
         public Staging open(Path source, Path destination) {
             currentSource = source;
             return this;
+        }
+
+        @Override
+        public Staging open(Path source, Path destination, Consumer<ReadProgress> progress) {
+            if (reportHashes) {
+                progress.accept(new ReadProgress(500, 1000, Duration.ofSeconds(1)));
+            }
+            return open(source, destination);
         }
 
         @Override

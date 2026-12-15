@@ -13,12 +13,19 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.function.Consumer;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 
 /** Observes a source path for analysis or fingerprints it for conversion and publication. */
 record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity, Optional<String> sha256) {
     static WorkspaceSource inspect(Path path, boolean verifyBytes) throws IOException, InterruptedException {
+        return inspect(path, verifyBytes, ignored -> { });
+    }
+
+    static WorkspaceSource inspect(Path path, boolean verifyBytes, Consumer<ReadProgress> progress)
+            throws IOException, InterruptedException {
         Path requested = path.toAbsolutePath().normalize();
         requireLocal(requested);
         Path real = requested.toRealPath();
@@ -28,7 +35,7 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
         if (!verifyBytes) {
             return new WorkspaceSource(requested, real, FileIdentity.readForAnalysis(real), Optional.empty());
         }
-        var fingerprint = fingerprint(real);
+        var fingerprint = fingerprint(real, progress);
         return new WorkspaceSource(requested, real, fingerprint.identity(), Optional.of(fingerprint.sha256()));
     }
 
@@ -55,19 +62,26 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
     }
 
     void checkSource() throws IOException, InterruptedException {
+        checkSource(ignored -> { });
+    }
+
+    void checkSource(Consumer<ReadProgress> progress) throws IOException, InterruptedException {
         checkIdentity();
-        if (sha256.isPresent() && !fingerprint(realPath).equals(new Fingerprint(identity, sha256.orElseThrow()))) {
+        if (sha256.isPresent() && !fingerprint(realPath, progress).equals(new Fingerprint(identity, sha256.orElseThrow()))) {
             throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
         }
     }
 
     static String sha256OfRegularFile(Path path) throws IOException, InterruptedException {
-        return fingerprint(path).sha256();
+        return fingerprint(path, ignored -> { }).sha256();
     }
 
-    private static Fingerprint fingerprint(Path source) throws IOException, InterruptedException {
+    private static Fingerprint fingerprint(Path source, Consumer<ReadProgress> progress)
+            throws IOException, InterruptedException {
         checkInterrupted();
         FileIdentity before = FileIdentity.read(source);
+        var meter = new FingerprintMeter(before.size(), System::nanoTime, progress);
+        checkInterrupted();
         MessageDigest digest = sha256Digest();
         try (var input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
             byte[] buffer = new byte[128 * 1024];
@@ -75,11 +89,15 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
             while ((bytesRead = input.read(buffer)) != -1) {
                 checkInterrupted();
                 digest.update(buffer, 0, bytesRead);
+                meter.read(bytesRead);
+                checkInterrupted();
             }
         } catch (ClosedByInterruptException interruptedRead) {
             Thread.interrupted();
             throw new InterruptedException("Source inspection interrupted");
         }
+        checkInterrupted();
+        meter.finish();
         checkInterrupted();
         if (!before.equals(FileIdentity.read(source))) {
             throw new IOException("The source changed while it was being read");

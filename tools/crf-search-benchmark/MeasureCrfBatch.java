@@ -12,10 +12,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchStoreException;
@@ -95,6 +97,9 @@ public final class MeasureCrfBatch {
             throws IOException, InterruptedException {
         var originals = new ArrayList<SourceIdentity>();
         for (Source source : sources) {
+            int row = originals.size() + 1;
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=RUNNING stage=CORPUS_FINGERPRINT attempt=- fraction=- bytes=- total=- average_bps=- elapsed_ms=-%n", row);
+            System.out.flush();
             originals.add(new SourceIdentity(Files.size(source.path()), files.sha256(source.path())));
         }
         return List.copyOf(originals);
@@ -108,7 +113,7 @@ public final class MeasureCrfBatch {
         long start = System.nanoTime();
         var plan = application.planner().plan(request);
         long planned = System.nanoTime();
-        application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), update -> { });
+        application.batches().start(plan, target, recipe.audioMode(), recipe.videoTreatment(), new ProgressLog());
         long converted = System.nanoTime();
         Snapshot snapshot = application.batches().restore().orElseThrow();
         long restored = System.nanoTime();
@@ -123,6 +128,36 @@ public final class MeasureCrfBatch {
         }
         return new BatchMeasurement(snapshot, reported - start, planned - start, converted - planned,
                 restored - converted, reported - restored);
+    }
+
+    /** Consumes the same typed application snapshots as the GUI; never prints a filename, digest or error text. */
+    private static final class ProgressLog implements Consumer<Update> {
+        private String previous = "";
+        private long previousTime;
+
+        @Override
+        public void accept(Update update) {
+            String stage = update.step().map(Enum::name).orElse("-");
+            String attempt = update.attempt().isPresent() ? Integer.toString(update.attempt().getAsInt()) : "-";
+            String key = update.index() + ":" + update.state() + ":" + stage + ":" + attempt + ":" + update.fingerprint().isPresent();
+            long now = System.nanoTime();
+            boolean completedRead = update.fingerprint().filter(value -> value.fraction().orElse(0) == 1).isPresent();
+            if (previous.equals(key) && now - previousTime < 1_000_000_000L && !completedRead) {
+                return;
+            }
+            previous = key;
+            previousTime = now;
+            var read = update.fingerprint();
+            String fraction = update.progress().isPresent() ? String.format(Locale.ROOT, "%.4f", update.progress().getAsDouble()) : "-";
+            String bytes = read.map(value -> Long.toString(value.bytesRead())).orElse("-");
+            String total = read.map(value -> Long.toString(value.expectedBytes())).orElse("-");
+            String elapsed = read.map(value -> Long.toString(value.elapsed().toMillis())).orElse("-");
+            String rate = read.filter(value -> value.bytesPerSecond().isPresent())
+                    .map(value -> Long.toString(Math.round(value.bytesPerSecond().orElseThrow()))).orElse("-");
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s%n",
+                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed);
+            System.out.flush();
+        }
     }
 
     private static void writeMetrics(Path work, List<Source> sources, List<SourceIdentity> originals, BatchFiles files,

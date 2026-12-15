@@ -3,6 +3,7 @@
 package cernunos.slimdeo.infrastructure.files;
 
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -21,6 +22,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.OptionalLong;
 
@@ -61,6 +63,59 @@ class LocalConversionWorkspaceTest {
         assertEquals("source", Files.readString(source));
         assertEquals("result", Files.readString(destination));
         assertFalse(Files.exists(stage));
+    }
+
+    @Test
+    void reportsTheExistingSourceHashAndRecheckWithoutChangingTheDigest() throws Exception {
+        byte[] content = new byte[3 * 128 * 1024 + 17];
+        Path source = Files.write(files.resolve("source.mkv"), content);
+        Path destination = files.resolve("new.mkv");
+        var initial = new ArrayList<ReadProgress>();
+        var recheck = new ArrayList<ReadProgress>();
+        try (var staging = workspace.open(source, destination, initial::add)) {
+            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            staging.checkSource(recheck::add);
+            assertEquals(0, initial.getFirst().bytesRead());
+            assertEquals(content.length, initial.getLast().bytesRead());
+            assertEquals(content.length, initial.getLast().expectedBytes());
+            assertEquals(0, recheck.getFirst().bytesRead());
+            assertEquals(content.length, recheck.getLast().bytesRead());
+            assertFalse(Files.exists(destination));
+        }
+        assertEquals(content.length, Files.size(source));
+    }
+
+    @Test
+    void completionOfReadDoesNotCertifyAChangedSource() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("new.mkv");
+        assertThrows(IOException.class, () -> workspace.open(source, destination, read -> {
+            if (read.bytesRead() == read.expectedBytes()) {
+                try {
+                    Files.writeString(source, "changed source");
+                } catch (IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+            }
+        }));
+        assertEquals("changed source", Files.readString(source));
+        assertFalse(Files.exists(destination));
+        try (var entries = Files.list(files)) {
+            assertEquals(List.of(source), entries.toList());
+        }
+    }
+
+    @Test
+    void interruptionAtTheStartOfAReadCleansThePrivateWorkspace() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("new.mkv");
+        assertThrows(InterruptedException.class,
+                () -> workspace.open(source, destination, read -> Thread.currentThread().interrupt()));
+        assertFalse(Thread.currentThread().isInterrupted());
+        assertEquals("source", Files.readString(source));
+        try (var entries = Files.list(files)) {
+            assertEquals(List.of(source), entries.toList());
+        }
     }
 
     @Test

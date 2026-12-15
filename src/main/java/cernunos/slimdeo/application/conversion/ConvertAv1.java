@@ -34,7 +34,15 @@ import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFa
 
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
-    public record Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt) {
+    public record Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt,
+                           Optional<ReadProgress> fingerprint) {
+        public Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt) {
+            this(step, fraction, attempt, Optional.empty());
+        }
+
+        static Progress fingerprint(ConversionStage step, OptionalInt attempt, ReadProgress read) {
+            return new Progress(step, read.fraction(), attempt, Optional.of(read));
+        }
         static Progress stage(ConversionStage step) {
             return new Progress(step, OptionalDouble.empty(), OptionalInt.empty());
         }
@@ -152,7 +160,9 @@ public final class ConvertAv1 {
             costs.begin(ConversionStage.VALIDATING);
             EncodingToolStatus activeTools = checkTools ? validateTools() : status;
             checkCancelled();
-            try (Staging staging = workspace.open(input, output)) {
+            try (Staging staging = workspace.open(input, output, read -> progress.accept(
+                    Progress.fingerprint(ConversionStage.VALIDATING, OptionalInt.empty(), read)))) {
+                report(progress, Progress.stage(ConversionStage.VALIDATING));
                 costs.attach(staging);
                 observer.sourceIdentified(staging.sourceSha256());
                 staging.checkSourceIdentity();
@@ -291,10 +301,7 @@ public final class ConvertAv1 {
                 reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
                 observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
             }
-            if (eligible || (recipe.encoding().id().isPresent() && evidence.measurement().isPresent())) {
-                // Only associate an integral measurement with the source fingerprint after rechecking it.
-                staging.checkSource();
-            }
+            recheckMeasuredSource(staging, recipe, evidence, eligible, attempt, progress);
             observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
                     rejection.isEmpty() ? Outcome.PASSED : Outcome.REJECTED, rejection, score, evidence.measurement(),
                     OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
@@ -311,6 +318,17 @@ public final class ConvertAv1 {
                 staging.publish(candidate);
             }
             return result;
+        }
+    }
+
+    private static void recheckMeasuredSource(Staging staging, MediaRecipe recipe, PublicationEvidence evidence,
+                                              boolean eligible, int attempt, Consumer<Progress> progress)
+            throws IOException, InterruptedException {
+        if (eligible || (recipe.encoding().id().isPresent() && evidence.measurement().isPresent())) {
+            // Only associate an integral measurement with the source fingerprint after rechecking it.
+            var phase = eligible ? ConversionStage.PUBLISHING : ConversionStage.VERIFYING;
+            staging.checkSource(read -> progress.accept(Progress.fingerprint(phase, OptionalInt.of(attempt), read)));
+            report(progress, Progress.stage(phase));
         }
     }
 
@@ -347,9 +365,15 @@ public final class ConvertAv1 {
     }
 
     private static Consumer<Progress> stagesOnly(Consumer<ConversionStage> listener) {
-        return progress -> {
-            if (progress.fraction().isEmpty()) {
-                listener.accept(progress.step());
+        return new Consumer<>() {
+            private ConversionStage previous;
+
+            @Override
+            public void accept(Progress progress) {
+                if (progress.fraction().isEmpty() && progress.fingerprint().isEmpty() && previous != progress.step()) {
+                    previous = progress.step();
+                    listener.accept(previous);
+                }
             }
         };
     }
