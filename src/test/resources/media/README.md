@@ -1,8 +1,8 @@
-# Fixture QuickTime avec deux pistes `mebx`
+All synthetic fixture data are AGPL-3.0-only. The generation commands and fingerprints below are unchanged from the audited reference; do not replace localized payload examples.
 
-La mire synthétique contient 30 images H.264 progressives à 25 images/s, un signal muet AAC LC mono à 44,1 kHz et deux pistes de métadonnées QuickTime créées par `generate_timed_mov_corpus.py`. Les deux pistes portent des clés distinctes et commencent à des instants différents. Les données de cette mire sont produites pour Slimdeo et distribuées sous AGPL-3.0-only.
+# QuickTime fixture with two mebx tracks
 
-Reproduire la ressource textuelle depuis la racine du dépôt, dans un environnement de test avec FFmpeg `n8.1.4-18-g22b33bc196-20261210` et son encodeur `libx264`.
+30 progressive H.264 frames at 25 fps, silent AAC LC mono 44.1 kHz, distinct metadata keys and starting times. Synthetic AGPL-3.0-only. Regenerate from repository root with FFmpeg n8.1.4-18-g22b33bc196-20261210 and libx264.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error \
@@ -21,13 +21,11 @@ PY
 base64 -w 76 fixture-dual-mebx.mov > quicktime-dual-mebx.mov.b64
 ```
 
-L’empreinte SHA-256 du MOV décodé depuis la ressource est `ac677a318853cc6b4b49a40199540bce39c8287eb344fc802cf20dbcea26ee34`.
+Decoded MOV SHA-256: `ac677a318853cc6b4b49a40199540bce39c8287eb344fc802cf20dbcea26ee34`.
 
-## Fixtures MP4 à deux pistes `mett`
+## MP4 fixtures with two mett tracks
 
-Les deux mires synthétiques contiennent les mêmes 30 images HEVC Main SDR BT.709 en plage complète à 25 images/s et le même audio muet AAC LC stéréo à 48 kHz. Une mire déclare les MIME selon la forme Android à chaîne répétée et l’autre emploie la forme ISO à encodage vide. Les deux pistes conservent leurs références à la vidéo et leurs décalages de présentation de 94 et 263 ms. Les données synthétiques sont distribuées sous AGPL-3.0-only.
-
-Reproduire les ressources depuis la racine du dépôt avec FFmpeg `n8.1.4-18-g22b33bc196-20261210` et son encodeur `libx265`.
+Same 30 HEVC Main full-range SDR BT.709 frames at 25 fps, silent AAC LC stereo 48 kHz. Android repeated MIME vs ISO empty encoding; offsets 94 and 263 ms. Same FFmpeg with libx265.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error \
@@ -52,14 +50,11 @@ for layout in android iso; do
 done
 ```
 
-| Disposition des champs `mett` | SHA-256 du MP4 décodé |
-| --- | --- |
-| Android | `c7b7e038e54d936b4642c144cf59f72aee85f586759310ec6f6f9d2a5f4c2310` |
-| ISO | `9a9310229a896ee3c4c8b0b03e07bde2427af98aef6ca5a800597cf72f022540` |
+Android: `c7b7e038e54d936b4642c144cf59f72aee85f586759310ec6f6f9d2a5f4c2310`; ISO: `9a9310229a896ee3c4c8b0b03e07bde2427af98aef6ca5a800597cf72f022540`.
 
-## Fixture Pixel HEVC en portrait à deux pistes `mett`
+## Portrait Pixel HEVC with two mett tracks
 
-La mire synthétique contient 30 images HEVC Main BT.709 en plage complète, une rotation de −90° et un audio AAC LC stéréo muet à 48 kHz. Les images suivent une horloge de 90 kHz sans liste d’édition, avec un écart de cadence de 1 ms après la douzième image. La seconde piste `mett` contient un seul échantillon de durée nulle. L’archive doit restituer ses octets même lorsque FFprobe ne rapporte aucun paquet pour cette piste. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+30 full-range HEVC Main BT.709 frames, -90° rotation, silent stereo AAC LC 48 kHz. 90 kHz clock, 1 ms variation after frame 12, no edit list. Second mett has one zero-duration sample; archive bytes even when ffprobe reports no packet.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
@@ -87,13 +82,11 @@ Path('src/test/resources/media/pixel-portrait.mp4.gz.b64').write_text(
 PY
 ```
 
-Le MP4 décompressé fait 43 896 octets. Son SHA-256 est `1f66991553fcada6c2e6c21505830b89bd168c130497c5d8cafbf8a246e7b806`.
+Decoded MP4 43,896 bytes, SHA-256 `1f66991553fcada6c2e6c21505830b89bd168c130497c5d8cafbf8a246e7b806`.
 
-## Fixtures de ralenti HEVC à une piste `mett`
+## HEVC slow-motion single mett fixtures
 
-Les deux mires contiennent 30 images HEVC Main de 96 × 72, en BT.709 pleine plage, avec une rotation de −90°. L’horloge de lecture de 90 kHz présente deux écarts de cadence. Le fichier déclare une capture à 120 images/s. La piste audio AAC LC stéréo à 48 kHz présente un écart de 312 ticks après le premier paquet. La conservation du PCM décodé accompagne le contrôle de cette chronologie. La piste `mett` utilise le MIME Android `application/meta` répété, sans référence explicite ni montage. La mire admissible possède un paquet `mett` par image. La seconde s’arrête un paquet trop tôt. Les données de ces mires sont synthétiques et distribuées sous AGPL-3.0-only.
-
-Régénérer les ressources depuis la racine du dépôt avec FFmpeg `n8.1.4-18-g22b33bc196-20261210` et les encodeurs `libx265` et `aac`.
+30 HEVC Main 96×72 full-range BT.709, -90°, 90 kHz clock with two cadence variations, capture 120 fps. AAC LC stereo 48 kHz has 312 ticks offset after first packet. Android repeated application/meta MIME, no explicit reference/edit; compare decoded PCM and timing. Valid one sample per frame, invalid one missing terminal sample. Regenerate with qualified libx265 and AAC.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
@@ -125,16 +118,11 @@ for case, missing in (('slow-motion', False), ('missing-sample', True)):
 PY
 ```
 
-| Disposition synthétique | SHA-256 du MP4 décodé |
-| --- | --- |
-| 30 paquets `mett` alignés | `468f2a88e50e972daa70f1d858a978d1c66c5311052da5ab37de710d0638c0cd` |
-| 29 paquets `mett` | `02f338a590eddd491d143a1ced68b9150f2ca7f7f6f4a3e512317ddc0f4c70d1` |
+Aligned 30 packets: `468f2a88e50e972daa70f1d858a978d1c66c5311052da5ab37de710d0638c0cd`; missing terminal (29): `02f338a590eddd491d143a1ced68b9150f2ca7f7f6f4a3e512317ddc0f4c70d1`. Other tests shift an internal timestamp, alter MIME/display matrix or conflict nclx vs stream BT.709. Frame 10 is 34.333 ms in source; Matroska block 33 ms and next PTS 34 ms later. Check adjacent PTS and final duration.
 
-Les autres cas déplacent un horodatage interne à durée totale constante, remplacent le MIME, déforment la matrice d’affichage ou changent le transfert déclaré par `nclx` en gardant la valeur BT.709 du flux. Le test de publication compare les intervalles via les PTS adjacents et vérifie aussi la dernière durée. La dixième image dure 34,333 ms dans la source. À l’horloge Matroska, son bloc indique 33 ms et l’image suivante apparaît 34 ms plus tard.
+## Pixel Motion Photo with three mett tracks
 
-## Fixture Pixel Motion Photo à trois pistes `mett`
-
-La mire synthétique contient 30 images H.264 High BT.709 en plage complète à 25 images/s, une rotation de −90° et deux sinusoïdes sur une piste AAC LC stéréo à 48 kHz. La première durée audio crée un intervalle sans échantillons et les tables vidéo et audio finissent toutes deux par un échantillon de durée brute nulle. L’archive doit conserver les octets des trois échantillons `mett` de durée nulle, dont la piste ponctuelle qui n’apparaît pas dans les rapports de paquets FFprobe. Les données synthétiques sont distribuées sous AGPL-3.0-only.
+30 H.264 High full-range BT.709 frames at 25 fps, -90° rotation, two sine waves AAC LC stereo 48 kHz. Initial audio gap, last video/audio table duration zero. Archive three zero-duration mett samples, including point track omitted by ffprobe packet reports.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
@@ -159,13 +147,11 @@ Path('src/test/resources/media/pixel-motion-photo.mp4.gz.b64').write_text(
 PY
 ```
 
-Le MP4 décompressé fait 31 089 octets. Son SHA-256 est `46dc5ef2cd2e9d05bb66a172b43508a442a510b1e6beea0e7b82afa5a69f35e6`.
+Decoded MP4 31,089 bytes, SHA-256 `46dc5ef2cd2e9d05bb66a172b43508a442a510b1e6beea0e7b82afa5a69f35e6`.
 
-## Fixtures MP4 à sous-titres `tx3g`
+## MP4 tx3g subtitle fixtures
 
-Les deux mires synthétiques comportent 60 images H.264 progressives à 25 images/s et un audio AAC LC stéréo muet à 48 kHz. La vidéo commence à 120 ms et les cinq sous-titres en français reprennent ces 120 ms dans leurs horodatages MP4. La première mire contient du texte brut et la deuxième ajoute un enregistrement de style gras au premier sous-titre. Les données synthétiques sont distribuées sous AGPL-3.0-only.
-
-Pour régénérer les deux ressources, utiliser FFmpeg `n8.1.4-18-g22b33bc196-20261210` et les encodeurs `libx264`, `aac` et `mov_text` depuis la racine du dépôt. Les tests chargent les MP4 encodés pour pouvoir être lancés également avec le FFmpeg embarqué par Slimdeo.
+60 progressive H.264 frames at 25 fps, silent stereo AAC LC 48 kHz; video and five French subtitle events start with 120 ms offset. Plain versus first-event bold style. French test content is deliberately retained. Use qualified libx264, AAC, mov_text; encoded resources allow private FFmpeg tests.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error \
@@ -185,16 +171,11 @@ for kind in plain styled; do
 done
 ```
 
-| Sous-titre | SHA-256 du MP4 décodé |
-| --- | --- |
-| Texte brut | `adf3998bb7b7e194747c60002b122b1f9a09c855603b198a987fea0652358ee8` |
-| Premier sous-titre en gras | `6ea06d5da3e3d657db96bfd839722ef9d821da5c77a8443b9b3f581a897d1bd3` |
+Plain: `adf3998bb7b7e194747c60002b122b1f9a09c855603b198a987fea0652358ee8`; styled: `6ea06d5da3e3d657db96bfd839722ef9d821da5c77a8443b9b3f581a897d1bd3`.
 
-## Fixture QuickTime avec recadrage et rotation
+## QuickTime crop and rotation
 
-La mire contient 24 images H.264 progressives à 20 images/s. Le raster de 1 440 × 1 080 est recadré à 1 308 × 980 puis tourné de −90°. Deux pistes `mebx` contiennent six échantillons synthétiques. La piste AAC LC mono à 44,1 kHz est silencieuse. Les images sont codées en intra pour que la conversion dispose d’une marge de taille avec un contenu déterministe. La compression gzip limite la place du MOV dans le dépôt. La réserve de qualification indépendante est produite par `tools/generate_quicktime_display_corpus.py`.
-
-Reproduire la ressource depuis la racine du dépôt avec FFmpeg 7.1.6 `libx264` et AAC. La recette Maven utilise ensuite FFmpeg 8.1.4 et le vérificateur de Slimdeo.
+24 progressive H.264 frames at 20 fps, 1440×1080 cropped to 1308×980 then -90° rotation; two mebx tracks with six samples, silent mono AAC LC 44.1 kHz. Intra encoding provides size headroom. Independent reserve generated by tools/generate_quicktime_display_corpus.py. Generate with FFmpeg 7.1.6 libx264/AAC; Maven checks with 8.1.4.
 
 ```bash
 ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
@@ -219,37 +200,27 @@ Path('src/test/resources/media/quicktime-cropped-rotated.mov.gz.b64').write_text
 PY
 ```
 
-Le MOV décompressé fait 39 928 octets. Son SHA-256 est `05afa1e6784c875986ea898307a3b19747d119eebd7fe50aba431854fcb9ac44`. Les mires de géométrie voisines sont construites par les tests en modifiant la matrice ou l’ouverture propre.
+Decoded MOV 39,928 bytes, SHA-256 `05afa1e6784c875986ea898307a3b19747d119eebd7fe50aba431854fcb9ac44`. Adjacent geometry tests modify display matrix or clean aperture.
 
-## Variantes QuickTime à cadence variable
+## Variable-cadence QuickTime variants
 
-`QuickTimeVariableTestMedia` reprend le MOV à recadrage et rotation ci-dessus et remplace uniquement la table vidéo `stts`. L’horloge de 600 ticks/s et la durée totale de 720 ticks sont conservées. Les 24 durées sont `20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 24, 36` ticks. Le dernier paquet commence à 684 ticks et dure 36 ticks, soit 60 ms.
+QuickTimeVariableTestMedia changes only stts in the cropped/rotated fixture. Clock 600 ticks/s, duration 720 ticks. Durations: 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 18, 42, 20, 40, 25, 35, 24, 36 ticks. Last packet starts 684 ticks and lasts 36 (=60 ms). Test intermediate AV1 MP4 lost terminal duration; compare every MKV start/duration/end. A +1 ms last PTS and +1 ms duration causes 2 ms terminal drift and must reject before VMAF. Negative variants: duplicate/reordered ctts PTS, zero final duration. Quasi-constant: two 31 ticks, 22 30 ticks; Linux cancellation and recovery protect files.
 
-Le test reproduit la perte de durée dans un MP4 AV1 intermédiaire ordinaire. Il compare ensuite chaque début, durée et fin dans le MKV du parcours normal. Un nouveau remux décale le dernier PTS de 1 ms et allonge aussi sa durée de 1 ms. L’écart cumulé de 2 ms sur sa fin doit entraîner un refus avant la mesure VMAF.
+## Fractional 29.97 fps QuickTime
 
-Les variantes défavorables gardent les mêmes données vidéo. Deux tables `ctts` placent la deuxième image sur le PTS de la troisième ou au-delà, et une dernière durée nulle exerce le contrôle des durées. Le témoin quasi constant utilise deux durées de 31 ticks et 22 durées de 30 ticks. Son horloge reste à 600 ticks/s. La recette Linux d’annulation interrompt le remux de la mire variable et reprend la même ligne avec les fichiers protégés intacts.
+For quicktime-fractional.mov.gz.b64 regenerate crop fixture at rate=30000/1001, -t 3.07, -movie_timescale 600, sequence=0, 92 frames; unchanged signal. Decoded MOV 128,458 bytes, SHA-256 `647d6b55b1943f841fe026aee2c95c04800589805c1717cbb176e5b059a50e20`. Place 21-tick intervals at indices 23 and 72 (tie-even rounding); drift variant adjacent intervals same total; duplicate PTS, missing final duration and shortened video edit reject. Source replacement and interrupted recovery exercised.
 
-## Fixture QuickTime à cadence fractionnaire de 29,97 images/s
+## Sony AVC picture timing fixtures
 
-La ressource `quicktime-fractional.mov.gz.b64` reprend la mire de recadrage avec 92 images et une horloge vidéo et film de 600 ticks/s. Pour la régénérer, reprends la commande ci-dessus avec `rate=30000/1001`, `-t 3.07` et ajoute `-movie_timescale 600`. Le reste du signal reste identique. Dans le script Python, écris la ressource `quicktime-fractional.mov.gz.b64` avec `sequence=0`. La taille du MOV décompressé est de 128 458 octets et son SHA-256 est `647d6b55b1943f841fe026aee2c95c04800589805c1717cbb176e5b059a50e20`.
-
-Le test reprend les données et le calendrier audio et `mebx` de cette ressource. Il place les intervalles de 21 ticks aux indices 23 et 72 pour exercer les deux arrondis au pair. La variante de dérive place ces deux intervalles l’un après l’autre avec la même durée totale. Les autres variantes doublent un PTS, retirent la durée terminale ou raccourcissent l’édition vidéo. Les recettes de remplacement de source et de reprise après annulation exercent aussi ce profil.
-
-## Fixtures AVC avec horloge de cadencement Sony
-
-Quatre MP4 synthétiques contiennent les mêmes 30 images progressives H.264 à 25 images/s et deux sinusoïdes en PCM stéréo à 48 kHz. Trois déclarent une piste auxiliaire `rtmd` synthétique et la marque XAVC. La quatrième fournit le même marqueur vidéo sans piste caméra. Les données synthétiques sont distribuées sous AGPL-3.0-only.
-
-Le message Picture Timing répète `pic_struct=0`, `clock_timestamp_flag=1`, `ct_type=0`, `nuit_field_based_flag=1`, `counting_type=3`, `discontinuity_flag=1`, `cnt_dropped_flag=0`, `n_frames=0` et un `time_offset` nul codé sur 24 bits. La mire nominale omet toute heure, minute ou seconde à chaque image. La mire « minuit » déclare explicitement 00:00:00:00 à la première image. FFprobe affiche le même libellé pour ces deux mires. La mire tardive déclare explicitement 00:00:01:00 à la trentième image. La piste auxiliaire contient uniquement un échantillon synthétique dont le test compare les octets et le minutage avec l’archive de la sortie.
-
-Reproduire les ressources depuis la racine du dépôt avec FFmpeg `n8.1.4-18-g22b33bc196-20261210`, son encodeur `libx264` et Python 3.
+Four MP4s, 30 progressive H.264 frames at 25 fps, stereo PCM sine waves 48 kHz. Three have synthetic rtmd and XAVC mark, fourth video-only clock. Picture Timing: pic_struct=0, clock_timestamp_flag=1, ct_type=0, nuit_field_based_flag=1, counting_type=3, discontinuity_flag=1, cnt_dropped_flag=0, n_frames=0, 24-bit zero time_offset. Nominal omits hours/minutes/seconds; midnight explicitly 00:00:00:00 at first frame; ffprobe same label. Late marker 00:00:01:00 at frame 30; camera archive verified. Regenerate with qualified FFmpeg/libx264 and Python.
 
 ```bash
 python3 tools/generate_sony_picture_timing_fixtures.py src/test/resources/media
 ```
 
-| Mire | SHA-256 du MP4 décodé |
+| Fixture | Decoded MP4 SHA-256 |
 | --- | --- |
-| Horloge vide Sony | `426c12b4b05b0a6cd6f6025715ecbbebb67a82543effc9d1fab57be170bee64d` |
-| Minuit explicite | `7a761f550d7bedf41ea5a3c4d917f553bb4bd25948b6bf98d9e40606aa05bebf` |
-| Horloge tardive | `9016c795a92372d9bdc36705561f26b0ebfda79c484b62712db8c2010e4a1079` |
-| Horloge vide sans piste caméra | `2defaa489bb018ab06b9375e346b071986213f90ae21adefcd355ca4cb23a1ba` |
+| Empty Sony clock | `426c12b4b05b0a6cd6f6025715ecbbebb67a82543effc9d1fab57be170bee64d` |
+| Explicit midnight | `7a761f550d7bedf41ea5a3c4d917f553bb4bd25948b6bf98d9e40606aa05bebf` |
+| Late clock | `9016c795a92372d9bdc36705561f26b0ebfda79c484b62712db8c2010e4a1079` |
+| Empty clock without camera track | `2defaa489bb018ab06b9375e346b071986213f90ae21adefcd355ca4cb23a1ba` |
