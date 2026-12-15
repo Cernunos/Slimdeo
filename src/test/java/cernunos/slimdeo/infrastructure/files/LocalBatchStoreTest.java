@@ -154,6 +154,26 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void persistsTransferConflictWithThePreviousMp4ColorRefusalAsFallback() {
+        String key = "row.issue";
+        String detailed = "UNSUPPORTED_SOURCE_MP4_TRANSFER_CONFLICT";
+        String fallback = "UNSUPPORTED_SOURCE_MP4_COLOR_DECLARATION";
+        var data = new Properties();
+
+        BatchSourceDiagnostics.writeIssue(data, key, Optional.of(detailed));
+
+        assertEquals(Optional.of(detailed), BatchSourceDiagnostics.readIssue(data, key));
+        assertEquals("UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_METADATA", data.getProperty(key));
+        assertEquals(fallback, data.getProperty(key + ".videoMetadataReason"));
+        data.remove(key + ".mp4TransferConflict");
+        assertEquals(Optional.of(fallback), BatchSourceDiagnostics.readIssue(data, key));
+
+        data.setProperty(key + ".mp4TransferConflict", "true");
+        data.remove(key + ".videoMetadataReason");
+        assertThrows(IllegalArgumentException.class, () -> BatchSourceDiagnostics.readIssue(data, key));
+    }
+
+    @Test
     void savesAConfiguredOrderWithoutReassigningTheRecipeOrAnExistingResult() throws IOException {
         var old = batch();
         var store = new LocalBatchStore(state());

@@ -4,6 +4,7 @@ package cernunos.slimdeo.infrastructure.ffmpeg;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -19,20 +20,25 @@ import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationPolicy;
 import cernunos.slimdeo.domain.quality.QualityTarget;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
+import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 import static cernunos.slimdeo.infrastructure.ffmpeg.TimedMetadataTestMedia.indexOf;
 import static cernunos.slimdeo.infrastructure.ffmpeg.TimedMetadataTestMedia.sha256;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -56,10 +62,15 @@ class PixelSlowMotionIntegrationTest {
         media = new TimedMetadataTestMedia(directory);
     }
 
-    @Test
-    void publishesTheCompleteRotatedSlowMotionWithItsAacGapAndMetadata() throws Exception {
+    @ParameterizedTest(name = "with initial AAC edit: {0}")
+    @ValueSource(booleans = {false, true})
+    void publishesTheCompleteRotatedSlowMotionWithItsAacGapAndMetadata(boolean audioEdited) throws Exception {
         Path source = media.source(SUPPORTED, "ralenti.mp4");
+        if (audioEdited) {
+            Files.write(source, addInitialAudioEdit(Files.readAllBytes(source)));
+        }
         byte[] sourceDigest = sha256(source);
+        assertEquals(Optional.empty(), new Ffprobe().inspect(source).details().orElseThrow().colorTransferConflict());
         var files = new LocalBatchFiles();
         var request = new BatchRequest(List.of(source), List.of(), Optional.empty(), false, "-av1").withContentSearch(true);
         var entry = new PlanAv1Batch(files, new FfprobeDiscovery()).plan(request).entries().getFirst();
@@ -73,6 +84,7 @@ class PixelSlowMotionIntegrationTest {
         assertTrue(Files.size(destination) < Files.size(source));
         assertEquals(Optional.of("aac"), result.outputAudioCodec());
         assertEquals(media.audioHash(source), media.audioHash(destination));
+        assertAudioStart(source, destination, audioEdited);
         try (var archive = media.readArchive(destination)) {
             media.assertArchive(source, archive, QuickTimeTimedMetadata.MP4_ARCHIVE_ENTRY);
         }
@@ -83,6 +95,21 @@ class PixelSlowMotionIntegrationTest {
         assertThrows(FileAlreadyExistsException.class,
                 () -> converter.convert(source, destination, TARGET, AudioMode.AUTO, ignored -> { }));
         assertArrayEquals(outputDigest, sha256(destination));
+    }
+
+    private void assertAudioStart(Path source, Path destination, boolean audioEdited) throws Exception {
+        BigDecimal expected = new BigDecimal(audioEdited ? "0.010000000" : "0.000000000");
+        assertEquals(expected, relativeAudioStart(source, false));
+        assertEquals(expected, relativeAudioStart(destination, true));
+    }
+
+    private BigDecimal relativeAudioStart(Path source, boolean output) throws Exception {
+        var tracks = FfmpegTrackLayout.read(source, directory, output);
+        var audio = tracks.audio().orElseThrow();
+        var video = tracks.video();
+        return FfmpegTimestamps.time(audio.number("start_pts"), FfmpegTimestamps.timeBase(audio))
+                .subtract(FfmpegTimestamps.time(video.number("start_pts"), FfmpegTimestamps.timeBase(video)))
+                .setScale(9, RoundingMode.HALF_UP);
     }
 
     private void assertPreservedPicture(Path source, Path destination) throws Exception {
@@ -111,14 +138,34 @@ class PixelSlowMotionIntegrationTest {
         byte[] bytes = Files.readAllBytes(source);
         variant.mutate().accept(bytes);
         Files.write(source, bytes);
+        assertRefusedBeforeEncoding(source, variant.reason(), Optional.empty());
+    }
+
+    @ParameterizedTest(name = "container {0}, bitstream {1}, full range {2}")
+    @CsvSource({"BT709, SRGB, false", "SRGB, BT709, true"})
+    void explainsAnExplicitTransferConflictInTheInspectorAndDuringConversion(Transfer container, Transfer bitstream,
+                                                                             boolean fullRange) throws Exception {
+        Path source = media.source(SUPPORTED, "transfer-conflict.mp4");
+        byte[] bytes = Files.readAllBytes(source);
+        setContainerColor(bytes, container, fullRange);
+        setHevcColor(bytes, bitstream, fullRange);
+        Files.write(source, bytes);
+
+        assertRefusedBeforeEncoding(source, Reason.MP4_TRANSFER_CONFLICT,
+                Optional.of(new ColorTransferConflict(container, bitstream)));
+    }
+
+    private void assertRefusedBeforeEncoding(Path source, Reason reason, Optional<ColorTransferConflict> expected) throws Exception {
         byte[] digest = sha256(source);
+        var observed = new Ffprobe().inspect(source).details().orElseThrow().colorTransferConflict();
+        assertEquals(expected, observed);
         Path destination = directory.resolve("unqualified.mkv");
         var reached = EnumSet.noneOf(ConversionStage.class);
 
         var failure = assertThrows(UnsupportedSourceException.class,
                 () -> media.converter().convert(source, destination, TARGET, AudioMode.AUTO, reached::add));
 
-        assertEquals(variant.reason(), failure.reason(), failure::toString);
+        assertEquals(reason, failure.reason(), failure::toString);
         assertFalse(reached.contains(ConversionStage.ENCODING));
         assertFalse(Files.exists(destination));
         assertArrayEquals(digest, sha256(source));
@@ -128,7 +175,14 @@ class PixelSlowMotionIntegrationTest {
         return Stream.of(new Variant("between-frame-drift", Reason.METT_SAMPLE_TIMELINE, PixelSlowMotionIntegrationTest::drift),
                 new Variant("unknown-mime", Reason.ADDITIONAL_TRACK, PixelSlowMotionIntegrationTest::unknownMime),
                 new Variant("non-orthogonal-display", Reason.MP4_DISPLAY_MATRIX, PixelSlowMotionIntegrationTest::skew),
-                new Variant("conflicting-colour-transfer", Reason.MP4_COLOR_DECLARATION, PixelSlowMotionIntegrationTest::conflict),
+                new Variant("conflicting-colour-range", Reason.MP4_COLOR_DECLARATION,
+                        bytes -> setContainerColor(bytes, Transfer.BT709, false)),
+                new Variant("coherent-limited-range", Reason.MP4_COLOR_DECLARATION, bytes -> {
+                    setContainerColor(bytes, Transfer.BT709, false);
+                    setHevcColor(bytes, Transfer.BT709, false);
+                }),
+                new Variant("missing-container-colour", Reason.MP4_COLOR_DECLARATION, bytes ->
+                        ByteBuffer.wrap(bytes).putInt(indexOf(bytes, "colr", 0), type("free"))),
                 new Variant("missing-terminal-sample", "pixel-single-mett-missing-sample.mp4.gz.b64",
                         Reason.METT_SAMPLE_TIMELINE, ignored -> { }));
     }
@@ -157,10 +211,47 @@ class PixelSlowMotionIntegrationTest {
         ByteBuffer.wrap(bytes).putInt(video + 44, 1);
     }
 
-    private static void conflict(byte[] bytes) {
+    private static void setContainerColor(byte[] bytes, Transfer transfer, boolean fullRange) {
         int colour = indexOf(bytes, "nclx", 0);
-        // Only the container says sRGB. The HEVC VUI continues to signal BT.709.
-        ByteBuffer.wrap(bytes).putShort(colour + 6, (short) 13);
+        ByteBuffer.wrap(bytes).putShort(colour + 6, (short) transfer.cicp())
+                .put(colour + 10, (byte) (fullRange ? 0x80 : 0));
+    }
+
+    private static void setHevcColor(byte[] bytes, Transfer transfer, boolean fullRange) {
+        var data = ByteBuffer.wrap(bytes);
+        int vps = indexOf(bytes, "hvcC", 0) + 4 + 23;
+        assertEquals(32, bytes[vps] & 63);
+        assertEquals(1, data.getShort(vps + 1));
+        int sps = vps + 5 + Short.toUnsignedInt(data.getShort(vps + 3));
+        assertEquals(33, bytes[sps] & 63);
+        int vui = sps + 5 + 28;
+        // The fixture SPS range bit is 205 and transfer starts at 215 before three emulation-prevention bytes.
+        assertEquals(0x6e020202, data.getInt(vui));
+        data.put(vui, (byte) (fullRange ? 0x6e : 0x6a));
+        data.put(vui + 2, (byte) (transfer.cicp() << 1));
+    }
+
+    private static byte[] addInitialAudioEdit(byte[] bytes) {
+        var source = ByteBuffer.wrap(bytes);
+        int movie = indexOf(bytes, "moov", 0);
+        int movieHeader = indexOf(bytes, "mvhd", movie);
+        int firstTrack = indexOf(bytes, "trak", movieHeader);
+        int audioTrack = indexOf(bytes, "trak", firstTrack + 4);
+        int audioHeader = indexOf(bytes, "tkhd", audioTrack);
+        assertEquals(type("soun"), source.getInt(indexOf(bytes, "hdlr", audioHeader) + 12));
+        int duration = source.getInt(audioHeader + 24);
+        int offset = source.getInt(movieHeader + 16) / 100;
+        int nextBox = audioHeader - 4 + source.getInt(audioHeader - 4);
+        assertEquals(type("mdia"), source.getInt(nextBox + 4));
+        // An empty 10 ms edit followed by the complete AAC track. The media data precedes the movie box.
+        var edit = ByteBuffer.allocate(48).putInt(48).putInt(type("edts")).putInt(40).putInt(type("elst"))
+                .putInt(0).putInt(2).putInt(offset).putInt(-1).putInt(1 << 16)
+                .putInt(duration).putInt(0).putInt(1 << 16).array();
+        source.putInt(movie - 4, source.getInt(movie - 4) + edit.length);
+        source.putInt(audioTrack - 4, source.getInt(audioTrack - 4) + edit.length);
+        source.putInt(audioHeader + 24, duration + offset);
+        return ByteBuffer.allocate(bytes.length + edit.length).put(bytes, 0, nextBox).put(edit)
+                .put(bytes, nextBox, bytes.length - nextBox).array();
     }
 
     private record Variant(String name, String resource, Reason reason, Consumer<byte[]> mutate) {

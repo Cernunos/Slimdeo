@@ -30,6 +30,20 @@ class BatchMediaDiagnosticsTest {
     }
 
     @Test
+    void roundTripsTheColorTransferConflictAndDropsUntrustedReplacementValues() {
+        var metadata = new MediaDiagnostic(Map.of(Field.CONTAINER_COLOR_TRANSFER, "bt709",
+                Field.BITSTREAM_COLOR_TRANSFER, "iec61966-2-1"), List.of());
+        var data = new Properties();
+        BatchMediaDiagnostics.write(data, PREFIX, metadata);
+
+        assertEquals(Optional.of(metadata), BatchMediaDiagnostics.read(data, PREFIX));
+
+        data.setProperty(PREFIX + "video.bitstream_color_transfer", "/home/private/original.mp4");
+        assertEquals(Map.of(Field.CONTAINER_COLOR_TRANSFER, "bt709"),
+                BatchMediaDiagnostics.read(data, PREFIX).orElseThrow().video());
+    }
+
+    @Test
     void ignoresUnusableSupplementalDataWithoutMakingTheRowUnreadable() {
         var data = new Properties();
         data.setProperty(PREFIX + "tracks", "99");

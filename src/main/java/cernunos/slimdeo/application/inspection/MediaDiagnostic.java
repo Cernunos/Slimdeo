@@ -17,6 +17,7 @@ import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.AVERAGE_FRAME_RATE;
+import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.BITSTREAM_COLOR_TRANSFER;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.BITS_PER_SAMPLE;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.CHANNELS;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.CHANNEL_LAYOUT;
@@ -28,6 +29,7 @@ import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.COLO
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.COLOR_RANGE;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.COLOR_TRANSFER;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.CONTAINER;
+import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.CONTAINER_COLOR_TRANSFER;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.DISPLAY_MATRIX;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.DISPLAY_ROTATION;
 import static cernunos.slimdeo.application.inspection.MediaDiagnostic.Field.DURATION_MS;
@@ -62,6 +64,8 @@ public record MediaDiagnostic(Map<Field, String> video, List<Map<Field, String>>
     private static final Pattern TIME_BASE_FORMAT = Pattern.compile("[0-9]{1,10}/[0-9]{1,10}");
     private static final Pattern RATE = Pattern.compile("[0-9]{1,5}(?:\\.[0-9]{1,6})?");
     private static final BigDecimal MAX_RATE = BigDecimal.valueOf(10_000);
+    private static final UnaryOperator<String> SDR_TRANSFER = choices(ColorTransferConflict.Transfer.BT709.code(),
+            ColorTransferConflict.Transfer.SRGB.code());
     private static final Map<String, String> SIDE_DATA_TYPES = Map.ofEntries(
             Map.entry("Display Matrix", "display_matrix"), Map.entry("Frame Cropping", "frame_cropping"),
             Map.entry("Mastering display metadata", "mastering_display"),
@@ -100,6 +104,8 @@ public record MediaDiagnostic(Map<Field, String> video, List<Map<Field, String>>
         COLOR_TRANSFER(choices("bt709", "gamma22", "gamma28", "smpte170m", "smpte240m", "linear", "log", "log_sqrt",
                 "log100", "log316", "iec61966-2-4", "bt1361e", "iec61966-2-1", "bt2020-10", "bt2020-12",
                 "smpte2084", "smpte428", "arib-std-b67")),
+        CONTAINER_COLOR_TRANSFER(SDR_TRANSFER),
+        BITSTREAM_COLOR_TRANSFER(SDR_TRANSFER),
         COLOR_MATRIX(choices("gbr", "bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "ycgco", "bt2020nc", "bt2020c",
                 "smpte2085", "chroma-derived-nc", "chroma-derived-c", "ictcp", "ipt-c2", "ycgco-re", "ycgco-ro")),
         COLOR_RANGE(choices("tv", "pc")),
@@ -140,8 +146,8 @@ public record MediaDiagnostic(Map<Field, String> video, List<Map<Field, String>>
     private static final class Scopes {
         private static final Set<Field> VIDEO = Set.of(CONTAINER, CODEC, PROFILE, WIDTH, HEIGHT, PIXEL_FORMAT,
                 PIXEL_ASPECT_RATIO, AVERAGE_FRAME_RATE, FIELD_ORDER, COLOR_PRIMARIES, COLOR_TRANSFER, COLOR_MATRIX,
-                COLOR_RANGE, DURATION_MS, FILE_SIZE_BYTES, CHAPTER_COUNT, TRACK_COUNT, DISPLAY_ROTATION, DISPLAY_MATRIX,
-                SIDE_DATA);
+                COLOR_RANGE, CONTAINER_COLOR_TRANSFER, BITSTREAM_COLOR_TRANSFER, DURATION_MS, FILE_SIZE_BYTES,
+                CHAPTER_COUNT, TRACK_COUNT, DISPLAY_ROTATION, DISPLAY_MATRIX, SIDE_DATA);
         private static final Set<Field> TRACK = Set.of(STREAM_INDEX, TRACK_TYPE, CODEC, CODEC_TAG, PROFILE,
                 WIDTH, HEIGHT, PIXEL_FORMAT, PIXEL_ASPECT_RATIO, COLOR_PRIMARIES, COLOR_TRANSFER, COLOR_MATRIX, COLOR_RANGE,
                 DISPLAY_ROTATION, DISPLAY_MATRIX, SIDE_DATA, CHANNELS, SAMPLE_RATE, CHANNEL_LAYOUT, BITS_PER_SAMPLE,
@@ -170,6 +176,10 @@ public record MediaDiagnostic(Map<Field, String> video, List<Map<Field, String>>
         video.put(FIELD_ORDER, details.fieldOrder());
         video.put(PIXEL_ASPECT_RATIO, details.pixelAspectRatio());
         color(video, details.primaries(), details.transfer(), details.matrix(), details.range());
+        details.colorTransferConflict().ifPresent(conflict -> {
+            video.put(CONTAINER_COLOR_TRANSFER, conflict.container().code());
+            video.put(BITSTREAM_COLOR_TRANSFER, conflict.bitstream().code());
+        });
         display(video, details.display());
         video.put(CHAPTER_COUNT, Integer.toString(details.chapterCount()));
         video.put(TRACK_COUNT, Integer.toString(details.tracks().size()));

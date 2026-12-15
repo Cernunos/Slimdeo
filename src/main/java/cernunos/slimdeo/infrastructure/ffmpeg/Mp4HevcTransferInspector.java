@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.infrastructure.ffmpeg;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
+
+/** Compares independent SDR declarations for the one-track MP4 timed-metadata layout. */
+public final class Mp4HevcTransferInspector {
+    private Mp4HevcTransferInspector() { }
+
+    public static Optional<ColorTransferConflict> inspect(Path source, Path directory, String codec, String sampleEntry,
+                                                          List<String> dataTags) throws InterruptedException {
+        if (!"hevc".equals(codec) || !"hvc1".equals(sampleEntry)
+                || !dataTags.equals(List.of(TimedMetadataProfile.PIXEL_SLOW_MOTION.tag()))) {
+            return Optional.empty();
+        }
+        try {
+            var container = QuickTimeDisplayBoxes.readMp4Color(source, sampleEntry)
+                    .filter(color -> color.hasBt709PrimariesAndMatrix() && supportedTransfer(color).isPresent());
+            if (container.isEmpty()) {
+                return Optional.empty();
+            }
+            return conflict(container.orElseThrow(), readBitstream(source, directory));
+        } catch (IOException unavailable) {
+            // This supplementary observation leaves the existing source verification responsible for unreadable signals.
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Mp4ColorSignal> readBitstream(Path source, Path directory)
+            throws IOException, InterruptedException {
+        var command = List.of("ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "repeat+level+info", "-xerror",
+                "-probesize", "2097152", "-analyzeduration", "1500000", "-max_probe_packets", "64",
+                "-max_alloc", "33554432", "-protocol_whitelist", "file", "-f", "mov", "-i", source.toAbsolutePath().toString(),
+                "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "trace_headers", "-frames:v", "0", "-f", "null", "-");
+        return HevcConfigurationColor.fromTrace(MediaCommands.runWithDiagnostics(directory, command,
+                Duration.ofSeconds(5)).diagnostics());
+    }
+
+    private static Optional<ColorTransferConflict> conflict(Mp4ColorSignal container, Optional<Mp4ColorSignal> bitstream) {
+        return bitstream.filter(color -> color.hasBt709PrimariesAndMatrix() && container.fullRange() == color.fullRange())
+                .flatMap(Mp4HevcTransferInspector::supportedTransfer)
+                .flatMap(coded -> supportedTransfer(container).filter(declared -> declared != coded)
+                        .map(declared -> new ColorTransferConflict(declared, coded)));
+    }
+
+    private static Optional<Transfer> supportedTransfer(Mp4ColorSignal color) {
+        return Arrays.stream(Transfer.values()).filter(transfer -> transfer.cicp() == color.transfer()).findFirst();
+    }
+}

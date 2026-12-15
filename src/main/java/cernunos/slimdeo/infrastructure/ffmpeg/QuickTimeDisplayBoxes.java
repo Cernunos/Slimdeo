@@ -7,9 +7,8 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.Box;
@@ -20,8 +19,7 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 final class QuickTimeDisplayBoxes {
     private static final int MAX_BOXES = 4096;
     private static final int VISUAL_SAMPLE_FIELDS = 78;
-    // nclx with BT.709 primaries, transfer and matrix (1 each) and the full-range flag.
-    private static final byte[] FULL_RANGE_BT709 = HexFormat.of().parseHex("6e636c7800010001000180");
+    private static final Mp4ColorSignal FULL_RANGE_BT709 = new Mp4ColorSignal(1, 1, 1, true);
 
     private QuickTimeDisplayBoxes() { }
 
@@ -59,7 +57,7 @@ final class QuickTimeDisplayBoxes {
             }
             verifyTrackMatrix(file, required(video, "tkhd"), display);
             verifyMovieMatrix(file, required(children(file, movie), "mvhd"));
-            matchesColor = !requireBt709Color || hasFullRangeBt709Color(file, extensions);
+            matchesColor = !requireBt709Color || readNclx(file, extensions).filter(FULL_RANGE_BT709::equals).isPresent();
         } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException failure) {
             var refusal = new UnsupportedSourceException(Reason.MP4_DISPLAY_MATRIX, failure.getMessage());
             refusal.initCause(failure);
@@ -71,15 +69,34 @@ final class QuickTimeDisplayBoxes {
         }
     }
 
-    private static boolean hasFullRangeBt709Color(RandomAccessFile file, List<Box> extensions) throws IOException {
-        var boxes = ofType(extensions, "colr");
-        if (boxes.size() != 1 || boxes.getFirst().payloadLength() != FULL_RANGE_BT709.length) {
-            return false;
+    static Optional<Mp4ColorSignal> readMp4Color(Path source, String sampleEntry) throws IOException, InterruptedException {
+        try (var file = new RandomAccessFile(source.toFile(), "r")) {
+            var movie = required(boxes(file, 0, file.length()), "moov");
+            var sample = visualSample(file, videoTrack(file, movie), sampleEntry);
+            return sample.payloadLength() < VISUAL_SAMPLE_FIELDS ? Optional.empty()
+                    : readNclx(file, boxes(file, sample.payload() + VISUAL_SAMPLE_FIELDS, sample.end()));
+        } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException invalid) {
+            return Optional.empty();
         }
-        byte[] declared = new byte[FULL_RANGE_BT709.length];
+    }
+
+    private static Optional<Mp4ColorSignal> readNclx(RandomAccessFile file, List<Box> extensions) throws IOException {
+        var boxes = ofType(extensions, "colr");
+        if (boxes.size() != 1 || boxes.getFirst().payloadLength() != 11) {
+            return Optional.empty();
+        }
         file.seek(boxes.getFirst().payload());
-        file.readFully(declared);
-        return Arrays.equals(FULL_RANGE_BT709, declared);
+        if (file.readInt() != type("nclx")) {
+            return Optional.empty();
+        }
+        int primaries = file.readUnsignedShort();
+        int transfer = file.readUnsignedShort();
+        int matrix = file.readUnsignedShort();
+        return switch (file.readUnsignedByte()) {
+            case 0 -> Optional.of(new Mp4ColorSignal(primaries, transfer, matrix, false));
+            case 128 -> Optional.of(new Mp4ColorSignal(primaries, transfer, matrix, true));
+            default -> Optional.empty();
+        };
     }
 
     private static void verifyTrackMatrix(RandomAccessFile file, Box header, QuickTimeDisplay display) throws IOException {
