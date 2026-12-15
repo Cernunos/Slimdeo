@@ -37,3 +37,24 @@ Sur `main` à `370d5e91`, le rejeu sous Debian 13 x64 avec Temurin 25.0.5.1 et F
 | 99 | 5/7 | 24,62 % | 24 | 22 | 8 |
 
 Ce relevé réutilise les observations de la grille pour les deux stratégies. Les chronos du parcours de lot sont mesurés séparément. [Banc de grille et mode de reproduction](../tools/crf-search-benchmark/README.md)
+
+## Comparaison des lots complets
+
+Chaque hôte de CI a exécuté 36 paires individuelles et 6 paires sur le lot mixte avec exactement les mêmes sources synthétiques. Le tableau indique le cumul des deux exécutions mixtes d’un hôte et de leur homologue apparié. Les sorties et économies représentent une seule exécution du lot, identique lors des deux répétitions pour chaque stratégie.
+
+| Hôte | VMAF cible | Descente | Dichotomie | Temps gagné | Sorties des deux recherches | Octets économisés dans le lot |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ubuntu 24.04 | 95 | 18,64 s | 20,08 s | −7,75 % | 5/6 | 3 185 930 |
+| Ubuntu 24.04 | 97 | 22,74 s | 22,84 s | −0,47 % | 5/6 | 2 602 438 |
+| Ubuntu 24.04 | 99 | 34,49 s | 31,61 s | +8,36 % | 3/6 | 1 793 940 |
+| Windows Server 2025 | 95 | 19,14 s | 20,34 s | −6,27 % | 5/6 | 3 186 109 |
+| Windows Server 2025 | 97 | 22,53 s | 22,23 s | +1,33 % | 5/6 | 2 602 617 |
+| Windows Server 2025 | 99 | 31,35 s | 28,69 s | +8,49 % | 3/6 | 1 793 702 |
+
+À 95, un lot mixte passe de 7 à 8 essais sur extraits. À 97, il passe de 16 à 15. À 99, il passe de 25 à 21. Le nombre de vérifications intégrales par lot reste de 6. Les statuts et tailles coïncident entre stratégies sur les deux hôtes, en individuel comme en lot. À 99, les MKV publiés ont un VMAF intégral entre 99,01 et 99,58. Le HEVC compact est refusé pour gain insuffisant dès la cible 95. Un H.264 synthétique avec changements de scènes est ralenti de 20,8 % sous Windows et de 23,8 % sous Ubuntu en médiane à 95. Il gagne entre 16,1 et 17,0 % à 99. [Campagne avec les mêmes octets source](https://github.com/Cernunos/Slimdeo/actions/runs/49480868279)
+
+Sur un HEVC portrait réel, à 95, la descente trouve le CRF 48 au deuxième essai après le CRF 54. La dichotomie essaye successivement 54, 38, 46 et 48. Les deux MKV pèsent 1 239 950 octets et atteignent 96,733872 au VMAF intégral. Le temps total médian passe de 16,32 à 24,80 s, soit un ralentissement de 52 % environ. La recherche sur extraits explique l’essentiel de l’écart. Ce cas se reproduit dans les deux ordres d’essai.
+
+## Décision pour le produit
+
+La recherche descendante reste la règle active. La dichotomie reproduit un gain total à 99 sur la réserve synthétique. Le ralentissement à la cible 95 et l’incertitude sur les scores voisins excluent une activation générale. La réserve synthétique compte un groupe par profil et par rôle. Les répétitions évaluent la stabilité des chronos sur un même hôte. Un profil de diffusion publique demande des sources indépendantes plus nombreuses et des essais sur postes de capacités différentes.
