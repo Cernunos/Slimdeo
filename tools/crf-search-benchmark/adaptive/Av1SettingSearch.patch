@@ -8,8 +8,8 @@
  import java.util.Map;
  import java.util.Optional;
  import java.util.OptionalLong;
-@@ -29,8 +30,11 @@
-             throws IOException, InterruptedException {
+@@ -32,8 +33,11 @@
+         int attemptNumber = 0;
          long firstStarted = System.nanoTime();
          var settings = recipe.crfSettings();
 +        var adaptive = mode.analysis() ? null : new AdaptiveCrfSearch(settings.size());
@@ -21,7 +21,7 @@
                  if (Thread.interrupted()) {
                      throw new InterruptedException("Conversion cancelled");
                  }
-@@ -50,9 +54,18 @@
+@@ -58,9 +62,18 @@
                          passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
                          Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                          Map.of(), recipe.id()));
@@ -42,3 +42,13 @@
              }
              throw new IllegalStateException("The CRF search must contain at least one setting");
          }
+@@ -75,9 +88,6 @@
+         }
+         try {
+             staging.checkSourceIdentity();
+-                    if (Thread.currentThread().isInterrupted()) {
+-                        throw new InterruptedException("Conversion cancelled");
+-                    }
+             return mode == SamplingMode.BOUNDED_ANALYSIS
+                     ? encoder.prepareBoundedSamples(source, duration, staging.directory(), treatment)
+                     : encoder.prepareSamples(source, duration, staging.directory(), treatment);

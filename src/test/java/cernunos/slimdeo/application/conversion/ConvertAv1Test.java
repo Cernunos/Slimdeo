@@ -248,7 +248,10 @@ class ConvertAv1Test {
         assertEquals(List.of(fixture.candidates.getFirst()), fixture.discardedCandidates);
         assertEquals(fixture.candidates.getLast(), fixture.publishedCandidate);
         assertTrue(fixture.closed);
-        var fullPasses = updates.stream().filter(update -> update.attempt().isPresent()).toList();
+        var sampling = updates.stream().filter(update -> update.step() == ConversionStage.SAMPLING && update.attempt().isPresent()).toList();
+        assertEquals(List.of(1, 2), sampling.stream().map(update -> update.attempt().orElseThrow()).toList());
+        assertTrue(sampling.stream().allMatch(update -> update.attemptDetails().orElseThrow().maximumAttempts() >= 2));
+        var fullPasses = updates.stream().filter(update -> update.attempt().isPresent() && update.step() != ConversionStage.SAMPLING).toList();
         assertEquals(List.of(ConversionStage.ENCODING, ConversionStage.VERIFYING, ConversionStage.ENCODING, ConversionStage.VERIFYING),
                 fullPasses.stream().map(Progress::step).toList());
         assertEquals(List.of(1, 1, 2, 2), fullPasses.stream().map(update -> update.attempt().orElseThrow()).toList());

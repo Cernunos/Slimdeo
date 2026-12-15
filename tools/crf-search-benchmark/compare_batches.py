@@ -333,7 +333,9 @@ def stop_process_tree(process):
 PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUBLISHED|REJECTED|CONFLICT|FAILED|INTERRUPTED|NOT_RUN) "
                              rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|CORPUS_FINGERPRINT|-) "
                              rb"attempt=(?:[0-9]+|-) fraction=(?:[01]\.[0-9]{4}|-) "
-                             rb"bytes=(?:[0-9]+|-) total=(?:[0-9]+|-) average_bps=(?:[0-9]+|-) elapsed_ms=(?:[0-9]+|-)\r?\n")
+                             rb"bytes=(?:[0-9]+|-) total=(?:[0-9]+|-) average_bps=(?:[0-9]+|-) elapsed_ms=(?:[0-9]+|-)"
+                             rb"(?: max_attempts=(?:[0-9]+|-) encoder=(?:libsvtav1|libaom-av1|av1_amf|-) "
+                             rb"setting_kind=(?:CRF|Q_INDEX|-) setting=(?:[0-9]+|-))?\r?\n")
 
 
 def mirror_progress(log):

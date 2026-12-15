@@ -128,6 +128,7 @@ final class MediaCommands {
                     .start();
             try {
                 workspaceCommand.started(process);
+                NativeEncoderCommand.reportStarted(command);
                 return collect(process, command, timeout, deadline, outputReader, updates, diagnostics);
             } finally {
                 stop(process);

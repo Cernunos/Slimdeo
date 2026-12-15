@@ -402,7 +402,7 @@ final class Messages {
     String phaseProgress(Update update) {
         String label = update.fingerprint().map(read -> FingerprintText.describe(this, read)).orElseGet(() -> batchUpdate(update));
         if (update.attempt().isPresent()) {
-            label = format("batch.progress.attempt", label, update.attempt().getAsInt());
+            label = AttemptText.describe(this, label, update);
         }
         if (update.progress().isPresent()) {
             var percent = NumberFormat.getPercentInstance(locale);

@@ -94,6 +94,14 @@ class ProgressStreamTest(unittest.TestCase):
         self.assertEqual(self.RECORD.decode(), captured.getvalue())
         self.assertEqual(len(content) - len(self.RECORD) + 1, reader.tell())
 
+    def test_native_launch_fields_are_allowlisted_and_old_records_still_work(self):
+        record = self.RECORD.rstrip(b"\n") + b" max_attempts=3 encoder=av1_amf setting_kind=Q_INDEX setting=160\n"
+        invalid = record.replace(b"av1_amf", b"C:\\private\\ffmpeg")
+        captured = StringIO()
+        with redirect_stdout(captured):
+            mirror_progress(BytesIO(record + invalid + self.RECORD))
+        self.assertEqual((record + self.RECORD).decode(), captured.getvalue())
+
     def test_wait_mirrors_records_written_by_a_real_process(self):
         with TemporaryDirectory() as work:
             path = Path(work) / "run.log"

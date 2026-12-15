@@ -1,6 +1,6 @@
 --- a/src/main/java/cernunos/slimdeo/application/conversion/Av1SettingSearch.java
 +++ b/src/main/java/cernunos/slimdeo/application/conversion/Av1SettingSearch.java
-@@ -5,12 +5,14 @@
+@@ -5,6 +5,7 @@
  import java.io.IOException;
  import java.nio.file.Path;
  import java.time.Duration;
@@ -8,6 +8,7 @@
  import java.util.Map;
  import java.util.Optional;
  import java.util.OptionalLong;
+@@ -12,6 +13,7 @@
  import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
  import cernunos.slimdeo.application.conversion.ConvertAv1.Observer;
  import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
@@ -15,8 +16,8 @@
  import cernunos.slimdeo.domain.conversion.VideoTreatment;
  import cernunos.slimdeo.domain.quality.PublicationDecision;
  import cernunos.slimdeo.domain.quality.QualityTarget;
-@@ -29,8 +31,11 @@
-             throws IOException, InterruptedException {
+@@ -32,8 +34,11 @@
+         int attemptNumber = 0;
          long firstStarted = System.nanoTime();
          var settings = recipe.crfSettings();
 +        var guarded = mode.analysis() ? null : new ProtectedCrfSearch(settings.size());
@@ -28,7 +29,7 @@
                  if (Thread.interrupted()) {
                      throw new InterruptedException("Conversion cancelled");
                  }
-@@ -50,9 +55,23 @@
+@@ -58,9 +63,23 @@
                          passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
                          Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                          Map.of(), recipe.id()));
@@ -54,3 +55,13 @@
              }
              throw new IllegalStateException("The CRF search must contain at least one setting");
          }
+@@ -75,9 +94,6 @@
+         }
+         try {
+             staging.checkSourceIdentity();
+-                    if (Thread.currentThread().isInterrupted()) {
+-                        throw new InterruptedException("Conversion cancelled");
+-                    }
+             return mode == SamplingMode.BOUNDED_ANALYSIS
+                     ? encoder.prepareBoundedSamples(source, duration, staging.directory(), treatment)
+                     : encoder.prepareSamples(source, duration, staging.directory(), treatment);
