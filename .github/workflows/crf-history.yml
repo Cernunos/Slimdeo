@@ -1,0 +1,127 @@
+name: CRF history benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/actions/qualified-ffmpeg/**'
+      - '.github/workflows/crf-history.yml'
+      - 'tools/crf-search-benchmark/MeasureCrfBatch.java'
+      - 'tools/crf-search-benchmark/compare_batches.py'
+      - 'tools/crf-search-benchmark/compare_history.py'
+      - 'tools/crf-search-benchmark/generate_history_corpus.py'
+      - 'tools/crf-search-benchmark/history/**'
+      - 'tools/crf-search-benchmark/test_compare*.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    name: Generate the public chronological corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the qualified native tools
+        uses: ./.github/actions/qualified-ffmpeg
+
+      - name: Generate the public synthetic sources
+        run: python tools/crf-search-benchmark/generate_history_corpus.py "$RUNNER_TEMP/crf-history-corpus"
+
+      - name: Transfer the same public sources and chronology to both runners
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: crf-history-synthetic-corpus
+          path: ${{ runner.temp }}/crf-history-corpus/
+          retention-days: 1
+          if-no-files-found: error
+
+  benchmark:
+    name: CRF history (${{ matrix.os }})
+    needs: corpus
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Prepare the qualified native tools
+        uses: ./.github/actions/qualified-ffmpeg
+
+      - name: Compile Slimdeo on Ubuntu
+        if: runner.os == 'Linux'
+        run: ./mvnw --batch-mode --no-transfer-progress -DskipTests compile
+
+      - name: Compile Slimdeo on Windows
+        if: runner.os == 'Windows'
+        run: .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile
+
+      - name: Test the benchmark comparators and history protocol
+        run: python -m unittest discover -s tools/crf-search-benchmark -p 'test_compare*.py'
+
+      - name: Test chronological eligibility and the protected search
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $history = 'tools/crf-search-benchmark/history'
+          $testClasses = Join-Path $env:RUNNER_TEMP 'crf-history-tests'
+          New-Item -ItemType Directory -Path $testClasses | Out-Null
+          $sources = @(
+            "$history/src/main/java/cernunos/slimdeo/application/conversion/HistoryCrfPolicy.java",
+            "$history/src/main/java/cernunos/slimdeo/domain/conversion/ProtectedCrfSearch.java",
+            "$history/src/test/java/cernunos/slimdeo/application/conversion/HistoryCrfPolicyTest.java",
+            "$history/src/test/java/cernunos/slimdeo/domain/conversion/ProtectedCrfSearchTest.java"
+          )
+          javac -encoding UTF-8 -cp target/classes -d $testClasses @sources
+          $testClasspath = $testClasses + [IO.Path]::PathSeparator + 'target/classes'
+          java -cp $testClasspath cernunos.slimdeo.application.conversion.HistoryCrfPolicyTest
+          java -cp $testClasspath cernunos.slimdeo.domain.conversion.ProtectedCrfSearchTest
+
+      - name: Download the common synthetic corpus
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: crf-history-synthetic-corpus
+          path: ${{ runner.temp }}/crf-history-corpus
+
+      - name: Measure all three search strategies at VMAF 95, 97 and 99
+        id: measure
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $corpus = Join-Path $env:RUNNER_TEMP 'crf-history-corpus/corpus.tsv'
+          $chronology = Join-Path $env:RUNNER_TEMP 'crf-history-corpus/chronology.tsv'
+          $results = Join-Path $env:RUNNER_TEMP 'crf-history-results'
+          $arguments = @(
+            'tools/crf-search-benchmark/compare_history.py', $results,
+            '--corpus', $corpus, '--chronology', $chronology,
+            '--classes', 'target/classes', '--targets', 95, 97, 99,
+            '--repeats', 3, '--mixed-batch', '--processors', 4
+          )
+          python @arguments
+
+      - name: Upload anonymized measurements only
+        if: always() && (steps.measure.outcome == 'success' || steps.measure.outcome == 'failure')
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: crf-history-benchmark-${{ matrix.os }}
+          path: ${{ runner.temp }}/crf-history-results/summary.json
+          if-no-files-found: error
