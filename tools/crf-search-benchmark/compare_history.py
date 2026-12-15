@@ -8,10 +8,12 @@ from collections import defaultdict
 import csv
 from datetime import datetime, timedelta, timezone
 import hashlib
+import os
 from pathlib import Path
 import statistics
 import subprocess
 import sys
+import time
 
 import compare_batches as batches
 
@@ -71,9 +73,25 @@ def select_reserve(args, reserve):
 
 def source_digests(cases):
     digests = {}
-    for case in cases:
+    for index, case in enumerate(cases, 1):
+        print(f"Corpus fingerprint {index}/{len(cases)}: opening source", flush=True)
         with case.path.open("rb") as source:
-            digests[case.id] = hashlib.file_digest(source, "sha256").digest()
+            expected = os.fstat(source.fileno()).st_size
+            digest = hashlib.sha256()
+            start = last_report = time.monotonic()
+            read = 0
+            buffer = bytearray(256 * 1024)
+            view = memoryview(buffer)
+            while count := source.readinto(buffer):
+                digest.update(view[:count])
+                read += count
+                now = time.monotonic()
+                if now - last_report >= 1:
+                    print(f"Corpus fingerprint {index}/{len(cases)}: {read}/{expected} bytes; "
+                          f"{read / (now - start):.0f} B/s average", flush=True)
+                    last_report = now
+            print(f"Corpus fingerprint {index}/{len(cases)}: {read}/{expected} bytes read", flush=True)
+            digests[case.id] = digest.digest()
     return digests
 
 

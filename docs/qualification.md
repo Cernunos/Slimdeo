@@ -38,6 +38,8 @@ Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`
 | UI | Resize down to supported minimum (760×660 reference), focus, keyboard, accessible names/status, long-label locale, responsive processing and cancellation; real screenshots and assertions |
 | Power | Preference off by default, OS inhibitor acquire/release for analyze/convert, failure visible, natural sleep/wake/manual sleep and release; physical Windows/Ubuntu Desktop test |
 
+For fingerprint progress, assert that start/end counts match the existing read, throttling uses a simulated monotonic clock, short or inconsistent observations remain unknown, and source changes or interruption still refuse publication. Verify that progress resets after a fingerprint and that a slow presentation consumer retains terminal rows without queuing every frame. Mirror only fixed-schema anonymous console records; test an incomplete line and unrelated/private native output.
+
 Use simulated deterministic barriers for file identity changes and blocking I/O, not sleeps alone. Verify external process cleanup and exact published bytes. For long mixed tasks compare actual stage times and logical/physical reads where available, including observation overhead. No invented ETAs or activity causes. Fit workspaces to local volumes, preserve source data and report limitations.
 
 ## Physical candidate instructions

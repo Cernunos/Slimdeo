@@ -6,9 +6,16 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 public interface ConversionWorkspace {
     Staging open(Path source, Path destination) throws IOException, InterruptedException;
+
+    /** Observes the actual source fingerprint read when the adapter supports it. */
+    default Staging open(Path source, Path destination, Consumer<ReadProgress> progress)
+            throws IOException, InterruptedException {
+        return open(source, destination);
+    }
 
     /** Reclaims only conversion scratch space that the adapter can prove is abandoned. */
     default void recover() throws IOException, InterruptedException {
@@ -27,6 +34,10 @@ public interface ConversionWorkspace {
         }
 
         void checkSource() throws IOException, InterruptedException;
+
+        default void checkSource(Consumer<ReadProgress> progress) throws IOException, InterruptedException {
+            checkSource();
+        }
 
         /** Checks for identity changes without reading the full source again, when supported. */
         default void checkSourceIdentity() throws IOException, InterruptedException {

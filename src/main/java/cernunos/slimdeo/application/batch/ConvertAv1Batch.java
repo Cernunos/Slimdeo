@@ -21,6 +21,7 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reas
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
@@ -42,7 +43,13 @@ public final class ConvertAv1Batch {
      */
     public record Update(int index, State state, Optional<ConversionStage> step,
                          Optional<Av1ConversionResult> result, Optional<IOException> error,
-                         OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus) {
+                         OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus,
+                         Optional<ReadProgress> fingerprint) {
+        public Update(int index, State state, Optional<ConversionStage> step,
+                      Optional<Av1ConversionResult> result, Optional<IOException> error,
+                      OptionalDouble progress, OptionalInt attempt, Optional<PublishedOutputStatus> outputStatus) {
+            this(index, state, step, result, error, progress, attempt, outputStatus, Optional.empty());
+        }
         public Update(int index, State state, Optional<ConversionStage> step,
                       Optional<Av1ConversionResult> result, Optional<IOException> error) {
             this(index, state, step, result, error, OptionalDouble.empty(), OptionalInt.empty());
@@ -56,6 +63,7 @@ public final class ConvertAv1Batch {
 
         public Update {
             Objects.requireNonNull(outputStatus);
+            Objects.requireNonNull(fingerprint);
             if (state != State.PUBLISHED && outputStatus.isPresent()) {
                 throw new IllegalArgumentException("Only a published row has a published output status");
             }
@@ -67,7 +75,7 @@ public final class ConvertAv1Batch {
 
         private static Update progress(int index, ConvertAv1.Progress update) {
             return new Update(index, State.RUNNING, Optional.of(update.step()), Optional.empty(), Optional.empty(),
-                    update.fraction(), update.attempt());
+                    update.fraction(), update.attempt(), Optional.empty(), update.fingerprint());
         }
 
         private static Update result(int index, Av1ConversionResult result) {
@@ -224,6 +232,7 @@ public final class ConvertAv1Batch {
         private final int index;
         private final Consumer<Update> updates;
         private ConversionStage step = ConversionStage.VALIDATING;
+        private boolean reading;
 
         private RowProgress(int index, Consumer<Update> updates) {
             this.index = index;
@@ -232,7 +241,9 @@ public final class ConvertAv1Batch {
 
         private void report(ConvertAv1.Progress update) {
             step = update.step();
-            if (step != ConversionStage.VALIDATING) {
+            boolean wasReading = reading;
+            reading = update.fingerprint().isPresent();
+            if (step != ConversionStage.VALIDATING || reading || wasReading) {
                 updates.accept(Update.progress(index, update));
             }
         }

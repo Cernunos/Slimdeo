@@ -5,6 +5,7 @@ package cernunos.slimdeo.infrastructure.files;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.infrastructure.files.WorkspaceSource.FileIdentity;
 
 import java.io.IOException;
@@ -22,12 +23,12 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 public final class LocalConversionWorkspace implements ConversionWorkspace {
     private final Optional<WorkspaceRecovery> recovery;
@@ -49,6 +50,12 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
 
     @Override
     public Staging open(Path source, Path destination) throws IOException, InterruptedException {
+        return open(source, destination, ignored -> { });
+    }
+
+    @Override
+    public Staging open(Path source, Path destination, Consumer<ReadProgress> progress)
+            throws IOException, InterruptedException {
         checkInterrupted();
         Path finalPath = resolveDestination(destination);
         requireAbsent(finalPath);
@@ -68,7 +75,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
                     identity.requireMatch(directory);
                 }
             }
-            var sourceFile = WorkspaceSource.inspect(source, true);
+            var sourceFile = WorkspaceSource.inspect(source, true, progress);
             requireAbsent(finalPath);
             checkInterrupted();
             return new LocalStaging(sourceFile, finalPath, directory, identity, registration);
@@ -230,27 +237,6 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         return WorkspaceSource.sha256OfRegularFile(file);
     }
 
-    private record DirectoryIdentity(Object fileKey, FileTime creationTime) {
-        static DirectoryIdentity read(Path directory) throws IOException {
-            return from(attributes(directory));
-        }
-
-        static DirectoryIdentity from(BasicFileAttributes attributes) throws IOException {
-            if (!attributes.isDirectory()) {
-                throw new IOException("The conversion staging directory was replaced");
-            }
-            // Some providers substitute a modification time when a creation time is unavailable.
-            Object fileKey = attributes.fileKey();
-            return new DirectoryIdentity(fileKey, fileKey == null ? attributes.creationTime() : null);
-        }
-
-        void requireMatch(Path directory) throws IOException {
-            if (!equals(read(directory))) {
-                throw new IOException("The conversion staging directory was replaced");
-            }
-        }
-    }
-
     private static void deleteOwnedDirectory(Path directory, DirectoryIdentity identity) throws IOException {
         try {
             identity.requireMatch(directory);
@@ -304,6 +290,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         @Override
         public void checkSource() throws IOException, InterruptedException {
             source.checkSource();
+        }
+
+        @Override
+        public void checkSource(Consumer<ReadProgress> progress) throws IOException, InterruptedException {
+            source.checkSource(progress);
         }
 
         @Override

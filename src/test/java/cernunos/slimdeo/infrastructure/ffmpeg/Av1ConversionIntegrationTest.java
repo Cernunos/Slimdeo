@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -305,10 +306,12 @@ class Av1ConversionIntegrationTest {
         assertFalse(Files.exists(firstOutput.getParent()), "Preview must be read-only");
         assertFalse(Files.exists(lastOutput.getParent()), "Preview must be read-only");
         var completed = new LinkedHashMap<Path, Update>();
+        var collisionInjected = new AtomicBoolean();
         new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files).run(plan, 97, update -> {
             Path source = plan.entries().get(update.index()).source();
             if (source.equals(collisionSource)
-                    && update.step().filter(step -> step == ConversionStage.PUBLISHING).isPresent()) {
+                    && update.step().filter(step -> step == ConversionStage.PUBLISHING).isPresent()
+                    && collisionInjected.compareAndSet(false, true)) {
                 try {
                     Files.write(conflictingOutput, existingBytes, StandardOpenOption.CREATE_NEW);
                 } catch (IOException error) {
@@ -320,6 +323,7 @@ class Av1ConversionIntegrationTest {
             }
         });
 
+        assertTrue(collisionInjected.get(), "Collision must be injected exactly once despite progress snapshots");
         assertEquals(List.of(first, collisionSource, refused, last), List.copyOf(completed.keySet()));
         assertEquals(List.of(State.PUBLISHED, State.CONFLICT, State.REJECTED, State.PUBLISHED),
                 completed.values().stream().map(Update::state).toList());

@@ -29,6 +29,7 @@ import cernunos.slimdeo.application.conversion.ChromaReport;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.ReadProgress;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
@@ -547,6 +548,20 @@ class MessagesTest {
         assertTrue(french.phaseProgress(measured).contains("47"));
         assertTrue(new Messages(Locale.ENGLISH).phaseProgress(measured).contains("47%"));
         assertFalse(french.phaseProgress(unmeasured).contains("%"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void displaysMeasuredFingerprintProgressInEveryLanguage(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var read = new ReadProgress(1024, 2048, Duration.ofSeconds(1));
+        var update = new Update(0, State.RUNNING, Optional.of(ConversionStage.VALIDATING), Optional.empty(),
+                Optional.empty(), read.fraction(), OptionalInt.empty(), Optional.empty(), Optional.of(read));
+        String status = messages.phaseProgress(update);
+        assertTrue(status.contains("SHA-256"));
+        assertTrue(status.contains(messages.fileSize(read.bytesRead())));
+        assertTrue(status.contains(messages.fileSize(read.expectedBytes())));
+        assertTrue(status.contains(messages.formatDuration(read.elapsed())));
     }
 
     @Test

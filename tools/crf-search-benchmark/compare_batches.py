@@ -329,16 +329,52 @@ def stop_process_tree(process):
     process.wait(timeout=15)
 
 
+# Mirror only the anonymous, fixed-schema progress records; native diagnostics may contain private paths.
+PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUBLISHED|REJECTED|CONFLICT|FAILED|INTERRUPTED|NOT_RUN) "
+                             rb"stage=(?:VALIDATING|SAMPLING|ENCODING|VERIFYING|PUBLISHING|CORPUS_FINGERPRINT|-) "
+                             rb"attempt=(?:[0-9]+|-) fraction=(?:[01]\.[0-9]{4}|-) "
+                             rb"bytes=(?:[0-9]+|-) total=(?:[0-9]+|-) average_bps=(?:[0-9]+|-) elapsed_ms=(?:[0-9]+|-)\r?\n")
+
+
+def mirror_progress(log):
+    while True:
+        start = log.tell()
+        line = log.readline(4096)
+        if not line.endswith(b"\n") and len(line) < 4096:
+            log.seek(start)
+            return
+        if PROGRESS_RECORD.fullmatch(line):
+            print(line.decode("ascii").strip(), flush=True)
+
+
+def wait_with_progress(process, log_path, timeout):
+    deadline = time.monotonic() + timeout
+    with log_path.open("rb") as reader:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            try:
+                code = process.wait(timeout=min(1, remaining))
+            except subprocess.TimeoutExpired:
+                mirror_progress(reader)
+                continue
+            mirror_progress(reader)
+            return code
+
+
 def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None, include_diagnostic=False):
     work = parent / condition
     command = [args.java, "-XX:-UsePerfData", f"-XX:ActiveProcessorCount={args.processors}",
                f"-Dslimdeo.media.dir={args.media}", *java_options, "-cp", classpath, DRIVER, work, str(target), manifest]
-    with (parent / f"{condition}.log").open("wb") as log:
+    log_path = parent / f"{condition}.log"
+    print(f"Starting condition: {condition}", flush=True)
+    with log_path.open("wb") as log:
         start = time.perf_counter_ns()
         with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                               start_new_session=os.name != "nt") as process:
             try:
-                code = process.wait(timeout=args.timeout_seconds)
+                code = wait_with_progress(process, log_path, args.timeout_seconds)
             except subprocess.TimeoutExpired:
                 stop_process_tree(process)
                 return {"status": "timeout"}
