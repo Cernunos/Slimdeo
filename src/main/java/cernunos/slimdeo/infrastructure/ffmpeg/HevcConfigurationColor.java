@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 
 /** Reads the VUI of a single HEVC SPS in FFmpeg's configuration trace. */
 final class HevcConfigurationColor {
-    private static final Pattern TRACE = Pattern.compile("^\\[trace_headers @ 0x[0-9a-fA-F]+] \\[info] (.*)$");
+    // The address is printed by the native C runtime and its notation differs by platform.
+    private static final Pattern TRACE = Pattern.compile("^\\[trace_headers @ [^\\]]+] \\[info] (.*)$");
     private static final Pattern FIELD = Pattern.compile("\\s*\\d+\\h+("
             + "(?:video_full_range|colour_description_present)_flag|colour_primaries|transfer_characteristics|matrix_coefficients"
             + ")\\h+([01]{1,8})\\h+=\\h+\\d+");
