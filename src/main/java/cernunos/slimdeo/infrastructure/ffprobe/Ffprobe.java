@@ -34,6 +34,7 @@ import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.application.inspection.VideoInspectionException.Reason;
 import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
+import cernunos.slimdeo.infrastructure.ffmpeg.Mp4HevcTransferInspector;
 import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
 
 /** Lit les caractéristiques d'une vidéo locale en utilisant ffprobe. */
@@ -74,7 +75,7 @@ public final class Ffprobe implements VideoInspector {
                     if (data.length > MAX_REPORT_BYTES) {
                         throw new VideoInspectionException(Reason.REPORT_TOO_LARGE);
                     }
-                    return parseReport(new ByteArrayInputStream(data), fileSize);
+                    return inspectColor(source, report.getParent(), parseReport(new ByteArrayInputStream(data), fileSize));
                 }
             } finally {
                 if (process.isAlive()) {
@@ -85,6 +86,15 @@ public final class Ffprobe implements VideoInspector {
         } finally {
             Files.deleteIfExists(report);
         }
+    }
+
+    private static VideoInfo inspectColor(Path source, Path directory, VideoInfo info) throws InterruptedException {
+        var tracks = info.details().orElseThrow().tracks();
+        String sampleEntry = tracks.stream().filter(track -> "video".equals(track.type()))
+                .findFirst().map(Track::tag).orElse("");
+        var dataTags = tracks.stream().filter(track -> "data".equals(track.type())).map(Track::tag).toList();
+        return info.withColorTransferConflict(Mp4HevcTransferInspector.inspect(
+                source, directory, info.codec(), sampleEntry, dataTags));
     }
 
     private static Process startProbe(Path source, Path report) throws IOException {

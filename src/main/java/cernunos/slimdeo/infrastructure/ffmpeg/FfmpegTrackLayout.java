@@ -44,7 +44,7 @@ final class FfmpegTrackLayout {
     }
 
     static Tracks read(Path input, Path directory, boolean output) throws IOException, InterruptedException {
-        return layout(input, report(input, directory, Duration.ofMinutes(2),
+        return layout(input, directory, report(input, directory, Duration.ofMinutes(2),
                 "-show_data_hash", "SHA256", "-show_entries", STREAM_FIELDS), output);
     }
 
@@ -56,7 +56,7 @@ final class FfmpegTrackLayout {
         if (report.streams().stream().anyMatch(FfmpegTrackLayout::usesQualifiedSpecialTrack)) {
             return Optional.empty();
         }
-        Tracks tracks = layout(input, report, false);
+        Tracks tracks = layout(input, directory, report, false);
         return Optional.of(new SampledLayout(tracks, report.videoFrames(),
                 report.container() == null ? "" : report.container().field("duration")));
     }
@@ -90,7 +90,8 @@ final class FfmpegTrackLayout {
                 && FfmpegTextSubtitles.isTx3g(stream.fields()));
     }
 
-    private static Tracks layout(Path input, Report report, boolean output) throws IOException, InterruptedException {
+    private static Tracks layout(Path input, Path directory, Report report, boolean output)
+            throws IOException, InterruptedException {
         var streams = report.streams();
         Row video = unique(streams.stream().filter(FfmpegTrackLayout::isVideo).toList(), Reason.MULTIPLE_VIDEO_TRACKS,
                 "The file has more than one video track.")
@@ -108,7 +109,7 @@ final class FfmpegTrackLayout {
                     + "qualified archive profile for this container.");
         }
         var camera = output ? FfmpegCameraTracks.metadata(video, container, other.camera())
-                : FfmpegCameraTracks.sourceMetadata(input, video, container, other.camera(), audio);
+                : FfmpegCameraTracks.sourceMetadata(input, directory, video, container, other.camera(), audio);
         String containerStart = container == null ? "" : container.field("start_time");
         boolean mp4 = containerName.contains("mp4") && FfmpegCameraTracks.tag(container, "major_brand")
                 .filter(brand -> !brand.equals("qt  ")).isPresent();

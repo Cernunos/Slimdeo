@@ -469,6 +469,7 @@ def refuse_source_metadata(desktop, launcher, state, source, output, report, rea
     check(process.returncode != 0 and not output.exists()
           and row.get("row.issue.videoMetadataReason") == f"UNSUPPORTED_SOURCE_{reason}",
           f"The installed app did not refuse the source as {reason}")
+    return row
 
 
 def exercise_h264_camera_clock(desktop, launcher, work):
@@ -511,10 +512,28 @@ def exercise_pixel_slow_motion(desktop, launcher, work):
     protected = file_hashes((source, missing, output))
     refuse_source_metadata(desktop, launcher, state, missing, work / "pixel-missing-sample-AV1.mkv",
                            work / "pixel-missing-sample.txt", "METT_SAMPLE_TIMELINE")
+    exercise_pixel_transfer_conflict(desktop, launcher, state, source, work)
     verify_preserved(protected)
     return (f"The installed app published the single-mett slow-motion fixture in portrait at VMAF {receipt['vmaf']}, "
-            "with full-range BT.709 and unchanged mett packet data and timing. It refused a missing sample and "
-            "preserved the originals and first export.")
+            "with full-range BT.709 and unchanged mett packet data and timing. It refused a missing sample and a "
+            "BT.709/sRGB transfer conflict, recorded both transfers, and preserved the originals and first export.")
+
+
+def exercise_pixel_transfer_conflict(desktop, launcher, state, source, work):
+    conflicting = work / "pixel-transfer-conflict.mp4"
+    coherent = bytes.fromhex("6e636c7800010001000180")  # Full-range BT.709 nclx in the synthetic fixture.
+    data = source.read_bytes()
+    check(data.count(coherent) == 1, "Expected one full-range BT.709 declaration in the Pixel fixture")
+    srgb = bytes.fromhex("6e636c780001000d000180")
+    conflicting.write_bytes(data.replace(coherent, srgb))
+    protected = file_hashes((conflicting,))
+    row = refuse_source_metadata(desktop, launcher, state, conflicting, work / "pixel-transfer-conflict-AV1.mkv",
+                                 work / "pixel-transfer-conflict.txt", "MP4_COLOR_DECLARATION")
+    check(row.get("row.issue.mp4TransferConflict") == "true"
+          and row.get("row.media.video.container_color_transfer") == "iec61966-2-1"
+          and row.get("row.media.video.bitstream_color_transfer") == "bt709",
+          "The installed app did not record the two independent MP4 transfer declarations")
+    verify_preserved(protected)
 
 
 def verify_camera_timecode(ffmpeg, ffprobe, source, output):

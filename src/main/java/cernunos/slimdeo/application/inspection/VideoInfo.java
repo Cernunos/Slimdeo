@@ -5,6 +5,7 @@ package cernunos.slimdeo.application.inspection;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -29,12 +30,33 @@ public record VideoInfo(
         this(codec, width, height, pixelFormat, duration, fileSizeBytes, details, "");
     }
 
+    public VideoInfo withColorTransferConflict(Optional<ColorTransferConflict> conflict) {
+        if (details.isEmpty() || details.orElseThrow().colorTransferConflict().equals(conflict)) {
+            return this;
+        }
+        return new VideoInfo(codec, width, height, pixelFormat, duration, fileSizeBytes,
+                details.map(value -> value.withColorTransferConflict(conflict)), container);
+    }
+
     /** Properties reported by the container and decoder. They do not prove frame-by-frame compatibility. */
     public record Details(String profile, Optional<BigDecimal> averageFrameRate, String fieldOrder, String primaries,
                           String transfer, String matrix, String range, String pixelAspectRatio, DisplayData display,
-                          List<Track> tracks, int chapterCount) {
+                          List<Track> tracks, int chapterCount, Optional<ColorTransferConflict> colorTransferConflict) {
         public Details {
             tracks = List.copyOf(tracks);
+            Objects.requireNonNull(colorTransferConflict);
+        }
+
+        public Details(String profile, Optional<BigDecimal> averageFrameRate, String fieldOrder, String primaries,
+                       String transfer, String matrix, String range, String pixelAspectRatio, DisplayData display,
+                       List<Track> tracks, int chapterCount) {
+            this(profile, averageFrameRate, fieldOrder, primaries, transfer, matrix, range, pixelAspectRatio,
+                    display, tracks, chapterCount, Optional.empty());
+        }
+
+        private Details withColorTransferConflict(Optional<ColorTransferConflict> conflict) {
+            return new Details(profile, averageFrameRate, fieldOrder, primaries, transfer, matrix, range,
+                    pixelAspectRatio, display, tracks, chapterCount, conflict);
         }
     }
 

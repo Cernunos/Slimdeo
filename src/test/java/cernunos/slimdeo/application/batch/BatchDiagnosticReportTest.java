@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -17,8 +18,9 @@ import org.junit.jupiter.api.io.TempDir;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
-import cernunos.slimdeo.application.inspection.MediaDiagnostic.Field;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
@@ -37,9 +39,13 @@ class BatchDiagnosticReportTest {
     @Test
     void includesEveryDecisionWithoutSharingIdentifiersOrUntrustedValues() throws Exception {
         String secret = "private-name-f4r9s";
-        var profile = new MediaDiagnostic(Map.of(Field.CODEC, "h264", Field.PROFILE, secret, Field.WIDTH, "1920"), List.of());
+        var details = new VideoInfo.Details(secret, Optional.empty(), "progressive", "bt709", "bt709", "bt709",
+                "tv", "1:1", new VideoInfo.DisplayData(List.of(), OptionalInt.empty(), List.of()), List.of(), 0);
+        var sourceInfo = new VideoInfo("hevc", 1920, 1080, "yuv420p", Optional.empty(), 300, Optional.of(details));
+        var conflict = new ColorTransferConflict(Transfer.BT709, Transfer.SRGB);
+        var profile = MediaDiagnostic.from(sourceInfo.withColorTransferConflict(Optional.of(conflict)));
         var rejected = new StoredRow(Phase.REJECTED, Optional.empty(), Optional.of("a".repeat(64)), Optional.empty(),
-                Optional.of("UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX")).withMediaDiagnostic(Optional.of(profile));
+                Optional.of("UNSUPPORTED_SOURCE_MP4_TRANSFER_CONFLICT")).withMediaDiagnostic(Optional.of(profile));
         var first = entry(secret + "-source.mp4", secret + "-output.mkv");
         var second = entry(secret + "-other.mp4", secret + "-other.mkv");
         var blocked = new Entry(directory.resolve(secret + "-blocked.mp4"), Optional.empty(), Optional.empty(),
@@ -57,10 +63,14 @@ class BatchDiagnosticReportTest {
         var rows = rows(report);
 
         assertEquals(3, rows.size());
-        assertEquals(Map.of("stage", "source_verification", "code", "UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX"),
+        assertEquals(Map.of("stage", "source_verification", "code", "UNSUPPORTED_SOURCE_MP4_TRANSFER_CONFLICT"),
                 object(rows.getFirst()).get("reason"));
-        assertEquals("CAPTURED_AT_PROCESSING", object(object(rows.getFirst()).get("source")).get("metadata_status"));
-        assertEquals("h264", object(object(object(rows.getFirst()).get("source")).get("video")).get("codec"));
+        var source = object(object(rows.getFirst()).get("source"));
+        assertEquals("CAPTURED_AT_PROCESSING", source.get("metadata_status"));
+        var video = object(source.get("video"));
+        assertEquals("hevc", video.get("codec"));
+        assertEquals("bt709", video.get("container_color_transfer"));
+        assertEquals("iec61966-2-1", video.get("bitstream_color_transfer"));
         assertEquals(Map.of("stage", "publication", "code", "UNKNOWN_PUBLICATION_REASON"),
                 object(rows.get(1)).get("reason"));
         assertEquals(new BigDecimal("91.3"), object(object(rows.get(1)).get("result")).get("vmaf"));

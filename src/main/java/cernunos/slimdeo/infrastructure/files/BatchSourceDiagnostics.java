@@ -15,6 +15,9 @@ final class BatchSourceDiagnostics {
     private static final String DOWNLOAD_DETAIL = ".sourceDownloadRequired";
     private static final String VIDEO_METADATA = "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_METADATA";
     private static final String VIDEO_METADATA_DETAIL = ".videoMetadataReason";
+    private static final String COLOR_DECLARATION = "UNSUPPORTED_SOURCE_" + Reason.MP4_COLOR_DECLARATION.name();
+    private static final String TRANSFER_CONFLICT = "UNSUPPORTED_SOURCE_" + Reason.MP4_TRANSFER_CONFLICT.name();
+    private static final String TRANSFER_CONFLICT_DETAIL = ".mp4TransferConflict";
     private static final Set<Reason> SPECIFIC_VIDEO_METADATA_REASONS = Set.of(Reason.MP4_DISPLAY_PROFILE,
             Reason.MP4_DISPLAY_MATRIX, Reason.UNSUPPORTED_VIDEO_FRAME_METADATA, Reason.MP4_COLOR_DECLARATION,
             Reason.METT_SAMPLE_TIMELINE);
@@ -30,16 +33,33 @@ final class BatchSourceDiagnostics {
     }
 
     static void writeIssue(Properties data, String key, Optional<String> value) {
-        var detailed = value.filter(BatchSourceDiagnostics::isSpecificVideoMetadataIssue);
+        boolean transferConflict = value.filter(TRANSFER_CONFLICT::equals).isPresent();
+        var detailed = transferConflict ? Optional.of(COLOR_DECLARATION)
+                : value.filter(BatchSourceDiagnostics::isSpecificVideoMetadataIssue);
         if (detailed.isPresent()) {
             data.setProperty(key, VIDEO_METADATA);
             data.setProperty(key + VIDEO_METADATA_DETAIL, detailed.orElseThrow());
         } else {
             writeSourceDiagnostic(data, key, value, Problem.SOURCE_CHANGED.name());
         }
+        if (transferConflict) {
+            data.setProperty(key + TRANSFER_CONFLICT_DETAIL, "true");
+        }
     }
 
     static Optional<String> readIssue(Properties data, String key) {
+        var reason = readVideoMetadataIssue(data, key);
+        String transferConflict = data.getProperty(key + TRANSFER_CONFLICT_DETAIL);
+        if (transferConflict == null) {
+            return reason;
+        }
+        if (!"true".equals(transferConflict) || reason.filter(COLOR_DECLARATION::equals).isEmpty()) {
+            throw new IllegalArgumentException("Invalid MP4 transfer conflict diagnostic");
+        }
+        return Optional.of(TRANSFER_CONFLICT);
+    }
+
+    private static Optional<String> readVideoMetadataIssue(Properties data, String key) {
         var value = readSourceDiagnostic(data, key, Problem.SOURCE_CHANGED.name());
         String detailed = data.getProperty(key + VIDEO_METADATA_DETAIL);
         if (detailed == null) {

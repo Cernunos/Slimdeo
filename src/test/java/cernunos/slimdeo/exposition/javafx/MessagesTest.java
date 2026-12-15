@@ -41,6 +41,8 @@ import cernunos.slimdeo.application.history.AttemptHistory.ProofPolicy;
 import cernunos.slimdeo.application.history.AttemptHistory.RecipeGroup;
 import cernunos.slimdeo.application.history.AttemptHistory.Report;
 import cernunos.slimdeo.application.history.AttemptHistory.VideoProfile;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.application.inspection.VideoInspectionException;
 import cernunos.slimdeo.domain.batch.BatchPlan;
@@ -605,6 +607,27 @@ class MessagesTest {
         assertTrue(report.contains("Rapport largeur/hauteur du pixel  1:1"));
         assertTrue(report.contains("Matrice d’affichage déclarée\n  [0, 65536, 0]\n  [-65536, 0, 0]\n  [0, 0, 1073741824]"));
         assertTrue(report.contains("Piste 1 · Audio  aac · Tag de codec mp4a · Profil  LC · 2 canaux · Disposition stereo"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fr", "de"})
+    void showsTheTransferDeclarationsAndTheSameRefusalInTheInspectorAndBatch(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var details = new VideoInfo.Details("Main", Optional.empty(), "progressive", "bt709", "bt709", "bt709",
+                "tv", "1:1", new VideoInfo.DisplayData(List.of(), OptionalInt.empty(), List.of()), List.of(), 0);
+        var video = new VideoInfo("hevc", 1920, 1080, "yuv420p", Optional.empty(), 1000, Optional.of(details));
+        var conflict = new ColorTransferConflict(Transfer.BT709, Transfer.SRGB);
+        var refusal = new UnsupportedSourceException(UnsupportedSourceException.Reason.MP4_TRANSFER_CONFLICT, null);
+        String report = messages.videoInformation(video.withColorTransferConflict(Optional.of(conflict)));
+        String decision = messages.conversionError(refusal);
+
+        String mp4 = language.equals("de") ? "Übertragungsfunktion des MP4-Containers" : "Transfert couleur du conteneur MP4";
+        String hevc = language.equals("de") ? "Übertragungsfunktion des HEVC-Bitstroms" : "Transfert couleur du flux HEVC";
+        String transferConflict = mp4 + "  BT.709\n" + hevc + "  IEC 61966-2-1 (sRGB)\n" + decision;
+        assertTrue(report.contains(transferConflict));
+        assertTrue(report.lines().limit(3).anyMatch(line -> line.startsWith(mp4)));
+        assertTrue(decision.contains("BT.709") && decision.contains("sRGB"));
+        assertFalse(messages.videoInformation(video).contains(mp4));
     }
 
     @Test

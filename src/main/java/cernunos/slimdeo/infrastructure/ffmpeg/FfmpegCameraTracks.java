@@ -120,13 +120,18 @@ public final class FfmpegCameraTracks {
                 hasZeroDurationPixelSamples);
     }
 
-    static Metadata sourceMetadata(Path source, Row video, Row container, List<Row> tracks, Optional<Row> audio)
+    static Metadata sourceMetadata(Path source, Path directory, Row video, Row container, List<Row> tracks, Optional<Row> audio)
             throws IOException, InterruptedException {
         var tags = dataTags(tracks);
         var timedProfile = TimedMetadataProfile.detect(tags);
         boolean hasZeroDurationPixelSamples = false;
         if (timedProfile.isPresent()) {
             var profile = timedProfile.orElseThrow();
+            if (Mp4HevcTransferInspector.inspect(source, directory, video.field("codec_name"),
+                    video.field("codec_tag_string"), tags).isPresent()) {
+                throw new UnsupportedSourceException(Reason.MP4_TRANSFER_CONFLICT,
+                        "The MP4 sample entry and HEVC parameters declare different BT.709 and sRGB transfers.");
+            }
             profile.requireLayout(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags);
             hasZeroDurationPixelSamples = !QuickTimeTimedMetadata.read(source, profile).terminalSamples().isEmpty();
         }

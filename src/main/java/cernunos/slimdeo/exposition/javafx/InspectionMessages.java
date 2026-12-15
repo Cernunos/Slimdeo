@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
+import cernunos.slimdeo.application.inspection.ColorTransferConflict;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.application.inspection.VideoInfo.AdditionalVideo;
 import cernunos.slimdeo.application.inspection.VideoInfo.Details;
@@ -30,6 +31,7 @@ final class InspectionMessages {
         var lines = new ArrayList<String>();
         lines.add(messages.format("report.codec", video.codec()));
         lines.add(dimensions("report.dimensions", video.width(), video.height()));
+        video.details().flatMap(Details::colorTransferConflict).ifPresent(conflict -> describeTransferConflict(conflict, lines));
         video.details().ifPresent(details -> describeRotation(details.display().rotation(),
                 OptionalInt.of(video.width()), OptionalInt.of(video.height()), lines));
         lines.add(messages.format("report.pixelFormat", pixels));
@@ -82,6 +84,12 @@ final class InspectionMessages {
     private String colorTags(String primaries, String transfer, String matrix, String range) {
         return messages.format("report.colorTags", messages.declared(primaries), messages.declared(transfer),
                 messages.declared(matrix), messages.declared(range));
+    }
+
+    private void describeTransferConflict(ColorTransferConflict conflict, List<String> lines) {
+        lines.add(messages.format("report.containerColorTransfer", conflict.container().label()));
+        lines.add(messages.format("report.bitstreamColorTransfer", conflict.bitstream().label()));
+        lines.add(messages.text("unsupported.MP4_TRANSFER_CONFLICT"));
     }
 
     private void describePixelAspectRatio(String ratio, List<String> lines) {
