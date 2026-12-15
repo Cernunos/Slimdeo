@@ -44,7 +44,6 @@ import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.OriginalFileActions;
-import cernunos.slimdeo.application.batch.AnalyzeAv1Batch.Report;
 import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchRequest.InputOccurrence;
@@ -816,27 +815,23 @@ public final class SlimdeoView {
         feedback.setText(messages.text("analysis.starting"));
         importProblem.setText("");
 
-        var task = new Task<Report>() {
-            @Override
-            protected Report call() throws Exception {
-                return duringVideoWork(stayAwake, () -> analyzer.analyzeWithWorkspace(plan, recipe, index -> {
-                    Path source = plan.entries().get(index).source();
-                    updateMessage(messages.format("analysis.progress", source.getFileName().toString()));
-                }));
-            }
-        };
-        task.messageProperty().addListener((property, previous, message) -> {
-            if (draftPreview.isAnalyzing(analysis) && !message.isBlank()) {
-                feedback.setText(message);
+        var run = new AnalysisRun(plan, messages, progress -> {
+            if (draftPreview.isAnalyzing(analysis)) {
+                feedback.setText(progress.text());
+                phaseProgress.setProgress(progress.fraction().orElse(ProgressBar.INDETERMINATE_PROGRESS));
             }
         });
+        var observations = run.start();
+        var task = background(() -> duringVideoWork(stayAwake, () -> analyzer.analyzeObserved(plan, recipe, observations)));
         startOperation(task, report -> {
+            run.finish();
             if (acceptAnalysis(analysis, Optional.of(report.workspace()))) {
                 rows.showEstimates(report.estimates());
                 feedback.setText(messages.analysisSummary(report.estimates()));
                 rows.focusResults();
             }
         }, failure -> {
+            run.finish();
             if (acceptAnalysis(analysis, Optional.empty())) {
                 if (failure instanceof InterruptedException) {
                     showAnalysisCancelled();

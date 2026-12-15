@@ -90,11 +90,11 @@ public final class ConvertAv1Batch {
             }
         }
 
-        private static Update step(int index, ConversionStage step) {
+        static Update step(int index, ConversionStage step) {
             return new Update(index, State.RUNNING, Optional.of(step), Optional.empty(), Optional.empty());
         }
 
-        private static Update progress(int index, ConvertAv1.Progress update) {
+        static Update progress(int index, ConvertAv1.Progress update) {
             return new Update(index, State.RUNNING, Optional.of(update.step()), Optional.empty(), Optional.empty(),
                     update.fraction(), update.attempt(), Optional.empty(), update.fingerprint(), update.attemptDetails());
         }

@@ -100,6 +100,12 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         estimate.reset();
     }
 
+    /** Draft analysis has its own results, not conversion publication states. */
+    synchronized void endRow() {
+        latest = null;
+        estimate.reset();
+    }
+
     private void observeMeasurement(boolean reset, OptionalDouble fraction, OptionalDouble before,
                                     long bytes, long previousBytes, long now) {
         if (reset) {

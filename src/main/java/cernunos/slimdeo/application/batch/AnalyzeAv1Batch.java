@@ -34,6 +34,13 @@ public final class AnalyzeAv1Batch {
         }
     }
 
+    interface Events {
+        void rowStarted(int index);
+        default void progress(int index, ConvertAv1.Progress progress) { }
+        default void rowFinished() { }
+        default void preparing(RunPreparation.Phase phase) { }
+    }
+
     private final ConvertAv1 converter;
     private final BatchFiles files;
     private final DestinationSpace destinationSpace;
@@ -59,18 +66,36 @@ public final class AnalyzeAv1Batch {
 
     public Report analyzeWithWorkspace(BatchPlan plan, BatchRecipe recipe, Consumer<Integer> progress)
             throws IOException, InterruptedException {
-        var estimates = analyze(plan, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(), progress);
+        return analyzeWithWorkspace(plan, recipe, (Events) progress::accept);
+    }
+
+    public Report analyzeObserved(BatchPlan plan, BatchRecipe recipe, AnalysisObservations observations)
+            throws IOException, InterruptedException {
+        try (observations) {
+            return analyzeWithWorkspace(plan, recipe, observations);
+        }
+    }
+
+    private Report analyzeWithWorkspace(BatchPlan plan, BatchRecipe recipe, Events events)
+            throws IOException, InterruptedException {
+        var estimates = analyze(plan, recipe, events);
+        events.preparing(RunPreparation.Phase.ANALYSIS_SPACE);
         return new Report(estimates, EstimateBatchWorkspace.estimate(plan, estimates, destinationSpace));
     }
 
     public List<Estimate> analyze(BatchPlan plan, int vmafTarget, AudioMode audioMode, VideoTreatment treatment,
                                   Consumer<Integer> progress) throws IOException, InterruptedException {
-        QualityTarget.forPoints(vmafTarget);
+        return analyze(plan, new BatchRecipe(vmafTarget, audioMode, treatment), progress::accept);
+    }
+
+    private List<Estimate> analyze(BatchPlan plan, BatchRecipe defaults, Events events)
+            throws IOException, InterruptedException {
+        QualityTarget.forPoints(defaults.targetVmaf());
         if (plan.entries().stream().noneMatch(AnalyzeAv1Batch::canAnalyze)) {
             return List.of();
         }
+        events.preparing(RunPreparation.Phase.ANALYSIS_TOOLS);
         var tools = converter.validateTools();
-        var defaults = new BatchRecipe(vmafTarget, audioMode, treatment);
         var estimates = new ArrayList<Estimate>();
         for (int index = 0; index < plan.entries().size(); index++) {
             Entry entry = plan.entries().get(index);
@@ -78,20 +103,22 @@ public final class AnalyzeAv1Batch {
                 if (Thread.interrupted()) {
                     throw new InterruptedException("Batch analysis interrupted");
                 }
-                progress.accept(index);
-                estimates.add(analyze(index, entry, entry.recipeOr(defaults), tools));
+                events.rowStarted(index);
+                int row = index;
+                estimates.add(analyze(index, entry, entry.recipeOr(defaults), tools, value -> events.progress(row, value)));
+                events.rowFinished();
             }
         }
         return List.copyOf(estimates);
     }
 
-    private Estimate analyze(int index, Entry entry, BatchRecipe recipe, EncodingToolStatus tools)
-            throws InterruptedException {
+    private Estimate analyze(int index, Entry entry, BatchRecipe recipe, EncodingToolStatus tools,
+                             Consumer<ConvertAv1.Progress> progress) throws InterruptedException {
         try {
             checkSource(entry);
             var source = entry.sourceIdentity().orElseThrow();
             var analysis = converter.analyze(source.canonicalPath(), source.sizeBytes(), recipe.targetVmaf(),
-                    recipe.audioMode(), recipe.videoTreatment(), tools);
+                    recipe.audioMode(), recipe.videoTreatment(), tools, progress);
             checkSource(entry);
             return new Estimate(index, recipe.targetVmaf(), Optional.of(analysis), Optional.empty());
         } catch (IOException failure) {

@@ -205,14 +205,21 @@ public final class ConvertAv1 {
 
     public Av1Analysis analyze(Path source, long sourceBytes, int targetVmaf, AudioMode audioMode, VideoTreatment treatment,
                         EncodingToolStatus status) throws IOException, InterruptedException {
+        return analyze(source, sourceBytes, targetVmaf, audioMode, treatment, status, ignored -> { });
+    }
+
+    public Av1Analysis analyze(Path source, long sourceBytes, int targetVmaf, AudioMode audioMode, VideoTreatment treatment,
+                               EncodingToolStatus status, Consumer<Progress> progress) throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
+        report(progress, Progress.stage(ConversionStage.VALIDATING));
         try (var costs = new StageCosts()) {
             costs.begin(ConversionStage.VALIDATING);
             try (SourceStaging staging = workspace.openAnalysis(source)) {
                 costs.attach(staging);
                 try {
-                    return analyzeStaged(source, sourceBytes, target, audioMode, treatment, staging, costs);
+                    return analyzeStaged(source, sourceBytes, target, audioMode, treatment, staging, costs, progress);
                 } catch (AnalysisBudgetExceededException exhausted) {
+                    report(progress, Progress.stage(ConversionStage.VALIDATING));
                     staging.checkSource();
                     costs.finish();
                     throw exhausted.withCosts(costs.completed());
@@ -229,17 +236,18 @@ public final class ConvertAv1 {
     }
 
     private Av1Analysis analyzeStaged(Path source, long sourceBytes, QualityTarget target, AudioMode audioMode,
-                                     VideoTreatment treatment, SourceStaging staging, StageCosts costs)
+                                     VideoTreatment treatment, SourceStaging staging, StageCosts costs, Consumer<Progress> progress)
             throws IOException, InterruptedException {
         var inspected = verifier.prepareAnalysis(source, staging.directory(), audioMode, treatment);
         var recipe = inspected.boundedPreflight() ? encoder.recipeForBoundedAnalysis(source, staging.directory())
                 : encoder.recipe(source, staging.directory());
-        costs.begin(ConversionStage.SAMPLING);
+        reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
         var mode = inspected.boundedPreflight() ? SamplingMode.BOUNDED_ANALYSIS : SamplingMode.ANALYSIS;
-        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode, ignored -> { });
+        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode, progress);
         var sample = selection.sample();
         boolean reaches = sample.score().compareTo(target.minimumScore()) >= 0;
         var mkv = reaches ? inspected.estimateMkvSize(sample) : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
+        report(progress, Progress.stage(ConversionStage.VALIDATING));
         staging.checkSource();
         costs.finish();
         return Av1Analysis.fromSample(recipe.crfSettings().get(selection.index()), sample, sourceBytes, reaches,

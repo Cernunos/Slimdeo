@@ -29,7 +29,7 @@ METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
 TYPE_LINES	424	cernunos.slimdeo.exposition.javafx.BatchTable
 TYPE_LINES	566	cernunos.slimdeo.exposition.javafx.Messages
-TYPE_LINES	1253	cernunos.slimdeo.exposition.javafx.SlimdeoView
+TYPE_LINES	1249	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
 TYPE_METHODS	36	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_METHODS	65	cernunos.slimdeo.exposition.javafx.Messages

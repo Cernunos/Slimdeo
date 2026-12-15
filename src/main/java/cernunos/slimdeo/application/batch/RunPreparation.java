@@ -8,7 +8,7 @@ import cernunos.slimdeo.application.files.ReadProgress;
 
 /** Run-level work before a conversion row owns the execution; deliberately has no fake row index. */
 public record RunPreparation(Phase phase, Optional<ReadProgress> read, Optional<ExecutionTiming> timing) {
-    public enum Phase { APPROVING, RETRY_CHECKS, RECOVER_WORKSPACE, RECOVER_QUEUE }
+    public enum Phase { APPROVING, RETRY_CHECKS, RECOVER_WORKSPACE, RECOVER_QUEUE, ANALYSIS_TOOLS, ANALYSIS_SPACE }
 
     public RunPreparation(Phase phase) {
         this(phase, Optional.empty(), Optional.empty());
