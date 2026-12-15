@@ -3,6 +3,9 @@
 package cernunos.slimdeo.infrastructure.files;
 
 import java.io.IOException;
+import java.io.BufferedWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -13,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import cernunos.slimdeo.application.batch.BatchDiagnosticReport;
 import cernunos.slimdeo.application.batch.BatchHistory;
+import cernunos.slimdeo.application.batch.ExecutionCheckpoint;
 import cernunos.slimdeo.application.batch.BatchStore;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
@@ -39,6 +43,11 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
 
     public LocalBatchStore(Path directory) {
         this.directory = directory;
+    }
+
+    @Override
+    public Path executionCheckpointPath() {
+        return directory.toAbsolutePath().normalize().resolve(ExecutionCheckpoint.FILE_NAME);
     }
 
     @Override
@@ -225,6 +234,16 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
         }
 
         @Override
+        public void saveExecutionCheckpoint(ExecutionCheckpoint.Snapshot checkpoint) throws IOException {
+            var text = new StringWriter();
+            try (var writer = new BufferedWriter(text)) {
+                BatchDiagnosticJson.write(writer, checkpoint.fields());
+            }
+            persist(() -> files.replace(ExecutionCheckpoint.FILE_NAME,
+                    text.toString().getBytes(StandardCharsets.UTF_8), 16 * 1024));
+        }
+
+        @Override
         public Journal readAttemptHistory() throws IOException {
             return journal.readHistory();
         }
@@ -309,6 +328,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
                 LocalLanguagePreferences.clear(files);
                 LocalSleepPreference.clear(files);
                 LocalFolderCollections.clear(files);
+                files.delete(ExecutionCheckpoint.FILE_NAME);
                 files.clearTemporary();
             });
             purgeAttempts();

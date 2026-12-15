@@ -48,6 +48,10 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
         return rows.get(index).waiting();
     }
 
+    boolean resumable() {
+        return rows.stream().anyMatch(StoredRow::resumable);
+    }
+
     void saveExecutionOrder(List<Integer> order) throws IOException {
         write(() -> locked.saveExecutionOrder(batch.id(), order));
     }
@@ -129,7 +133,7 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
         }
     }
 
-    private static String issue(IOException error) {
+    static String issue(IOException error) {
         return switch (error) {
             case ConversionPreflightException preflight -> preflight.reason().name();
             case UnsupportedSourceException unsupported -> unsupported.issueCode();

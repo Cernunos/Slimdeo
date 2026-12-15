@@ -151,7 +151,10 @@ final class LocalStateFiles implements AutoCloseable {
     void replace(String name, Properties properties, int maximumBytes) throws IOException {
         var writer = new StringWriter();
         properties.store(writer, null);
-        byte[] bytes = writer.toString().getBytes(StandardCharsets.UTF_8);
+        replace(name, writer.toString().getBytes(StandardCharsets.UTF_8), maximumBytes);
+    }
+
+    void replace(String name, byte[] bytes, int maximumBytes) throws IOException {
         if (bytes.length > maximumBytes) {
             throw new IOException("State file exceeds the supported size: " + name);
         }
