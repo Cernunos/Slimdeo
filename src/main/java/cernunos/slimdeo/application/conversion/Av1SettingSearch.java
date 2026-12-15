@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
 import cernunos.slimdeo.application.conversion.ConvertAv1.Observer;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
@@ -25,8 +26,10 @@ final class Av1SettingSearch {
     }
 
     Selection choose(Path source, Duration duration, SourceStaging staging, QualityTarget target,
-                                    Observer observer, Av1Encoder.Recipe recipe, VideoTreatment treatment, SamplingMode mode)
+                                    Observer observer, Av1Encoder.Recipe recipe, VideoTreatment treatment, SamplingMode mode,
+                                    Consumer<ConvertAv1.Progress> progress)
             throws IOException, InterruptedException {
+        int attemptNumber = 0;
         long firstStarted = System.nanoTime();
         var settings = recipe.crfSettings();
         try (var prepared = prepareSamples(source, duration, staging, observer, firstStarted, recipe, treatment, mode)) {
@@ -35,11 +38,16 @@ final class Av1SettingSearch {
                     throw new InterruptedException("Conversion cancelled");
                 }
                 int crf = settings.get(index);
+                var attempt = new AttemptProgress(++attemptNumber, settings.size(), progress);
+                progress.accept(attempt.snapshot(ConversionStage.SAMPLING));
                 long start = index == 0 ? firstStarted : System.nanoTime();
                 Av1Encoder.Sample sample;
                 try {
                     staging.checkSourceIdentity();
-                    sample = prepared.measure(crf);
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException("Conversion cancelled");
+                    }
+                    sample = attempt.during(ConversionStage.SAMPLING, () -> prepared.measure(crf));
                 } catch (IOException | InterruptedException failure) {
                     observeFailure(observer, Coverage.EXCERPTS, crf, recipe, start, "SAMPLING_ERROR", failure);
                     throw failure;
@@ -67,6 +75,9 @@ final class Av1SettingSearch {
         }
         try {
             staging.checkSourceIdentity();
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException("Conversion cancelled");
+                    }
             return mode == SamplingMode.BOUNDED_ANALYSIS
                     ? encoder.prepareBoundedSamples(source, duration, staging.directory(), treatment)
                     : encoder.prepareSamples(source, duration, staging.directory(), treatment);

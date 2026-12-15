@@ -98,7 +98,7 @@ public final class MeasureCrfBatch {
         var originals = new ArrayList<SourceIdentity>();
         for (Source source : sources) {
             int row = originals.size() + 1;
-            System.out.printf("SLIMDEO_PROGRESS row=%d state=RUNNING stage=CORPUS_FINGERPRINT attempt=- fraction=- bytes=- total=- average_bps=- elapsed_ms=-%n", row);
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=RUNNING stage=CORPUS_FINGERPRINT attempt=- fraction=- bytes=- total=- average_bps=- elapsed_ms=- max_attempts=- encoder=- setting_kind=- setting=-%n", row);
             System.out.flush();
             originals.add(new SourceIdentity(Files.size(source.path()), files.sha256(source.path())));
         }
@@ -139,7 +139,7 @@ public final class MeasureCrfBatch {
         public void accept(Update update) {
             String stage = update.step().map(Enum::name).orElse("-");
             String attempt = update.attempt().isPresent() ? Integer.toString(update.attempt().getAsInt()) : "-";
-            String key = update.index() + ":" + update.state() + ":" + stage + ":" + attempt + ":" + update.fingerprint().isPresent();
+            String key = update.index() + ":" + update.state() + ":" + stage + ":" + attempt + ":" + update.fingerprint().isPresent() + ":" + update.attemptDetails();
             long now = System.nanoTime();
             boolean completedRead = update.fingerprint().filter(value -> value.fraction().orElse(0) == 1).isPresent();
             if (previous.equals(key) && now - previousTime < 1_000_000_000L && !completedRead) {
@@ -154,8 +154,15 @@ public final class MeasureCrfBatch {
             String elapsed = read.map(value -> Long.toString(value.elapsed().toMillis())).orElse("-");
             String rate = read.filter(value -> value.bytesPerSecond().isPresent())
                     .map(value -> Long.toString(Math.round(value.bytesPerSecond().orElseThrow()))).orElse("-");
-            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s%n",
-                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed);
+            var details = update.attemptDetails();
+            var invocation = details.flatMap(value -> value.invocation());
+            String maximum = details.map(value -> Integer.toString(value.maximumAttempts())).orElse("-");
+            String encoder = invocation.map(value -> value.encoder().nativeName()).orElse("-");
+            String kind = invocation.map(value -> value.encoder().settingName().replace(' ', '_').toUpperCase(Locale.ROOT)).orElse("-");
+            String setting = invocation.filter(value -> value.qualitySetting().isPresent())
+                    .map(value -> Integer.toString(value.qualitySetting().orElseThrow())).orElse("-");
+            System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s bytes=%s total=%s average_bps=%s elapsed_ms=%s max_attempts=%s encoder=%s setting_kind=%s setting=%s%n",
+                    update.index() + 1, update.state(), stage, attempt, fraction, bytes, total, rate, elapsed, maximum, encoder, kind, setting);
             System.out.flush();
         }
     }

@@ -15,7 +15,6 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
-import java.util.function.LongConsumer;
 import cernunos.slimdeo.application.conversion.Av1SettingSearch.SamplingMode;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
@@ -35,7 +34,10 @@ import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFa
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
     public record Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt,
-                           Optional<ReadProgress> fingerprint) {
+                           Optional<ReadProgress> fingerprint, Optional<AttemptDetails> attemptDetails) {
+        public Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt, Optional<ReadProgress> fingerprint) {
+            this(step, fraction, attempt, fingerprint, Optional.empty());
+        }
         public Progress(ConversionStage step, OptionalDouble fraction, OptionalInt attempt) {
             this(step, fraction, attempt, Optional.empty());
         }
@@ -45,10 +47,6 @@ public final class ConvertAv1 {
         }
         static Progress stage(ConversionStage step) {
             return new Progress(step, OptionalDouble.empty(), OptionalInt.empty());
-        }
-
-        static Progress attempt(ConversionStage step, int number) {
-            return new Progress(step, OptionalDouble.empty(), OptionalInt.of(number));
         }
 
     }
@@ -172,7 +170,7 @@ public final class ConvertAv1 {
                 reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
                 var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
                 var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),
-                        treatment, mode);
+                        treatment, mode, progress);
                 result = convertAndVerify(input, output, staging, selection.index(), target, recipe, progress,
                         observer, inspected, costs);
                 costs.finish();
@@ -231,7 +229,7 @@ public final class ConvertAv1 {
                 : encoder.recipe(source, staging.directory());
         costs.begin(ConversionStage.SAMPLING);
         var mode = inspected.boundedPreflight() ? SamplingMode.BOUNDED_ANALYSIS : SamplingMode.ANALYSIS;
-        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode);
+        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode, ignored -> { });
         var sample = selection.sample();
         boolean reaches = sample.score().compareTo(target.minimumScore()) >= 0;
         var mkv = reaches ? inspected.estimateMkvSize(sample) : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
@@ -280,8 +278,8 @@ public final class ConvertAv1 {
             int crf = settings.get(index);
             Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
             int attempt = index - firstSetting + 1;
-            var encoding = Progress.attempt(ConversionStage.ENCODING, attempt);
-            reportStage(progress, costs, encoding);
+            var encoding = new AttemptProgress(attempt, settings.size() - firstSetting, progress);
+            reportStage(progress, costs, encoding.snapshot(ConversionStage.ENCODING));
             long start = System.nanoTime();
             PublicationEvidence evidence = encodeAndVerify(source, candidate, staging, crf, recipe, encoding,
                     progress, observer, start, inspected, costs);
@@ -333,24 +331,26 @@ public final class ConvertAv1 {
     }
 
     private PublicationEvidence encodeAndVerify(Path source, Path candidate, Staging staging, int crf,
-                                                 MediaRecipe recipe, Progress encoding, Consumer<Progress> progress,
+                                                 MediaRecipe recipe, AttemptProgress encoding, Consumer<Progress> progress,
                                                  Observer observer, long start, Av1Verifier.PreparedSource inspected,
                                                  StageCosts costs)
             throws IOException, InterruptedException {
         long frames = inspected.frameCount().orElse(0);
         try {
             staging.checkSourceIdentity();
-            encoder.encode(source, candidate, crf, recipe.audio(), recipe.treatment(),
-                    frames > 0 ? perFrame(encoding, frames, progress) : null);
+            encoding.during(ConversionStage.ENCODING, () -> {
+                encoder.encode(source, candidate, crf, recipe.audio(), recipe.treatment(),
+                        frames > 0 ? encoding.frames(ConversionStage.ENCODING, frames) : null);
+                return null;
+            });
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "ENCODING_ERROR", failure);
             throw failure;
         }
         try {
-            var verifying = Progress.attempt(ConversionStage.VERIFYING, encoding.attempt().orElseThrow());
-            reportStage(progress, costs, verifying);
+            reportStage(progress, costs, encoding.snapshot(ConversionStage.VERIFYING));
             staging.checkSourceIdentity();
-            var evidence = frames > 0 ? inspected.verify(candidate, perFrame(verifying, frames, progress))
+            var evidence = frames > 0 ? inspected.verify(candidate, encoding.frames(ConversionStage.VERIFYING, frames))
                     : inspected.verify(candidate);
             staging.checkSourceIdentity();
             return evidence;
@@ -373,21 +373,6 @@ public final class ConvertAv1 {
                 if (progress.fraction().isEmpty() && progress.fingerprint().isEmpty() && previous != progress.step()) {
                     previous = progress.step();
                     listener.accept(previous);
-                }
-            }
-        };
-    }
-
-    private static LongConsumer perFrame(Progress phase, long totalFrames, Consumer<Progress> listener) {
-        return new LongConsumer() {
-            private long lastReported = -1;
-
-            @Override
-            public void accept(long frames) {
-                if (frames >= 0 && frames <= totalFrames && frames > lastReported) {
-                    lastReported = frames;
-                    listener.accept(new Progress(phase.step(), OptionalDouble.of((double) frames / totalFrames),
-                            phase.attempt()));
                 }
             }
         };

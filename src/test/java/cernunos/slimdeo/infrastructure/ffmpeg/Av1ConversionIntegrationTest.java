@@ -31,6 +31,7 @@ import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.EncoderInvocation.Encoder;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.StageCost;
 import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
@@ -307,8 +308,16 @@ class Av1ConversionIntegrationTest {
         assertFalse(Files.exists(lastOutput.getParent()), "Preview must be read-only");
         var completed = new LinkedHashMap<Path, Update>();
         var collisionInjected = new AtomicBoolean();
+        var observedStages = new java.util.HashSet<ConversionStage>();
         new ConvertAv1Batch(conversion(new FfmpegAv1Encoder()), files).run(plan, 97, update -> {
             Path source = plan.entries().get(update.index()).source();
+            if (source.equals(first)) {
+                update.attemptDetails().flatMap(value -> value.invocation()).ifPresent(invocation -> {
+                    assertEquals(Encoder.SVT_AV1, invocation.encoder());
+                    assertTrue(invocation.qualitySetting().isPresent());
+                    observedStages.add(update.step().orElseThrow());
+                });
+            }
             if (source.equals(collisionSource)
                     && update.step().filter(step -> step == ConversionStage.PUBLISHING).isPresent()
                     && collisionInjected.compareAndSet(false, true)) {
@@ -323,6 +332,7 @@ class Av1ConversionIntegrationTest {
             }
         });
 
+        assertTrue(observedStages.containsAll(Set.of(ConversionStage.SAMPLING, ConversionStage.ENCODING, ConversionStage.VERIFYING)));
         assertTrue(collisionInjected.get(), "Collision must be injected exactly once despite progress snapshots");
         assertEquals(List.of(first, collisionSource, refused, last), List.copyOf(completed.keySet()));
         assertEquals(List.of(State.PUBLISHED, State.CONFLICT, State.REJECTED, State.PUBLISHED),

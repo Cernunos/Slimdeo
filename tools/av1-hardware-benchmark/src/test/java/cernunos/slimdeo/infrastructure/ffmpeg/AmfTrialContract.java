@@ -15,6 +15,8 @@ public final class AmfTrialContract {
                 "-pix_fmt", "+yuv420p", "-color_range", "tv", "-c:a", "flac", "-f", "matroska", "out.mkv");
         Path executable = Path.of("external-ffmpeg").toAbsolutePath();
         var result = AmfTrial.rewrite(original, executable, 2);
+        var invocation = NativeEncoderCommand.identify(result).orElseThrow();
+        require(invocation.encoder().nativeName().equals("av1_amf") && invocation.qualitySetting().orElseThrow() == 160);
         require(result.getFirst().equals(executable.toString()));
         require(result.contains("d3d11va=slimdeo:2"));
         require(result.contains("av1_amf") && result.contains("160") && result.contains("flac"));

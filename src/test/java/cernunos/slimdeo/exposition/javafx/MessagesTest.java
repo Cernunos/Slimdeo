@@ -24,6 +24,9 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.conversion.AnalysisBudgetExceededException;
 import cernunos.slimdeo.application.conversion.Av1Analysis;
+import cernunos.slimdeo.application.conversion.AttemptDetails;
+import cernunos.slimdeo.application.conversion.EncoderInvocation;
+import cernunos.slimdeo.application.conversion.EncoderInvocation.Encoder;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ChromaReport;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
@@ -548,6 +551,20 @@ class MessagesTest {
         assertTrue(french.phaseProgress(measured).contains("47"));
         assertTrue(new Messages(Locale.ENGLISH).phaseProgress(measured).contains("47%"));
         assertFalse(french.phaseProgress(unmeasured).contains("%"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void displaysNativeAttemptInEveryLanguage(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var invocation = new EncoderInvocation(Encoder.AMF, OptionalInt.of(160));
+        var update = new Update(0, State.RUNNING, Optional.of(ConversionStage.ENCODING), Optional.empty(),
+                Optional.empty(), OptionalDouble.empty(), OptionalInt.of(2), Optional.empty(), Optional.empty(),
+                Optional.of(new AttemptDetails(3, Optional.of(invocation))));
+        String status = messages.phaseProgress(update);
+        assertTrue(status.contains("av1_amf (Q index 160)"), status);
+        assertTrue(status.contains("/"), status);
+        assertFalse(status.contains("CRF"), status);
     }
 
     @ParameterizedTest
