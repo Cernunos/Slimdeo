@@ -24,6 +24,17 @@ TRIAL = "cernunos.slimdeo.infrastructure.ffmpeg.AmfTrial"
 DEVICE = re.compile(r"Using device ([0-9a-f]{4}):([0-9a-f]{4}) \(([^\r\n]{1,120})\)", re.I)
 
 
+def create_overlay(source, change, directory):
+    generated = directory / SOURCE
+    generated.parent.mkdir(parents=True)
+    generated.write_text(source.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    # Windows checkouts may use CRLF for both inputs. Apply canonical LF bytes.
+    patch_bytes = change.read_text(encoding="utf-8").encode("utf-8")
+    subprocess.run(["git", "apply", "--no-index", "--include=" + SOURCE.as_posix(), "-"],
+                   cwd=directory, input=patch_bytes, check=True, timeout=30)
+    return generated
+
+
 def prepare(args):
     args.java, args.javac = batches.locate_tool(args.java), batches.locate_tool(args.javac)
     suffix = ".exe" if os.name == "nt" else ""
@@ -39,12 +50,7 @@ def prepare(args):
     driver, overlay = args.work / "driver-classes", args.work / "amf-classes"
     driver.mkdir()
     overlay.mkdir()
-    generated = args.work / "amf-source" / SOURCE
-    generated.parent.mkdir(parents=True)
-    generated.write_text((ROOT / SOURCE).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
-    subprocess.run(["git", "apply", "--no-index", "--include=" + SOURCE.as_posix(), "-"],
-                   cwd=args.work / "amf-source", input=(HERE / "FfmpegAv1Encoder.patch").read_bytes(),
-                   check=True, timeout=30)
+    generated = create_overlay(ROOT / SOURCE, HERE / "FfmpegAv1Encoder.patch", args.work / "amf-source")
     batches.run_compiler(args, baseline, driver, [batches.HERE / "MeasureCrfBatch.java"])
     classes = list((HERE / "src/main/java").rglob("*.java"))
     contracts = list((HERE / "src/test/java").rglob("*.java"))
@@ -63,6 +69,13 @@ def prepare(args):
                 "proof_ffprobe": batches.first_line(ffprobe, "-version"),
                 "amf_ffmpeg": batches.first_line(args.amf_ffmpeg, "-version")}
     return classpaths, versions, ffmpeg
+
+
+def engine_identity():
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, encoding="ascii", timeout=30).strip()
+    tracked_changes = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
+                                               cwd=ROOT, timeout=30)
+    return {"revision": revision, "tracked_worktree_clean": not tracked_changes.strip()}
 
 
 def native(args, command, timeout=30):
@@ -294,6 +307,7 @@ def main():
     summary = {"schema": 1, "status": "in_progress", "host": batches.host_context(args.processors),
                "target": 95, "trials": [], "source_integrity_verified": False}
     try:
+        summary["engine"] = engine_identity()
         classpaths, summary["versions"], ffmpeg = prepare(args)
         summary["amf_q_indices"] = list(args.grid.values())
         generate(args.work / "fixtures", ffmpeg)

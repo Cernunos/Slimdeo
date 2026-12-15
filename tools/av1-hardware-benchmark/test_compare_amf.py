@@ -17,6 +17,28 @@ def native_result(text, code=0):
 ENCODERS = native_result(" V..... av1_amf AMD\n")
 
 
+class OverlayTest(unittest.TestCase):
+    def test_patch_applies_to_windows_checkout_with_crlf_inputs(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "Source.java"
+            change = root / "trial.patch"
+            source.write_bytes((amf.ROOT / amf.SOURCE).read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
+            change.write_bytes((amf.HERE / "FfmpegAv1Encoder.patch").read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
+            original = source.read_bytes()
+            generated = amf.create_overlay(source, change, root / "overlay")
+            result = generated.read_bytes()
+            self.assertIn(b"return AmfTrial.recipe(source);", result)
+            self.assertIn(b"command = AmfTrial.encodingCommand(command);", result)
+            self.assertEqual(original, source.read_bytes())
+
+
+class EngineIdentityTest(unittest.TestCase):
+    @patch.object(amf.subprocess, "check_output", side_effect=["a" * 40 + "\n", b" M private-name.py\n"])
+    def test_engine_identity_does_not_export_worktree_paths(self, output):
+        self.assertEqual({"revision": "a" * 40, "tracked_worktree_clean": False}, amf.engine_identity())
+
+
 class CapabilityTest(unittest.TestCase):
     args = SimpleNamespace(driver_version="32.0.1.2", adapter=2, expected_gpu=None)
 
