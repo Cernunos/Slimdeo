@@ -1,5 +1,19 @@
 # Comparer les recherches CRF
 
+## Comparaison chronologique
+
+Le banc chronologique compare la recherche de référence et deux ordres expérimentaux qui protègent les premiers essais. L’un des deux peut consulter les publications intégralement vérifiées d’un lot antérieur de même cible. Les états de calibration sont isolés des évaluations. La campagne produit un `summary.json` anonymisé avec les temps par étape, les verdicts, les preuves et les observations sur les conseils. [Protocole et décision](../../docs/qualification-crf-historique.md)
+
+```bash
+./mvnw -DskipTests compile
+python3 tools/crf-search-benchmark/generate_history_corpus.py /tmp/crf-chronologie
+python3 tools/crf-search-benchmark/compare_history.py /tmp/crf-historique \
+  --corpus /tmp/crf-chronologie/corpus.tsv --chronology /tmp/crf-chronologie/chronology.tsv \
+  --classes target/classes --targets 95 97 99 --repeats 3 --mixed-batch
+```
+
+Le corpus contient une cohorte `history` et une cohorte `reserve`. Le TSV de chronologie associe chaque groupe à un `capture_order`. Les rangs de la réserve sont strictement postérieurs à ceux de l’historique. Utiliser des identifiants anonymes et conserver les originaux, les manifestes et les journaux de calibration localement. Le résumé ne porte que les groupes anonymes, les métriques et les motifs. Pour exercer une date de coupure qui exclut davantage de mesures de calibration, utiliser `--cutoff-lag-seconds` sur une campagne distincte.
+
 ## Conversions de bout en bout
 
 Le banc de lots exécute la planification, la conversion, la publication et le rapport de Slimdeo. Il compare deux recherches à cible, recette et source identiques. Chaque mesure utilise un nouveau lot et une nouvelle destination. L’ordre peut changer entre répétitions pour équilibrer les effets de cache. La recherche adaptative est compilée uniquement dans le répertoire du banc. [Protocole et décision](../../docs/qualification-recherche-crf-bout-en-bout.md)

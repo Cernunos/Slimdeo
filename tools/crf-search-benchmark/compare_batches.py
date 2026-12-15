@@ -273,7 +273,7 @@ def first_line(executable, flag):
     return result.stdout.splitlines()[0]
 
 
-def prepare(args):
+def prepare(args, variant="adaptive", patch=None):
     args.java = locate_tool(args.java)
     args.javac = locate_tool(args.javac)
     suffix = ".exe" if os.name == "nt" else ""
@@ -286,12 +286,14 @@ def prepare(args):
     if not baseline.is_dir():
         raise BenchError("Compile the application before comparing searches")
     tools = args.work / "driver-classes"
-    adaptive = args.work / "adaptive-classes"
+    experimental_classes = args.work / f"{variant}-classes"
     tools.mkdir()
-    adaptive.mkdir()
-    experimental = HERE / "adaptive"
-    compiled_source = subprocess.run([sys.executable, experimental / "prepare.py", "--output",
-                                      args.work / "adaptive-source"], cwd=ROOT, timeout=60, encoding="utf-8",
+    experimental_classes.mkdir()
+    experimental = HERE / variant
+    preparation = [sys.executable, HERE / "adaptive/prepare.py", "--output", args.work / f"{variant}-source"]
+    if patch is not None:
+        preparation.extend(("--patch", patch))
+    compiled_source = subprocess.run(preparation, cwd=ROOT, timeout=60, encoding="utf-8",
                                      stdout=subprocess.PIPE, check=True).stdout.strip()
     generated = Path(compiled_source).resolve()
     if not generated.is_relative_to(args.work) or not generated.is_file():
@@ -300,9 +302,9 @@ def prepare(args):
     overlays = sorted((experimental / "src/main/java").rglob("*.java"))
     if not overlays:
         raise BenchError("The experimental search sources are missing")
-    run_compiler(args, baseline, adaptive, [generated, *overlays])
+    run_compiler(args, baseline, experimental_classes, [generated, *overlays])
     classpaths = {"baseline": os.pathsep.join(map(str, (tools, baseline))),
-                  "adaptive": os.pathsep.join(map(str, (tools, adaptive, baseline)))}
+                  variant: os.pathsep.join(map(str, (tools, experimental_classes, baseline)))}
     versions = {"java": first_line(args.java, "--version"), "ffmpeg": first_line(ffmpeg, "-version"),
                 "ffprobe": first_line(ffprobe, "-version")}
     return classpaths, versions
@@ -325,10 +327,10 @@ def stop_process_tree(process):
     process.wait(timeout=15)
 
 
-def run_condition(args, classpath, parent, manifest, cases, target, condition):
+def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None):
     work = parent / condition
     command = [args.java, "-XX:-UsePerfData", f"-XX:ActiveProcessorCount={args.processors}",
-               f"-Dslimdeo.media.dir={args.media}", "-cp", classpath, DRIVER, work, str(target), manifest]
+               f"-Dslimdeo.media.dir={args.media}", *java_options, "-cp", classpath, DRIVER, work, str(target), manifest]
     with (parent / f"{condition}.log").open("wb") as log:
         start = time.perf_counter_ns()
         with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
@@ -348,7 +350,7 @@ def run_condition(args, classpath, parent, manifest, cases, target, condition):
         batch, results = parse_run(work, cases, target)
     except (OSError, KeyError, TypeError, ValueError, BenchError):
         return {"status": "invalid_metrics", "process_ms": process_ms}
-    if not args.keep_work:
+    if not (args.keep_work if keep_work is None else keep_work):
         shutil.rmtree(work)
         (parent / f"{condition}.log").unlink()
     return {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
@@ -382,11 +384,15 @@ def run_campaign(args, cases, classpaths, summary):
             save_summary(args.work, summary)
 
 
-def save_summary(work, summary):
-    summary["aggregates"] = cohort_aggregates(summary["pairs"])
+def write_summary(work, summary):
     temporary = work / "summary.tmp.json"
     temporary.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     temporary.replace(work / "summary.json")
+
+
+def save_summary(work, summary):
+    summary["aggregates"] = cohort_aggregates(summary["pairs"])
+    write_summary(work, summary)
 
 
 def positive_integer(raw):
@@ -399,8 +405,7 @@ def positive_integer(raw):
     return value
 
 
-def arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_common_arguments(parser, default_repeats=2):
     parser.add_argument("work", type=Path, help="new directory for the experiment and its anonymized summary")
     parser.add_argument("--corpus", type=Path, required=True, help="private TSV manifest")
     parser.add_argument("--classes", type=Path, default=ROOT / "target/classes")
@@ -408,18 +413,27 @@ def arguments():
     parser.add_argument("--java", default="java")
     parser.add_argument("--javac", default="javac")
     parser.add_argument("--targets", type=int, nargs="+", choices=TARGETS, default=TARGETS)
-    parser.add_argument("--repeats", type=positive_integer, default=2)
+    parser.add_argument("--repeats", type=positive_integer, default=default_repeats)
     parser.add_argument("--processors", type=positive_integer, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--timeout-seconds", type=positive_integer, default=1800)
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profiles", nargs="+")
-    parser.add_argument("--cohorts", nargs="+")
-    parser.add_argument("--mixed-batch", action="store_true", help="also measure all selected sources in a single batch")
     parser.add_argument("--keep-work", action="store_true", help="retain successful arms and private native logs locally")
+
+
+def parse_arguments(parser):
     args = parser.parse_args()
     args.targets = list(dict.fromkeys(args.targets))
     args.work = args.work.resolve()
     return args
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_common_arguments(parser)
+    parser.add_argument("--cohorts", nargs="+")
+    parser.add_argument("--mixed-batch", action="store_true", help="also measure all selected sources in a single batch")
+    return parse_arguments(parser)
 
 
 def host_context(processors):

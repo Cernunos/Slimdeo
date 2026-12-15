@@ -1,0 +1,56 @@
+--- a/src/main/java/cernunos/slimdeo/application/conversion/Av1SettingSearch.java
++++ b/src/main/java/cernunos/slimdeo/application/conversion/Av1SettingSearch.java
+@@ -5,12 +5,14 @@
+ import java.io.IOException;
+ import java.nio.file.Path;
+ import java.time.Duration;
++import java.util.HashMap;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.OptionalLong;
+ import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
+ import cernunos.slimdeo.application.conversion.ConvertAv1.Observer;
+ import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
++import cernunos.slimdeo.domain.conversion.ProtectedCrfSearch;
+ import cernunos.slimdeo.domain.conversion.VideoTreatment;
+ import cernunos.slimdeo.domain.quality.PublicationDecision;
+ import cernunos.slimdeo.domain.quality.QualityTarget;
+@@ -29,8 +31,11 @@
+             throws IOException, InterruptedException {
+         long firstStarted = System.nanoTime();
+         var settings = recipe.crfSettings();
++        var guarded = mode.analysis() ? null : new ProtectedCrfSearch(settings.size());
++        var measured = new HashMap<Integer, Av1Encoder.Sample>();
+         try (var prepared = prepareSamples(source, duration, staging, observer, firstStarted, recipe, treatment, mode)) {
+-            for (int index = 0; index < settings.size(); index++) {
++            for (int probe = 0; probe < settings.size(); probe++) {
++                int index = guarded == null ? probe : guarded.trial();
+                 if (Thread.interrupted()) {
+                     throw new InterruptedException("Conversion cancelled");
+                 }
+@@ -50,9 +55,23 @@
+                         passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
+                         Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
+                         Map.of(), recipe.id()));
+-                if (passes || index == settings.size() - 1) {
+-                    return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
++                if (guarded != null) {
++                    measured.put(index, sample);
++                    guarded.observe(passes);
++                    if (guarded.acceptsAdvice() && HistoryHintReceipt.requested()) {
++                        var hint = HistoryHints.advise(source, staging.sourceSha256(), target, recipe, treatment, sample.measurement());
++                        boolean used = hint.crf().isPresent() && guarded.suggest(settings.indexOf(hint.crf().getAsInt()));
++                        HistoryHintReceipt.append(hint, used);
++                    }
++                    if (guarded.hasTrial()) {
++                        continue;
++                    }
++                    index = guarded.selection();
++                    sample = measured.get(index);
++                } else if (!passes && index != settings.size() - 1) {
++                    continue;
+                 }
++                return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
+             }
+             throw new IllegalStateException("The CRF search must contain at least one setting");
+         }
