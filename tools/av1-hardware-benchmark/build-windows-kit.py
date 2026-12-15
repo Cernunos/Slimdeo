@@ -23,7 +23,7 @@ def bundle(work, destination):
     for name in ("driver-classes", "amf-classes"):
         shutil.copytree(work / name, destination / name)
     shutil.copytree(amf.ROOT / "target/classes", destination / "classes")
-    for directory, files in ((amf.HERE, ("compare_amf.py", "generate_corpus.py", "run-windows.ps1")),
+    for directory, files in ((amf.HERE, ("compare_amf.py", "generate_corpus.py", "run-windows.ps1", "launcher-checkpoint.ps1")),
                              (amf.batches.HERE, ("compare_batches.py", "compare_history.py", "source_availability.py"))):
         target = destination / directory.relative_to(amf.ROOT)
         target.mkdir(parents=True)

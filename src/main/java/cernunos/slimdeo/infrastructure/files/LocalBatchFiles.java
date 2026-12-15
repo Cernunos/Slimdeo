@@ -251,7 +251,7 @@ public final class LocalBatchFiles implements BatchFiles {
         if (sourceIdentity(path).filter(observed::equals).isEmpty()) {
             return Optional.empty();
         }
-        var fingerprint = fingerprintUnchanged(path, observed);
+        var fingerprint = fingerprintUnchanged(path, observed, ignored -> { });
         checkInterrupted();
         requireDirectDirectory(parent);
         return directory.equals(DirectoryIdentity.read(parent)) ? fingerprint : Optional.empty();
@@ -273,7 +273,7 @@ public final class LocalBatchFiles implements BatchFiles {
 
     @Override
     public PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256,
-                                                        long expectedBytes) throws InterruptedException {
+                                                        long expectedBytes, Consumer<ReadProgress> read) throws InterruptedException {
         checkInterrupted();
         Path approvedRoot = absolutePath(root);
         Path output = absolutePath(destination);
@@ -283,7 +283,7 @@ public final class LocalBatchFiles implements BatchFiles {
                 return PublishedOutputStatus.MISSING;
             }
             var before = DirectoryIdentity.read(parent);
-            var observed = inspectPublishedFile(output, expectedSha256, expectedBytes);
+            var observed = inspectPublishedFile(output, expectedSha256, expectedBytes, read);
             checkInterrupted();
             // The verification is only meaningful at the approved path on the same directory.
             if (parent.equals(existingOutputParent(approvedRoot, output))
@@ -316,8 +316,8 @@ public final class LocalBatchFiles implements BatchFiles {
         }
     }
 
-    private PublishedOutputStatus inspectPublishedFile(Path output, String expectedSha256, long expectedBytes)
-            throws IOException, InterruptedException {
+    private PublishedOutputStatus inspectPublishedFile(Path output, String expectedSha256, long expectedBytes,
+                                                       Consumer<ReadProgress> read) throws IOException, InterruptedException {
         BasicFileAttributes info;
         try {
             info = attributes(output);
@@ -331,14 +331,14 @@ public final class LocalBatchFiles implements BatchFiles {
         if (!LocalPaths.resolvesDirectly(output, before.canonicalPath())) {
             return PublishedOutputStatus.REPLACED;
         }
-        return fingerprintUnchanged(output, before)
+        return fingerprintUnchanged(output, before, read)
                 .map(actual -> expectedSha256.equals(actual) ? PublishedOutputStatus.MATCHES : PublishedOutputStatus.REPLACED)
                 .orElse(PublishedOutputStatus.UNAVAILABLE);
     }
 
-    private Optional<String> fingerprintUnchanged(Path path, FileIdentity before)
+    private Optional<String> fingerprintUnchanged(Path path, FileIdentity before, Consumer<ReadProgress> read)
             throws IOException, InterruptedException {
-        String fingerprint = sha256(path);
+        String fingerprint = sha256(path, read);
         return sourceIdentity(path).filter(before::equals).map(ignored -> fingerprint);
     }
 

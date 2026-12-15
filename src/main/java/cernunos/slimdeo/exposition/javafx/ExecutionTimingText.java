@@ -12,12 +12,21 @@ final class ExecutionTimingText {
     private ExecutionTimingText() { }
 
     static String describe(Messages messages, String phase, Optional<ExecutionTiming> observation) {
+        return describe(messages, phase, observation, true);
+    }
+
+    static String describePreparation(Messages messages, String phase, Optional<ExecutionTiming> observation) {
+        return describe(messages, phase, observation, false);
+    }
+
+    private static String describe(Messages messages, String phase, Optional<ExecutionTiming> observation, boolean row) {
         if (observation.isEmpty()) {
             return phase;
         }
         var timing = observation.orElseThrow();
-        String times = messages.format("batch.progress.timing", clock(timing.stageElapsed()),
-                clock(timing.rowElapsed()), clock(timing.batchElapsed()));
+        String times = row ? messages.format("batch.progress.timing", clock(timing.stageElapsed()),
+                clock(timing.rowElapsed()), clock(timing.batchElapsed()))
+                : messages.format("batch.progress.preparationTiming", clock(timing.stageElapsed()), clock(timing.batchElapsed()));
         String activity = switch (timing.activity()) {
             case MEASURED -> messages.text("batch.progress.recentMeasurement");
             case UNMEASURED -> messages.text("batch.progress.unmeasured");

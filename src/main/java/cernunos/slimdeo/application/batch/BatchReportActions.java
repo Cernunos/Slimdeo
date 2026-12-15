@@ -3,6 +3,8 @@
 package cernunos.slimdeo.application.batch;
 
 import java.io.IOException;
+import java.util.function.Consumer;
+import cernunos.slimdeo.application.files.ReadProgress;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -122,18 +124,27 @@ final class BatchReportActions {
     }
 
     FileIdentity retrySource(Row row) throws IOException, InterruptedException {
+        return retrySource(row, ignored -> { });
+    }
+
+    FileIdentity retrySource(Row row, Consumer<ReadProgress> read) throws IOException, InterruptedException {
         if (row.state().phase() == Phase.PUBLISHED || row.state().phase() == Phase.PREPARED) {
-            var status = inspectOutput(row);
+            var status = inspectOutput(row, read);
             if (status == PublishedOutputStatus.MATCHES || status == PublishedOutputStatus.UNAVAILABLE) {
                 throw new BatchActionException(Reason.RETRY_INELIGIBLE);
             }
         }
-        return verifiedSource(row);
+        return verifiedSource(row, read);
     }
 
     PublishedOutputStatus inspectOutput(Row row) throws InterruptedException {
+        return inspectOutput(row, ignored -> { });
+    }
+
+    PublishedOutputStatus inspectOutput(Row row, Consumer<ReadProgress> read) throws InterruptedException {
         return files.inspectPublishedOutput(row.entry().outputRoot().orElseThrow(), row.entry().destination().orElseThrow(),
-                row.state().outputSha256().orElseThrow(), row.state().result().orElseThrow().candidateBytes());
+                row.state().outputSha256().orElseThrow(), row.state().result().orElseThrow().candidateBytes(),
+                value -> read.accept(value.withPurpose(ReadProgress.Purpose.OUTPUT)));
     }
 
     PassagePreview.Comparison compare(StoredBatch batch, Row row, PassagePreview preview,
@@ -165,6 +176,10 @@ final class BatchReportActions {
     }
 
     FileIdentity verifiedSource(Row row) throws IOException, InterruptedException {
+        return verifiedSource(row, ignored -> { });
+    }
+
+    private FileIdentity verifiedSource(Row row, Consumer<ReadProgress> read) throws IOException, InterruptedException {
         var path = row.entry().source();
         var observed = sourceIdentity(path);
         var recorded = row.entry().sourceIdentity();
@@ -176,9 +191,9 @@ final class BatchReportActions {
         if (proof.isPresent()) {
             String fingerprint;
             try {
-                fingerprint = files.sha256(observed.canonicalPath());
+                fingerprint = files.sha256(observed.canonicalPath(), read);
             } catch (IOException | SecurityException unavailable) {
-                throw new BatchActionException(Reason.SOURCE_UNAVAILABLE, unavailable);
+                throw unavailableSource(unavailable);
             }
             if (!proof.orElseThrow().equals(fingerprint) || !observed.equals(sourceIdentity(path))) {
                 throw new BatchActionException(Reason.SOURCE_CHANGED);
@@ -192,9 +207,16 @@ final class BatchReportActions {
         try {
             observed = files.sourceIdentity(path);
         } catch (IOException | SecurityException unavailable) {
-            throw new BatchActionException(Reason.SOURCE_UNAVAILABLE, unavailable);
+            throw unavailableSource(unavailable);
         }
         return observed.orElseThrow(() -> new BatchActionException(Reason.SOURCE_UNAVAILABLE));
+    }
+
+    private static BatchActionException unavailableSource(Exception cause) {
+        var reason = cause instanceof ConversionPreflightException preflight
+                && preflight.reason() == ConversionPreflightException.Reason.SOURCE_DOWNLOAD_REQUIRED
+                ? Reason.SOURCE_DOWNLOAD_REQUIRED : Reason.SOURCE_UNAVAILABLE;
+        return new BatchActionException(reason, cause);
     }
 
     private FileIdentity previewIdentity(Path path) throws ConversionPreflightException {

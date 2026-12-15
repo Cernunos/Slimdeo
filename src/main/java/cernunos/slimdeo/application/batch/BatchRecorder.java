@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
@@ -20,6 +21,7 @@ import cernunos.slimdeo.application.conversion.EncodingAttempt;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.history.StoredAttempt;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
 import cernunos.slimdeo.application.inspection.VideoInfo;
@@ -93,8 +95,9 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
 
             @Override
             public void beforePublication(ConversionWorkspace.Staging stage, Path candidate,
-                                          Av1ConversionResult verifiedResult) throws IOException, InterruptedException {
-                String fingerprint = files.sha256(candidate);
+                                          Av1ConversionResult verifiedResult, Consumer<ReadProgress> read)
+                    throws IOException, InterruptedException {
+                String fingerprint = files.sha256(candidate, read);
                 var row = rows.get(index);
                 update(index, new StoredRow(Phase.PREPARED, Optional.of(verifiedResult), row.sourceSha256(),
                         Optional.of(fingerprint), Optional.empty()).withMediaDiagnostic(row.mediaDiagnostic()));

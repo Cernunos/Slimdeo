@@ -50,17 +50,18 @@ jobs:
       - name: Test capability and routing contracts
         run: python -m unittest discover -s tools/av1-hardware-benchmark -p 'test_*.py'
 
-      - name: Check Windows runner script syntax
+      - name: Test Windows PowerShell 5.1 launcher checkpoints
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: powershell
         run: |
           $tokens = $null
           $errors = $null
-          foreach ($script in @('run-windows.ps1', 'start-qualification.ps1')) {
+          foreach ($script in @('run-windows.ps1', 'start-qualification.ps1', 'launcher-checkpoint.ps1', 'test-launcher-checkpoint.ps1')) {
             [void][System.Management.Automation.Language.Parser]::ParseFile(
               (Resolve-Path "tools/av1-hardware-benchmark/$script"), [ref]$tokens, [ref]$errors)
             if ($errors.Count -ne 0) { throw ($errors | Out-String) }
           }
+          & tools/av1-hardware-benchmark/test-launcher-checkpoint.ps1
 
       - name: Measure native CPU reference and unavailable hardware fallback
         id: measure

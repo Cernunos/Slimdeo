@@ -316,7 +316,7 @@ final class Messages {
 
     String batchActionError(Throwable error) {
         if (error instanceof BatchActionException failure) {
-            return text("batch.action.error." + failure.reason().name());
+            return text((failure.reason() == BatchActionException.Reason.SOURCE_DOWNLOAD_REQUIRED ? "preflight." : "batch.action.error.") + failure.reason().name());
         }
         return error instanceof BatchStoreException ? queueError(error) : text("batch.action.error.unexpected");
     }

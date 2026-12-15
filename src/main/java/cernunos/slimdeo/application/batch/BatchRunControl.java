@@ -19,10 +19,16 @@ public final class BatchRunControl {
     private final AtomicBoolean finishRequested = new AtomicBoolean();
     private final ConcurrentLinkedQueue<MoveRequest> moves = new ConcurrentLinkedQueue<>();
     private final Consumer<List<Integer>> showOrder;
+    private final Consumer<RunPreparation> showPreparation;
     private volatile ExecutionMonitor monitor;
 
     public BatchRunControl(Consumer<List<Integer>> showOrder) {
+        this(showOrder, ignored -> { });
+    }
+
+    public BatchRunControl(Consumer<List<Integer>> showOrder, Consumer<RunPreparation> showPreparation) {
         this.showOrder = Objects.requireNonNull(showOrder);
+        this.showPreparation = Objects.requireNonNull(showPreparation);
     }
 
     /** Let the row in progress complete and leave the rest of the batch resumable. */
@@ -62,6 +68,10 @@ public final class BatchRunControl {
             requests.add(move);
         }
         return requests;
+    }
+
+    void showPreparation(RunPreparation preparation) {
+        showPreparation.accept(preparation);
     }
 
     void showOrder(List<Integer> order) {

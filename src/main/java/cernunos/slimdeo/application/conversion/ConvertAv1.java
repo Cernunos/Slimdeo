@@ -64,6 +64,11 @@ public final class ConvertAv1 {
         default void beforePublication(Staging staging, Path candidate, Av1ConversionResult verifiedResult)
                 throws IOException, InterruptedException {
         }
+
+        default void beforePublication(Staging staging, Path candidate, Av1ConversionResult verifiedResult,
+                                       Consumer<ReadProgress> read) throws IOException, InterruptedException {
+            beforePublication(staging, candidate, verifiedResult);
+        }
     }
 
     private static final Observer NO_OBSERVER = new Observer() { };
@@ -299,7 +304,9 @@ public final class ConvertAv1 {
                     evidence.outputAudioCodec(), List.of(), chroma);
             if (eligible) {
                 reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
-                observer.beforePublication(staging, candidate, result.withCosts(costs.completed()));
+                observer.beforePublication(staging, candidate, result.withCosts(costs.completed()),
+                        read -> progress.accept(Progress.fingerprint(ConversionStage.PUBLISHING,
+                                OptionalInt.of(attempt), read.withPurpose(ReadProgress.Purpose.CANDIDATE))));
             }
             recheckMeasuredSource(staging, recipe, evidence, eligible, attempt, progress);
             observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),

@@ -7,9 +7,20 @@ import java.util.Objects;
 import java.util.OptionalDouble;
 
 /** Logical bytes consumed by one fingerprint pass, not physical disk or network traffic. */
-public record ReadProgress(long bytesRead, long expectedBytes, Duration elapsed) {
+public record ReadProgress(long bytesRead, long expectedBytes, Duration elapsed, Purpose purpose) {
+    public enum Purpose { SOURCE, CANDIDATE, OUTPUT }
+
+    public ReadProgress(long bytesRead, long expectedBytes, Duration elapsed) {
+        this(bytesRead, expectedBytes, elapsed, Purpose.SOURCE);
+    }
+
+    public ReadProgress withPurpose(Purpose measuredPurpose) {
+        return new ReadProgress(bytesRead, expectedBytes, elapsed, measuredPurpose);
+    }
+
     public ReadProgress {
         Objects.requireNonNull(elapsed);
+        Objects.requireNonNull(purpose);
         if (bytesRead < 0 || expectedBytes < 0 || elapsed.isNegative()) {
             throw new IllegalArgumentException("Negative read measurement");
         }

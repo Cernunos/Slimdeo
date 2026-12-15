@@ -4,6 +4,8 @@ package cernunos.slimdeo.application.batch;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import cernunos.slimdeo.application.files.ReadProgress;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
@@ -19,10 +21,12 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
     private static final long HEARTBEAT = Duration.ofSeconds(2).toNanos();
     private static final long INACTIVITY = Duration.ofSeconds(10).toNanos();
     private final Consumer<Update> sink;
+    private final Consumer<RunPreparation> preparationSink;
     private final LongSupplier clock;
     private final long batchStart;
     private final ProgressEstimate estimate = new ProgressEstimate();
     private Update latest;
+    private RunPreparation preparation;
     private long rowStart;
     private long stageStart;
     private long lastChange;
@@ -35,7 +39,12 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
     }
 
     ExecutionMonitor(Consumer<Update> sink, LongSupplier clock) {
+        this(sink, ignored -> { }, clock);
+    }
+
+    ExecutionMonitor(Consumer<Update> sink, Consumer<RunPreparation> preparationSink, LongSupplier clock) {
         this.sink = sink;
+        this.preparationSink = preparationSink;
         this.clock = clock;
         batchStart = clock.getAsLong();
     }
@@ -45,6 +54,7 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         if (closed) {
             return;
         }
+        preparation = null;
         long now = clock.getAsLong();
         if (update.state() != State.RUNNING) {
             terminal(update, now);
@@ -63,16 +73,44 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         if (newStage) {
             stageStart = now;
         }
-        if (newStage || changedOperation(latest, update)) {
+        observeMeasurement(newStage || changedOperation(latest, update), update.progress(),
+                newStage ? OptionalDouble.empty() : latest.progress(), bytes(update.fingerprint()),
+                newStage ? 0 : bytes(latest.fingerprint()), now);
+        latest = update;
+    }
+
+    synchronized void prepare(RunPreparation update) {
+        if (closed) {
+            return;
+        }
+        long now = clock.getAsLong();
+        boolean newStage = preparation == null || preparation.phase() != update.phase();
+        if (newStage) {
+            stageStart = now;
+        }
+        observeMeasurement(newStage || changedRead(preparation.read(), update.read()), update.fraction(),
+                newStage ? OptionalDouble.empty() : preparation.fraction(), bytes(update.read()),
+                newStage ? 0 : bytes(preparation.read()), now);
+        preparation = update;
+        deliverPreparation(now, false);
+    }
+
+    synchronized void prepared() {
+        preparation = null;
+        estimate.reset();
+    }
+
+    private void observeMeasurement(boolean reset, OptionalDouble fraction, OptionalDouble before,
+                                    long bytes, long previousBytes, long now) {
+        if (reset) {
             estimate.reset();
-            measured = update.progress().orElse(0) > 0 || bytes(update) > 0;
+            measured = fraction.orElse(0) > 0 || bytes > 0;
             lastChange = now;
-        } else if (update.progress().orElse(-1) > latest.progress().orElse(-1) || bytes(update) > bytes(latest)) {
+        } else if (fraction.orElse(-1) > before.orElse(-1) || bytes > previousBytes) {
             measured = true;
             lastChange = now;
         }
-        estimate.observe(update.progress(), now);
-        latest = update;
+        estimate.observe(fraction, now);
     }
 
     private static boolean changedOperation(Update before, Update after) {
@@ -80,20 +118,20 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
                 || !before.attemptDetails().equals(after.attemptDetails())
                 || before.progress().isPresent() != after.progress().isPresent()
                 || after.progress().orElse(-1) < before.progress().orElse(-1)
-                || changedRead(before, after);
+                || changedRead(before.fingerprint(), after.fingerprint());
     }
 
-    private static long bytes(Update update) {
-        return update.fingerprint().map(value -> value.bytesRead()).orElse(0L);
+    private static long bytes(Optional<ReadProgress> read) {
+        return read.map(ReadProgress::bytesRead).orElse(0L);
     }
 
-    private static boolean changedRead(Update before, Update after) {
-        if (before.fingerprint().isPresent() != after.fingerprint().isPresent()) {
+    private static boolean changedRead(Optional<ReadProgress> before, Optional<ReadProgress> after) {
+        if (before.isPresent() != after.isPresent()) {
             return true;
         }
-        return before.fingerprint().flatMap(old -> after.fingerprint().map(next ->
-                old.expectedBytes() != next.expectedBytes() || next.elapsed().compareTo(old.elapsed()) < 0
-                        || next.bytesRead() < old.bytesRead())).orElse(false);
+        return before.flatMap(old -> after.map(next ->
+                old.purpose() != next.purpose() || old.expectedBytes() != next.expectedBytes()
+                        || next.elapsed().compareTo(old.elapsed()) < 0 || next.bytesRead() < old.bytesRead())).orElse(false);
     }
 
     private void terminal(Update update, long now) {
@@ -108,8 +146,13 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
 
     public synchronized void heartbeat() {
         long now = clock.getAsLong();
-        if (!closed && latest != null && now - lastDelivery >= HEARTBEAT) {
+        if (closed || now - lastDelivery < HEARTBEAT) {
+            return;
+        }
+        if (latest != null) {
             deliver(latest, now, true, activity(now));
+        } else if (preparation != null) {
+            deliverPreparation(now, true);
         }
     }
 
@@ -121,16 +164,25 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
     }
 
     private void deliver(Update update, long now, boolean heartbeat, Activity activity) {
+        sink.accept(update.withTiming(timing(now, heartbeat, activity, true)));
+    }
+
+    private void deliverPreparation(long now, boolean heartbeat) {
+        preparationSink.accept(preparation.withTiming(timing(now, heartbeat, activity(now), false)));
+    }
+
+    private ExecutionTiming timing(long now, boolean heartbeat, Activity activity, boolean row) {
         var eta = activity == Activity.MEASURED ? estimate.current(now) : Optional.<Duration>empty();
-        var timing = new ExecutionTiming(Duration.ofNanos(now - batchStart), Duration.ofNanos(now - rowStart),
-                Duration.ofNanos(now - stageStart), Duration.ofNanos(now - lastChange), activity, eta, heartbeat);
         lastDelivery = now;
-        sink.accept(update.withTiming(timing));
+        return new ExecutionTiming(Duration.ofNanos(now - batchStart),
+                row ? Duration.ofNanos(now - rowStart) : Duration.ZERO,
+                Duration.ofNanos(now - stageStart), Duration.ofNanos(now - lastChange), activity, eta, heartbeat);
     }
 
     @Override
     public synchronized void close() {
         closed = true;
         latest = null;
+        preparation = null;
     }
 }

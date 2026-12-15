@@ -9,7 +9,12 @@ final class FingerprintText {
     private FingerprintText() { }
 
     static String describe(Messages messages, ReadProgress read) {
-        String label = messages.format("batch.progress.fingerprint", messages.fileSize(read.bytesRead()),
+        String key = switch (read.purpose()) {
+            case SOURCE -> "batch.progress.fingerprint";
+            case CANDIDATE -> "batch.progress.candidateFingerprint";
+            case OUTPUT -> "batch.progress.outputFingerprint";
+        };
+        String label = messages.format(key, messages.fileSize(read.bytesRead()),
                 messages.fileSize(read.expectedBytes()), messages.formatDuration(read.elapsed()));
         var speed = read.bytesPerSecond();
         return speed.isPresent() ? messages.format("batch.progress.readRate", label,

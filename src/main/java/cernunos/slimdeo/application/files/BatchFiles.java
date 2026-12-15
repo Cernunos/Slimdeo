@@ -97,8 +97,13 @@ public interface BatchFiles {
     OutputStatus inspectOutput(Path root, Path destination) throws IOException;
 
     /** Rechecks an approved destination against the verified content recorded for the row. */
-    PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256, long expectedBytes)
-            throws InterruptedException;
+    default PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256, long expectedBytes)
+            throws InterruptedException {
+        return inspectPublishedOutput(root, destination, expectedSha256, expectedBytes, ignored -> { });
+    }
+
+    PublishedOutputStatus inspectPublishedOutput(Path root, Path destination, String expectedSha256,
+                                                 long expectedBytes, Consumer<ReadProgress> read) throws InterruptedException;
 
     /** Validates the approved path again and creates missing directories below its root. */
     void prepareOutput(Path root, Path destination) throws IOException, InterruptedException;

@@ -290,6 +290,9 @@ def candidate(args, classpaths, parent, cases, status, *, exercise_session_loss=
     fallback_cases = [case for case in cases if case.id in fallback_reasons]
     fallback = None
     if safe and fallback_cases:
+        checkpoint = getattr(args, "checkpoint", None)
+        if checkpoint is not None:
+            checkpoint.cpu_fallback(fallback_reasons[case.id] for case in fallback_cases)
         fallback = arm(args, classpaths, parent / "software", fallback_cases, "cpu")
         safe = fallback["status"] == "complete"
         accepted.extend(fallback.get("rows", []))
