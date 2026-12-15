@@ -3,7 +3,7 @@
 
 import unittest
 
-from compare_batches import compare_pair, measurement_summary, pair_order, scenarios
+from compare_batches import BenchError, REASON_LABEL, compare_pair, label, measurement_summary, pair_order, scenarios
 
 
 def published(output_bytes=50, frames=30):
@@ -18,6 +18,11 @@ def complete(row, milliseconds):
 
 
 class CompareBatchesTest(unittest.TestCase):
+    def test_reads_structured_failure_codes_without_accepting_paths(self):
+        self.assertEqual("FAILURE:SAMPLING:PROCESSING", label("FAILURE:SAMPLING:PROCESSING", REASON_LABEL))
+        with self.assertRaises(BenchError):
+            label(r"C:\Users\private.mp4", REASON_LABEL)
+
     def test_orders_reverse_between_repeats_and_scenarios(self):
         baseline_first = ("baseline", "adaptive")
         for scenario, repeat in ((0, 0), (1, 1), (2, 0), (3, 5)):

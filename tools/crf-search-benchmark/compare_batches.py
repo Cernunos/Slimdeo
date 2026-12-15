@@ -29,6 +29,7 @@ TARGETS = (95, 97, 99)
 STRATEGIES = ("baseline", "adaptive")
 MANIFEST_COLUMNS = ("id", "group", "path", "profile", "cohort")
 LABEL = re.compile(r"[A-Za-z0-9._-]{1,120}\Z")
+REASON_LABEL = re.compile(r"(?=.{1,120}\Z)[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)*\Z")
 MANIFEST_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 ROW_INTEGERS = ("source_bytes", "candidate_bytes", "published_bytes", "crf",
                 "peak_temporary_bytes", "chroma_frames")
@@ -132,7 +133,7 @@ def parse_attempts(path, case_count):
                 "scope": label(raw["scope"]),
                 "crf": int(raw["crf"]),
                 "outcome": label(raw["outcome"]),
-                "reason": label(raw["outcome_code"]) if raw["outcome_code"] else None,
+                "reason": label(raw["outcome_code"], REASON_LABEL) if raw["outcome_code"] else None,
                 "elapsed_ms": optional_number(raw, "elapsed_ms"),
                 "vmaf": optional_number(raw, "vmaf_score"),
                 "coverage": label(raw["vmaf_coverage"]) if raw["vmaf_coverage"] else None,
@@ -156,7 +157,8 @@ def parse_run(work, cases, target):
         labels = case.public_labels()
         if any(expected != raw[key] for key, expected in labels.items()):
             raise BenchError("The driver returned metrics in a different order")
-        result = {**labels, "state": label(raw["state"]), "reason": label(raw["reason"]) if raw["reason"] else None}
+        result = {**labels, "state": label(raw["state"]),
+                  "reason": label(raw["reason"], REASON_LABEL) if raw["reason"] else None}
         result.update({key: optional_number(raw, key, int) for key in ROW_INTEGERS})
         result.update({key: optional_number(raw, key) for key in ROW_NUMBERS})
         result["original_unchanged"] = raw["original_unchanged"] == "true"
@@ -327,7 +329,7 @@ def stop_process_tree(process):
     process.wait(timeout=15)
 
 
-def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None):
+def run_condition(args, classpath, parent, manifest, cases, target, condition, *, java_options=(), keep_work=None, include_diagnostic=False):
     work = parent / condition
     command = [args.java, "-XX:-UsePerfData", f"-XX:ActiveProcessorCount={args.processors}",
                f"-Dslimdeo.media.dir={args.media}", *java_options, "-cp", classpath, DRIVER, work, str(target), manifest]
@@ -348,12 +350,19 @@ def run_condition(args, classpath, parent, manifest, cases, target, condition, *
         return {"status": "driver_exit", "returncode": code, "process_ms": process_ms}
     try:
         batch, results = parse_run(work, cases, target)
+        diagnostic = json.loads((work / "report.json").read_text(encoding="utf-8")) if include_diagnostic else None
+        if diagnostic is not None and (diagnostic.get("format") != "slimdeo-batch-diagnostic"
+                                       or diagnostic.get("row_count") != len(cases)):
+            raise BenchError("Diagnostic report does not match the batch")
     except (OSError, KeyError, TypeError, ValueError, BenchError):
         return {"status": "invalid_metrics", "process_ms": process_ms}
     if not (args.keep_work if keep_work is None else keep_work):
         shutil.rmtree(work)
         (parent / f"{condition}.log").unlink()
-    return {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
+    receipt = {"status": "complete", "process_ms": process_ms, "batch": batch, "rows": results}
+    if diagnostic is not None:
+        receipt["diagnostic"] = diagnostic
+    return receipt
 
 
 def scenarios(cases, targets, mixed_batch):
