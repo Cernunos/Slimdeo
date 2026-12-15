@@ -29,6 +29,7 @@ TARGETS = (95, 97, 99)
 STRATEGIES = ("baseline", "adaptive")
 MANIFEST_COLUMNS = ("id", "group", "path", "profile", "cohort")
 LABEL = re.compile(r"[A-Za-z0-9._-]{1,120}\Z")
+REASON_LABEL = re.compile(r"(?=.{1,120}\Z)[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)*\Z")
 MANIFEST_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 ROW_INTEGERS = ("source_bytes", "candidate_bytes", "published_bytes", "crf",
                 "peak_temporary_bytes", "chroma_frames")
@@ -132,7 +133,7 @@ def parse_attempts(path, case_count):
                 "scope": label(raw["scope"]),
                 "crf": int(raw["crf"]),
                 "outcome": label(raw["outcome"]),
-                "reason": label(raw["outcome_code"]) if raw["outcome_code"] else None,
+                "reason": label(raw["outcome_code"], REASON_LABEL) if raw["outcome_code"] else None,
                 "elapsed_ms": optional_number(raw, "elapsed_ms"),
                 "vmaf": optional_number(raw, "vmaf_score"),
                 "coverage": label(raw["vmaf_coverage"]) if raw["vmaf_coverage"] else None,
@@ -156,7 +157,8 @@ def parse_run(work, cases, target):
         labels = case.public_labels()
         if any(expected != raw[key] for key, expected in labels.items()):
             raise BenchError("The driver returned metrics in a different order")
-        result = {**labels, "state": label(raw["state"]), "reason": label(raw["reason"]) if raw["reason"] else None}
+        result = {**labels, "state": label(raw["state"]),
+                  "reason": label(raw["reason"], REASON_LABEL) if raw["reason"] else None}
         result.update({key: optional_number(raw, key, int) for key in ROW_INTEGERS})
         result.update({key: optional_number(raw, key) for key in ROW_NUMBERS})
         result["original_unchanged"] = raw["original_unchanged"] == "true"

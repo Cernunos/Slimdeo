@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Compare the real CPU pipeline with a disposable AMF overlay and measured CPU fallback."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools/crf-search-benchmark"))
+import compare_batches as batches
+from compare_history import source_digests
+from generate_corpus import generate
+
+SOURCE = Path("src/main/java/cernunos/slimdeo/infrastructure/ffmpeg/FfmpegAv1Encoder.java")
+TRIAL = "cernunos.slimdeo.infrastructure.ffmpeg.AmfTrial"
+DEVICE = re.compile(r"Using device ([0-9a-f]{4}):([0-9a-f]{4}) \(([^\r\n]{1,120})\)", re.I)
+
+
+def prepare(args):
+    args.java, args.javac = batches.locate_tool(args.java), batches.locate_tool(args.javac)
+    suffix = ".exe" if os.name == "nt" else ""
+    ffmpeg = batches.locate_tool(args.media / ("ffmpeg" + suffix))
+    ffprobe = batches.locate_tool(args.media / ("ffprobe" + suffix))
+    args.media = ffmpeg.parent
+    if ffprobe.parent != args.media:
+        raise batches.BenchError("The qualified tools must come from the same directory")
+    args.amf_ffmpeg = batches.locate_tool(args.amf_ffmpeg)
+    baseline = args.classes.resolve()
+    if not baseline.is_dir():
+        raise batches.BenchError("Compile Slimdeo before running the qualification")
+    driver, overlay = args.work / "driver-classes", args.work / "amf-classes"
+    driver.mkdir()
+    overlay.mkdir()
+    generated = args.work / "amf-source" / SOURCE
+    generated.parent.mkdir(parents=True)
+    generated.write_text((ROOT / SOURCE).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    subprocess.run(["git", "apply", "--no-index", "--include=" + SOURCE.as_posix(), "-"],
+                   cwd=args.work / "amf-source", input=(HERE / "FfmpegAv1Encoder.patch").read_bytes(),
+                   check=True, timeout=30)
+    batches.run_compiler(args, baseline, driver, [batches.HERE / "MeasureCrfBatch.java"])
+    classes = list((HERE / "src/main/java").rglob("*.java"))
+    contracts = list((HERE / "src/test/java").rglob("*.java"))
+    batches.run_compiler(args, baseline, overlay, [generated, *classes, *contracts])
+    classpaths = {"cpu": os.pathsep.join(map(str, (driver, baseline))),
+                  "amf": os.pathsep.join(map(str, (driver, overlay, baseline)))}
+    subprocess.run([args.java, "-cp", classpaths["amf"],
+                    "cernunos.slimdeo.infrastructure.ffmpeg.AmfTrialContract"],
+                   check=True, timeout=30)
+    grid = subprocess.check_output([args.java, "-cp", classpaths["amf"], TRIAL, "grid"],
+                                   encoding="utf-8", timeout=30)
+    args.grid = {int(slot): int(q_index) for slot, q_index in
+                 (line.split("\t") for line in grid.splitlines())}
+    versions = {"java": batches.first_line(args.java, "--version"),
+                "proof_ffmpeg": batches.first_line(ffmpeg, "-version"),
+                "proof_ffprobe": batches.first_line(ffprobe, "-version"),
+                "amf_ffmpeg": batches.first_line(args.amf_ffmpeg, "-version")}
+    return classpaths, versions, ffmpeg
+
+
+def native(args, command, timeout=30):
+    return subprocess.run([str(args.amf_ffmpeg), *command], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def driver_inventory():
+    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+               "Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | ConvertTo-Json -Compress"]
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True)
+    records = json.loads(result.stdout)
+    return [records] if isinstance(records, dict) else records
+
+
+def capability(args):
+    start = time.perf_counter_ns()
+    report = {"encoder_listed": False, "device": None, "driver_version": args.driver_version,
+              "adapter_index": args.adapter, "decoding": "CPU", "status": "ENCODER_LIST_FAILED"}
+    try:
+        encoders = native(args, ["-hide_banner", "-nostdin", "-encoders"])
+        if encoders.returncode:
+            return report
+        report["encoder_listed"] = any(re.match(r"^\s*V\S*\s+av1_amf\s", line)
+                                       for line in encoders.stdout.splitlines())
+        if not report["encoder_listed"]:
+            report["status"] = "ENCODER_NOT_IN_BUILD"
+            return report
+        if platform.system() != "Windows":
+            report["status"] = "WINDOWS_DEVICE_UNAVAILABLE"
+            # Opening an encoder on this host is a separate observation, without qualifying a Windows adapter.
+            session = native(args, ["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi",
+                                    "-i", "testsrc2=size=1280x720:rate=12", "-frames:v", "1",
+                                    "-c:v", "av1_amf", "-rc", "cqp", "-qp_i", "100", "-qp_p", "100",
+                                    "-f", "null", "-"])
+            report["native_session"] = "OPENED" if session.returncode == 0 else "FAILED"
+            return report
+        opened = native(args, ["-hide_banner", "-nostdin", "-v", "verbose", "-init_hw_device",
+                               f"d3d11va=slimdeo:{args.adapter}", "-f", "lavfi", "-i", "color=size=16x16:rate=1",
+                               "-frames:v", "1", "-f", "null", "-"])
+        devices = DEVICE.findall(opened.stdout)
+        if opened.returncode or len(devices) != 1:
+            report["status"] = "DEVICE_OPEN_FAILED"
+            return report
+        vendor, device, model = devices[0]
+        if vendor.lower() != "1002":
+            report["status"] = "ADAPTER_NOT_AMD"
+            return report
+        report["device"] = {"vendor_id": vendor, "device_id": device, "model": model}
+        if args.expected_gpu and args.expected_gpu.casefold() != model.casefold():
+            report["status"] = "ADAPTER_MODEL_MISMATCH"
+            return report
+        inventory = driver_inventory()
+        report["driver_confirmed"] = any(row.get("Name", "").casefold() == model.casefold()
+                                         and row.get("DriverVersion") == args.driver_version for row in inventory)
+        report["adapter_count"] = len(inventory)
+        report["status"] = "DEVICE_OPENED" if report["driver_confirmed"] else "DRIVER_UNCONFIRMED"
+        return report
+    except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError, ValueError, TypeError):
+        report["status"] = "NATIVE_PROBE_FAILED"
+        return report
+    finally:
+        report["elapsed_ms"] = (time.perf_counter_ns() - start) / 1e6
+
+
+def transfer_roundtrip(args, probes):
+    receipts = []
+    convert = "scale=iw:ih:flags=neighbor:in_range=tv:out_range=tv,format=nv12"
+    filters = {"cpu": convert, "roundtrip": convert + ",hwupload,hwdownload,format=nv12"}
+    device = ["-init_hw_device", f"d3d11va=slimdeo:{args.adapter}", "-filter_hw_device", "slimdeo"]
+    for case in probes:
+        for repeat in range(2):
+            for mode in ("cpu", "roundtrip") if repeat == 0 else ("roundtrip", "cpu"):
+                command = ["-hide_banner", "-nostdin", "-v", "error", "-xerror"]
+                if mode == "roundtrip":
+                    command.extend(device)
+                command.extend(["-i", str(case.path), "-map", "0:V:0", "-an", "-vf", filters[mode], "-f", "null", "-"])
+                start = time.perf_counter_ns()
+                try:
+                    result = native(args, command, timeout=120)
+                    status = "complete" if result.returncode == 0 else "failed"
+                except (OSError, subprocess.TimeoutExpired):
+                    status = "failed"
+                receipts.append({"profile": case.profile, "repeat": repeat + 1, "mode": mode,
+                                 "elapsed_ms": (time.perf_counter_ns() - start) / 1e6,
+                                 "status": status})
+    return receipts
+
+
+def profile(args, classpath, case):
+    command = [args.java, f"-Dslimdeo.media.dir={args.media}", "-cp", classpath, TRIAL, "eligible", case.path]
+    try:
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return "INSPECTION_FAILED"
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and value in ("ELIGIBLE", "PROFILE_OUTSIDE_TRIAL") else "INSPECTION_FAILED"
+
+
+def translate_settings(result, grid):
+    for row in result.get("rows", []):
+        row["amf_q_index"] = grid[row.pop("crf")] if row["crf"] is not None else None
+        row.pop("crf", None)
+        for attempt in row["attempts"]:
+            attempt["amf_q_index"] = grid[attempt.pop("crf")]
+    return result
+
+
+def arm(args, classpaths, parent, cases, name, hardware=False):
+    parent.mkdir()
+    manifest = parent / "input.private.tsv"
+    batches.write_manifest(manifest, cases)
+    options = (f"-Dslimdeo.trial.amf={args.amf_ffmpeg}", f"-Dslimdeo.trial.adapter={args.adapter}") if hardware else ()
+    result = batches.run_condition(args, classpaths["amf" if hardware else "cpu"], parent,
+                                   manifest, cases, 95, name, java_options=options)
+    return translate_settings(result, args.grid) if hardware else result
+
+
+def valid_publications(result):
+    return result["status"] == "complete" and all(row["state"] == "PUBLISHED"
+               and not batches.publish_issues(row, 95) for row in result["rows"])
+
+
+def short_proofs(args, classpaths, probes):
+    receipts = []
+    for case in probes:
+        trial = arm(args, classpaths, args.work / ("proof-" + case.id), [case], "amf", hardware=True)
+        receipts.append({"profile": case.profile, "result": trial})
+        if trial["status"] != "complete":
+            break
+    return receipts
+
+
+def hardware_allowed(receipts):
+    return len(receipts) == 2 and all(valid_publications(receipt["result"]) for receipt in receipts)
+
+
+def retryable(row):
+    if not row["original_unchanged"] or row["published_bytes"]:
+        return False
+    if row["state"] == "REJECTED":
+        return True
+    return row["state"] == "FAILED" and bool(re.fullmatch(
+        r"FAILURE:(SAMPLING|ENCODING|VERIFYING):(PROCESSING|VIDEO_DECODE|MEDIA_TRACKS)",
+        row["reason"] or ""))
+
+
+def candidate(args, classpaths, parent, cases, status, *, exercise_session_loss=False):
+    started = time.perf_counter_ns()
+    parent.mkdir()
+    checks = {}
+    for case in cases:
+        check_start = time.perf_counter_ns()
+        eligibility = profile(args, classpaths["amf"], case)
+        checks[case.id] = {"profile_check": eligibility,
+                           "elapsed_ms": (time.perf_counter_ns() - check_start) / 1e6}
+    hardware_cases = [case for case in cases if (status == "PROVEN" or exercise_session_loss)
+                      and checks[case.id]["profile_check"] == "ELIGIBLE"]
+    fallback_reasons = {case.id: (status if checks[case.id]["profile_check"] == "ELIGIBLE"
+                                  else checks[case.id]["profile_check"])
+                        for case in cases if case not in hardware_cases}
+    hardware = None
+    accepted = []
+    safe = True
+    if hardware_cases:
+        hardware = arm(args, classpaths, parent / "hardware", hardware_cases, "amf", hardware=True)
+        safe = hardware["status"] == "complete"
+        for row in hardware.get("rows", []):
+            if row["state"] == "PUBLISHED" and not batches.publish_issues(row, 95):
+                accepted.append(row)
+            elif retryable(row):
+                fallback_reasons[row["id"]] = row["reason"] or "HARDWARE_NOT_PUBLISHED"
+            else:
+                safe = False
+    fallback_cases = [case for case in cases if case.id in fallback_reasons]
+    fallback = None
+    if safe and fallback_cases:
+        fallback = arm(args, classpaths, parent / "software", fallback_cases, "cpu")
+        safe = fallback["status"] == "complete"
+        accepted.extend(fallback.get("rows", []))
+    by_id = {row["id"]: row for row in accepted}
+    return {"status": "complete" if safe and len(by_id) == len(cases) else "incomplete",
+            "checks": checks, "hardware": hardware, "fallback": fallback, "fallback_reasons": fallback_reasons,
+            "rows": [by_id[case.id] for case in cases if case.id in by_id],
+            "elapsed_ms": (time.perf_counter_ns() - started) / 1e6}
+
+
+def compare(cpu, mixed, detection_ms, count):
+    if cpu["status"] != "complete" or mixed["status"] != "complete" or len(mixed["rows"]) != count:
+        return {"status": "INCOMPLETE"}
+    rows = mixed["rows"]
+    chosen = {"status": "complete", "rows": rows, "batch": {"elapsed_ms": mixed["elapsed_ms"] + detection_ms}}
+    comparison = batches.compare_pair(cpu, chosen, 95)
+    return {**comparison, "status": "complete",
+            "publication_issues": comparison["invariant_violations"],
+            "hardware_publications": sum(row["state"] == "PUBLISHED"
+                                         for row in (mixed["hardware"] or {}).get("rows", [])),
+            "cpu_publications": cpu["batch"]["published"],
+            "candidate_publications": sum(row["state"] == "PUBLISHED" for row in rows),
+            "cpu_saved_bytes": cpu["batch"]["saved_bytes"],
+            "candidate_saved_bytes": sum(row["source_bytes"] - row["published_bytes"] for row in rows
+                                         if row["state"] == "PUBLISHED"),
+            "cpu_process_ms": cpu["process_ms"], "candidate_process_ms": mixed["elapsed_ms"] + detection_ms,
+            "wall_saved_ms": cpu["process_ms"] - mixed["elapsed_ms"] - detection_ms,
+            "wall_saved_percent": 100 * (cpu["process_ms"] - mixed["elapsed_ms"] - detection_ms) / cpu["process_ms"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--corpus", type=Path, help="Anonymous manifest of additional sources")
+    parser.add_argument("--media", type=Path, required=True)
+    parser.add_argument("--amf-ffmpeg", type=Path, required=True)
+    parser.add_argument("--adapter", type=int, required=True)
+    parser.add_argument("--expected-gpu", help="Expected DXGI adapter model for this qualification")
+    parser.add_argument("--driver-version", required=True, help="Display driver version, e.g. 32.0.22013.1005")
+    parser.add_argument("--classes", type=Path, default=ROOT / "target/classes")
+    parser.add_argument("--java", default="java")
+    parser.add_argument("--javac", default="javac")
+    parser.add_argument("--processors", type=batches.positive_integer, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--repeats", type=batches.positive_integer, default=2)
+    parser.add_argument("--timeout-seconds", type=batches.positive_integer, default=3600)
+    parser.add_argument("--keep-work", action="store_true")
+    args = parser.parse_args()
+    if args.adapter < 0 or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", args.driver_version):
+        parser.error("Adapter index and driver version must be explicit technical values")
+    args.work = args.work.resolve()
+    args.work.mkdir()
+    summary = {"schema": 1, "status": "in_progress", "host": batches.host_context(args.processors),
+               "target": 95, "trials": [], "source_integrity_verified": False}
+    try:
+        classpaths, summary["versions"], ffmpeg = prepare(args)
+        summary["amf_q_indices"] = list(args.grid.values())
+        generate(args.work / "fixtures", ffmpeg)
+        fixtures = batches.manifest_cases(args.work / "fixtures/corpus.tsv")
+        probes = [case for case in fixtures if case.cohort == "probe"]
+        cases = [case for case in fixtures if case.cohort == "reserve"]
+        if args.corpus:
+            cases.extend(batches.manifest_cases(args.corpus.resolve()))
+        if len({case.id for case in cases + probes}) != len(cases + probes):
+            raise batches.BenchError("Duplicate anonymous source ID")
+        identities = source_digests(cases + probes)
+        summary["sources"] = [case.public_labels() for case in cases]
+        report = capability(args)
+        qualification_start = time.perf_counter_ns()
+        summary["capability"] = report
+        if report["status"] == "DEVICE_OPENED":
+            summary["short_proofs"] = short_proofs(args, classpaths, probes)
+            report["status"] = "PROVEN" if hardware_allowed(summary["short_proofs"]) else "ENCODE_OR_PROOF_FAILED"
+            if report["status"] == "PROVEN":
+                summary["transfer_roundtrip"] = transfer_roundtrip(args, probes)
+        summary["qualification_experiment_ms"] = (time.perf_counter_ns() - qualification_start) / 1e6
+        fault_passed = True
+        if report["status"] == "WINDOWS_DEVICE_UNAVAILABLE" and report.get("native_session") == "FAILED":
+            # There is no D3D11 session on this host. Deliberately route one disposable synthetic source
+            # through the experimental encoder to exercise a real native failure and CPU restart.
+            failed = candidate(args, classpaths, args.work / "session-loss", probes[:1], report["status"],
+                               exercise_session_loss=True)
+            fault_passed = (failed["status"] == "complete" and failed["hardware"] is not None
+                            and failed["hardware"]["rows"][0]["state"] == "FAILED"
+                            and failed["fallback"] is not None and valid_publications(failed["fallback"]))
+            summary["session_loss_check"] = {"passed": fault_passed, "result": failed}
+        for repeat in range(args.repeats):
+            pair = args.work / f"pair-{repeat + 1}"
+            pair.mkdir()
+            trial = {"repeat": repeat + 1, "order": ["cpu", "candidate"] if repeat % 2 == 0 else ["candidate", "cpu"]}
+            for name in trial["order"]:
+                if name == "cpu":
+                    trial["cpu"] = arm(args, classpaths, pair / "baseline", cases, "cpu")
+                else:
+                    trial["candidate"] = candidate(args, classpaths, pair / "candidate", cases, report["status"])
+            trial["comparison"] = compare(trial["cpu"], trial["candidate"], report["elapsed_ms"], len(cases))
+            summary["trials"].append(trial)
+            batches.write_summary(args.work, summary)
+        if report["status"] == "PROVEN":
+            after = capability(args)
+            summary["capability_after"] = after
+            summary["qualification_status"] = ("MEASURED_ON_DEVICE" if after["status"] == "DEVICE_OPENED"
+                                                and after["device"] == report["device"] else "DEVICE_CHANGED")
+        else:
+            summary["qualification_status"] = "CPU_FALLBACK_ONLY"
+        summary["source_integrity_verified"] = identities == source_digests(cases + probes)
+        summary["status"] = ("complete" if summary["source_integrity_verified"] and fault_passed
+                             and summary["qualification_status"] != "DEVICE_CHANGED"
+                             and all(t["comparison"]["status"] == "complete"
+                                     and t["comparison"]["publication_issues"] == 0 for t in summary["trials"])
+                             else "incomplete")
+        return 0 if summary["status"] == "complete" else 1
+    finally:
+        batches.write_summary(args.work, summary)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

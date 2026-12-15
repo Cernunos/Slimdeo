@@ -1,0 +1,88 @@
+name: AV1 hardware qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/actions/qualified-ffmpeg/**'
+      - '.github/workflows/av1-hardware.yml'
+      - 'tools/av1-hardware-benchmark/**'
+      - 'tools/crf-search-benchmark/MeasureCrfBatch.java'
+      - 'tools/crf-search-benchmark/compare_batches.py'
+      - 'src/main/java/cernunos/slimdeo/infrastructure/ffmpeg/FfmpegAv1Encoder.java'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fallback:
+    name: AMF fallback (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Prepare the qualified native tools
+        uses: ./.github/actions/qualified-ffmpeg
+
+      - name: Compile on Ubuntu
+        if: runner.os == 'Linux'
+        run: ./mvnw --batch-mode --no-transfer-progress -DskipTests compile
+
+      - name: Compile on Windows
+        if: runner.os == 'Windows'
+        run: .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile
+
+      - name: Test capability and routing contracts
+        run: python -m unittest discover -s tools/av1-hardware-benchmark -p 'test_*.py'
+
+      - name: Check Windows runner script syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'tools/av1-hardware-benchmark/run-windows.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+
+      - name: Measure native CPU reference and unavailable hardware fallback
+        id: measure
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ffmpeg = (Get-Command ffmpeg -CommandType Application).Source
+          $media = Split-Path -Parent $ffmpeg
+          $results = Join-Path $env:RUNNER_TEMP 'av1-hardware-results'
+          python tools/av1-hardware-benchmark/compare_amf.py $results --media $media --amf-ffmpeg $ffmpeg --adapter 0 --driver-version unavailable --repeats 1 --processors 4
+          $report = Get-Content -Raw (Join-Path $results 'summary.json') | ConvertFrom-Json
+          if ($report.status -ne 'complete' -or $report.qualification_status -ne 'CPU_FALLBACK_ONLY' -or $report.trials[0].comparison.lost_publications -ne 0) {
+            throw 'The fallback qualification failed'
+          }
+          if ($report.trials[0].candidate.fallback_reasons.short720 -ne $report.capability.status -or
+              $report.trials[0].candidate.fallback_reasons.scenes1080 -ne $report.capability.status -or
+              $report.trials[0].candidate.fallback_reasons.professional422 -ne 'PROFILE_OUTSIDE_TRIAL') {
+            throw 'The fixtures did not exercise the intended routing'
+          }
+
+      - name: Upload anonymized measurements only
+        if: always() && (steps.measure.outcome == 'success' || steps.measure.outcome == 'failure')
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: av1-hardware-${{ matrix.os }}
+          path: ${{ runner.temp }}/av1-hardware-results/summary.json
+          if-no-files-found: error
