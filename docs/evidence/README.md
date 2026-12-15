@@ -8,6 +8,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [December 15 AMD physical pilot](amd-amf-pilot-2026-12-15.md) — partial result, 720p passes, 1080p refusal, CPU fallback, no GPU performance claim.
 - [Lot A — measured fingerprint progress](lot-a-fingerprint-progress-2026-12-15.md) — first implementation and remaining limits.
 - [Lot A — native encoder and attempt observation](lot-a-encoder-observation-2026-12-15.md) — second implementation, real CPU pipeline smoke and AMF command contract.
+- [Lot A — execution timing and liveness](lot-a-execution-timing-2026-12-15.md) — third increment, deterministic timing and real CPU heartbeat evidence.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

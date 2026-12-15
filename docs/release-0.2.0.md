@@ -11,7 +11,7 @@ The goal is a trustworthy, understandable CPU-first product on Windows 11 x64 an
 | Order | Lot | Outcome | Status |
 | --- | --- | --- | --- |
 | 0 | AMD research receipt | [Record the first physical pilot](evidence/amd-amf-pilot-2026-12-15.md) and stop the oversized campaign. | **Closed for 0.2.0**: partial receipt obtained; AMF performance unqualified; research deferred |
-| 1 | A — Observability and results | Common execution model; understandable progress, diagnostic and quality/savings summary | In progress — [fingerprint](evidence/lot-a-fingerprint-progress-2026-12-15.md), [native encoder and attempts](evidence/lot-a-encoder-observation-2026-12-15.md) |
+| 1 | A — Observability and results | Common execution model; understandable progress, diagnostic and quality/savings summary | In progress — [fingerprint](evidence/lot-a-fingerprint-progress-2026-12-15.md), [native encoder and attempts](evidence/lot-a-encoder-observation-2026-12-15.md), [timing and liveness](evidence/lot-a-execution-timing-2026-12-15.md) |
 | 2 | B — Safety and robustness | Seal identity/proof boundaries, cancellation and recovery; verify migrations and UI; strengthen engineering and main protection | Pending |
 | 3 | C — Candidate and distribution | Exact CPU-first RC package builds, physical install/upgrade tests and release decision | Pending |
 
@@ -19,7 +19,7 @@ One coherent active PR at a time; large lots may be split into sequential, revie
 
 ## Lot A — execution observability and results (P0)
 
-Delivery sequence: measured source fingerprint progress and bounded presentation; native encoder launches and attempt bounds (partial A1/A2); then remaining A1–A3 execution and diagnostic requirements; then A4/A5 result projection and presentation. A partial increment does not close any P0 gate.
+Delivery sequence: measured source fingerprint progress and bounded presentation; native encoder launches and attempt bounds; current-run timing, heartbeat and conservative operation ETA (partial A1/A2); then remaining A1–A3 execution and diagnostic requirements; then A4/A5 result projection and presentation. A partial increment does not close any P0 gate.
 
 **A1. Execution model.** Extend existing typed events and stage measurements rather than creating a parallel orchestration or parsing log text. Desktop and benchmark must consume the same application semantics; adapters present them. Track run/row, stage, attempt, actual encoder invoked (SVT-AV1/libaom/AMF when experimental), completed/remaining count, elapsed stage and wall time, fallback reason and outcome. Distinguish decoding, encoding and verification. Cover inspection, discovery/preparation, source reads/identity hashes, hardware probes, excerpt search, encoding, full verification, publishing, cancellation and recovery.
 
