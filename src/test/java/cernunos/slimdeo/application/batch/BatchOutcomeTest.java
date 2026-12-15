@@ -51,6 +51,7 @@ class BatchOutcomeTest {
         assertEquals(1, group.quality().targetMet());
         assertEquals(1, group.quality().belowTarget());
         assertEquals(3, group.quality().targetUnknown());
+        assertEquals(3, group.quality().vmafMeasured());
         assertEquals(5, group.quality().proofUnknown());
         assertEquals(List.of(95, 97), group.quality().targets());
         assertEquals(BigInteger.valueOf(2000), group.savings().savedBytes());

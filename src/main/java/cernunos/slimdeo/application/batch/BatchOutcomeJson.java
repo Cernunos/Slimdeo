@@ -71,6 +71,7 @@ final class BatchOutcomeJson {
         fields.put("below_target", quality.belowTarget());
         fields.put("target_unknown", quality.targetUnknown());
         fields.put("complete_proof_unknown", quality.proofUnknown());
+        fields.put("recorded_vmaf_measured", quality.vmafMeasured());
         quality.vmaf().ifPresent(value -> fields.put("recorded_vmaf_points", range(value)));
         fields.put("chroma_measured", quality.chromaMeasured());
         fields.put("chroma_met", quality.chromaMet());

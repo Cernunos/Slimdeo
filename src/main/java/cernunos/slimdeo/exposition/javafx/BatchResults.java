@@ -12,7 +12,6 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import cernunos.slimdeo.application.batch.BatchProcessingTime;
 import cernunos.slimdeo.application.batch.BatchOutcome;
 import cernunos.slimdeo.application.batch.BatchOutcome.Outcome;
 
@@ -22,33 +21,48 @@ final class BatchResults {
     private final BatchSavingsMessages savingsMessages;
     private final Label title = new Label();
     private final Button profiles = new Button();
-    private final Label savings = new Label();
-    private final Label scope = new Label();
+    private final BatchStatisticsHeadline headline;
+    private final BatchQualityMessages qualityMessages;
     private final Label coverage = new Label();
     private final Label processingTime = new Label();
+    private final Label wallTime = new Label();
+    private final Label proof = new Label();
+    private final Label targetExceptions = new Label();
     private final GridPane bar = new GridPane();
     private final FlowPane legend = new FlowPane(16, 5);
-    private final VBox panel = new VBox(7, new FlowPane(12, 4, title, profiles), savings, scope, coverage, processingTime, bar, legend);
+    private final VBox panel;
 
     BatchResults(Messages messages) {
         this.messages = messages;
         savingsMessages = new BatchSavingsMessages(messages);
+        qualityMessages = new BatchQualityMessages(messages);
+        headline = new BatchStatisticsHeadline(messages);
+        panel = new VBox(5, new FlowPane(12, 4, title, profiles), headline,
+                new FlowPane(12, 3, coverage, proof, targetExceptions),
+                new FlowPane(12, 3, processingTime, wallTime), bar, legend);
         panel.setId("batch-results");
         panel.getStyleClass().add("batch-results");
         title.getStyleClass().add("detail-title");
         profiles.setId("batch-savings-profiles");
         profiles.setText(messages.text("batch.savings.profiles"));
         profiles.managedProperty().bind(profiles.visibleProperty());
-        savings.setId("batch-savings-total");
-        savings.getStyleClass().add("batch-savings-highlight");
-        optionalLine(savings);
-        optionalLine(scope);
         optionalLine(coverage);
         processingTime.setId("batch-processing-time");
         optionalLine(processingTime);
+        optionalLine(wallTime);
+        optionalLine(proof);
+        optionalLine(targetExceptions);
+        for (var label : java.util.List.of(coverage, proof, targetExceptions, processingTime, wallTime)) {
+            label.maxWidthProperty().bind(javafx.beans.binding.Bindings.max(0, panel.widthProperty().subtract(26)));
+        }
+        proof.setId("batch-quality-proof-coverage");
+        wallTime.setId("batch-wall-time");
+        profiles.setAccessibleText(profiles.getText());
         bar.setId("batch-results-chart");
         bar.setMinHeight(Region.USE_PREF_SIZE);
         bar.getStyleClass().add("batch-results-chart");
+        bar.managedProperty().bind(bar.visibleProperty());
+        legend.managedProperty().bind(legend.visibleProperty());
     }
 
     VBox control() {
@@ -58,10 +72,17 @@ final class BatchResults {
     void show(BatchOutcome report) {
         title.setText(messages.format("batch.results.title", report.total()));
         showSavings(report);
-        showProcessingTime(report.processingTime());
+        processingTime.setText(qualityMessages.processingTime(report.processingTime()));
+        wallTime.setText(qualityMessages.wallTime(report));
         bar.getChildren().clear();
         bar.getColumnConstraints().clear();
         legend.getChildren().clear();
+        boolean showStatus = report.total() > 0 && report.count(Outcome.SAVED) != report.total();
+        bar.setVisible(showStatus);
+        legend.setVisible(showStatus);
+        if (!showStatus) {
+            return;
+        }
         for (Outcome outcome : Outcome.values()) {
             int count = report.count(outcome);
             if (count > 0) {
@@ -71,22 +92,16 @@ final class BatchResults {
     }
 
     private void showSavings(BatchOutcome report) {
-        var summary = report.savings().overall();
-        savings.setText(summary.available() == 0 ? "" : savingsMessages.gain(summary));
-        scope.setText(summary.measured() == 0 ? "" : messages.text("batch.savings.scope"));
-        coverage.setText(summary.measured() == 0 ? "" : savingsMessages.coverage(summary));
-        profiles.setVisible(!report.savings().profiles().isEmpty());
+        var summary = report.overall();
+        headline.show(summary);
+        coverage.setText(savingsMessages.sizeCoverage(summary.savings()));
+        proof.setText(qualityMessages.proofCoverage(summary.quality()));
+        targetExceptions.setText(qualityMessages.targetExceptions(summary.quality()));
+        profiles.setVisible(!report.profiles().isEmpty());
         profiles.setOnAction(event -> {
-            BatchStatisticsDialog.show(profiles.getScene().getWindow(), messages, report.savings());
+            BatchStatisticsDialog.show(profiles.getScene().getWindow(), messages, report);
             profiles.requestFocus();
         });
-    }
-
-    private void showProcessingTime(BatchProcessingTime timing) {
-        processingTime.setText(timing.elapsed().map(messages::formatDuration).map(elapsed ->
-                timing.measured() == timing.completed() ? messages.format("batch.timing.total", elapsed)
-                        : messages.format("batch.timing.partial", elapsed, timing.measured(), timing.completed()))
-                .orElseGet(() -> timing.completed() == 0 ? "" : messages.text("batch.timing.unavailable")));
     }
 
     private static void optionalLine(Label label) {
