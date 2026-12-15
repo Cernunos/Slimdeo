@@ -7,6 +7,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.Locale;
 import cernunos.slimdeo.application.batch.BatchSavings;
+import cernunos.slimdeo.application.batch.BatchOutcome;
 import cernunos.slimdeo.application.batch.BatchSavings.Orientation;
 import cernunos.slimdeo.application.batch.BatchSavings.Profile;
 import cernunos.slimdeo.application.batch.BatchSavings.Summary;
@@ -52,13 +53,74 @@ final class BatchSavingsMessages {
                         + profile.orientation().name().toLowerCase(Locale.ROOT)));
     }
 
+    String amount(Summary summary) {
+        return summary.measured() == 0 ? unavailable() : size(summary.savedBytes());
+    }
+
+    String gainRate(Summary summary) {
+        return summary.savingsFraction().map(this::percentage).orElseGet(this::unavailable);
+    }
+
+    String originalSize(Summary summary) {
+        return summary.measured() == 0 ? unavailable() : size(summary.sourceBytes());
+    }
+
+    String outputSize(Summary summary) {
+        return summary.measured() == 0 ? unavailable() : size(summary.mkvBytes());
+    }
+
+    String retainedSize(BatchOutcome.Summary summary) {
+        return summary.retainedSizeMeasured() == 0 && summary.retainedSizeUnknown() > 0
+                ? unavailable() : size(summary.retainedSourceBytes());
+    }
+
+    String sizeCoverage(Summary summary) {
+        return messages.format("batch.results.savingsPartial", summary.measured(), summary.available());
+    }
+
+    String retainedCoverage(BatchOutcome.Summary summary) {
+        return messages.format("batch.statistics.retainedCoverage", summary.retainedSizeMeasured(), summary.retainedSizeUnknown());
+    }
+
+    String axisSize(BigInteger bytes, BigInteger maximum) {
+        if (maximum.compareTo(BigInteger.valueOf(1_000_000_000)) >= 0) {
+            return messages.format("batch.statistics.gigabytes", new BigDecimal(bytes, 9));
+        }
+        if (maximum.compareTo(BigInteger.valueOf(100_000)) < 0) {
+            return exactBytes(bytes);
+        }
+        return size(bytes);
+    }
+
+    String barDescription(BatchOutcome.Summary summary) {
+        return messages.format("batch.statistics.barDescription",
+                summary.savings().measured() == 0 ? unavailable() : exactBytes(summary.savings().mkvBytes()),
+                summary.savings().measured() == 0 ? unavailable() : exactBytes(summary.savings().savedBytes()),
+                summary.retainedSizeMeasured() == 0 && summary.retainedSizeUnknown() > 0 ? unavailable()
+                        : exactBytes(summary.retainedSourceBytes()));
+    }
+
+    String exactBytes(BigInteger bytes) {
+        return messages.format("batch.statistics.bytes", bytes);
+    }
+
+    private String unavailable() {
+        return messages.text("analysis.unavailable");
+    }
+
     private String percentage(BigDecimal fraction) {
         BigDecimal points = fraction.movePointRight(2);
+        if (points.compareTo(BigDecimal.valueOf(100)) < 0 && points.setScale(2, RoundingMode.HALF_UP).compareTo(BigDecimal.valueOf(100)) == 0) {
+            return messages.format("batch.savings.lessThan", messages.observedGain(BigDecimal.valueOf(100)));
+        }
         return lessThanMinimum(points) ? messages.format("batch.savings.lessThan", messages.observedGain(MINIMUM_DISPLAYED))
                 : messages.observedGain(points);
     }
 
     private String size(BigInteger bytes) {
+        if (bytes.compareTo(BigInteger.valueOf(1_000_000_000)) >= 0) {
+            return messages.format("batch.statistics.gigabytes", new BigDecimal(bytes, 9));
+        }
         BigDecimal megabytes = new BigDecimal(bytes, 6);
         return lessThanMinimum(megabytes) ? messages.format("batch.savings.lessThan", megabytes(MINIMUM_DISPLAYED))
                 : megabytes(megabytes);

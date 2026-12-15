@@ -2,29 +2,20 @@
 
 package cernunos.slimdeo.exposition.javafx;
 
-import java.math.BigDecimal;
-import javafx.geometry.Pos;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Dialog;
-import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
-import cernunos.slimdeo.application.batch.BatchSavings;
-import cernunos.slimdeo.application.batch.BatchSavings.Summary;
+import cernunos.slimdeo.application.batch.BatchOutcome;
 
-/** Displays measured savings across all source profiles on the same percent scale. */
+/** Detailed storage and recorded quality from the same immutable snapshot as the main summary. */
 final class BatchStatisticsDialog {
     private BatchStatisticsDialog() {
     }
 
-    static void show(Window owner, Messages messages, BatchSavings report) {
+    static void show(Window owner, Messages messages, BatchOutcome report) {
         var dialog = new Dialog<Void>();
         dialog.initOwner(owner);
         dialog.setTitle(messages.text("batch.savings.title"));
@@ -34,77 +25,48 @@ final class BatchStatisticsDialog {
         pane.getStyleClass().add("slimdeo");
         pane.getStylesheets().add(BatchStatisticsDialog.class.getResource("/slimdeo.css").toExternalForm());
         pane.getButtonTypes().add(new ButtonType(messages.text("passage.close"), ButtonBar.ButtonData.CANCEL_CLOSE));
-        pane.setPrefWidth(620);
-        pane.setMinHeight(Region.USE_PREF_SIZE);
-
-        var text = new BatchSavingsMessages(messages);
-        var results = new VBox(8);
-        if (report.overall().measured() > 0) {
-            results.getChildren().add(scale(messages));
-        }
-        results.getChildren().add(row(messages.text("batch.savings.total"), report.overall(), text));
-        for (var profile : report.profiles()) {
-            results.getChildren().add(row(text.profile(profile), profile.summary(), text));
-        }
-        var scroll = new ScrollPane(results);
+        var bounds = javafx.stage.Screen.getScreensForRectangle(owner.getX(), owner.getY(), owner.getWidth(), owner.getHeight())
+                .stream().findFirst().orElseGet(javafx.stage.Screen::getPrimary).getVisualBounds();
+        pane.setPrefWidth(Math.min(1130, bounds.getWidth() - 70));
+        pane.setPrefHeight(Math.min(790, bounds.getHeight() - 100));
+        pane.setMinWidth(560);
+        pane.setMinHeight(340);
+        var scroll = new ScrollPane(content(messages, report));
         scroll.setId("batch-savings-profile-list");
         scroll.setAccessibleText(messages.text("batch.savings.title"));
         scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setPrefHeight(465);
-        VBox.setVgrow(scroll, Priority.ALWAYS);
-
-        var content = new VBox(8, wrapped(messages.text("batch.savings.scope")), scroll);
-        pane.setContent(content);
+        scroll.setPannable(true);
+        pane.setContent(scroll);
         dialog.setOnShown(event -> scroll.requestFocus());
         dialog.showAndWait();
     }
 
-    private static HBox scale(Messages messages) {
-        var spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        var scale = new HBox(wrapped(messages.observedGain(BigDecimal.ZERO)), spacer,
-                wrapped(messages.observedGain(BigDecimal.valueOf(100))));
-        scale.getStyleClass().add("batch-savings-scale");
-        return scale;
+    static VBox content(Messages messages, BatchOutcome report) {
+        var storage = new BatchSavingsMessages(messages);
+        var quality = new BatchQualityMessages(messages);
+        var overall = report.overall();
+        var rows = BatchStatisticsRow.from(report, messages, storage);
+        var headline = new BatchStatisticsHeadline(messages);
+        headline.show(overall);
+        var content = new VBox(10, headline,
+                caption(quality.processingTime(report.processingTime()) + " · " + quality.wallTime(report)),
+                caption(messages.text("batch.statistics.scopeShort")),
+                new BatchStorageChart(rows, messages, storage),
+                BatchStorageChart.label(messages.text("batch.statistics.details"), "batch-statistics-section"),
+                new BatchStatisticsTable(rows, messages, storage, quality),
+                caption(storage.sizeCoverage(overall.savings())), caption(storage.retainedCoverage(overall)),
+                caption(quality.proofCoverage(overall.quality())), caption(quality.targetExceptions(overall.quality())),
+                caption(quality.chroma(overall.quality())), caption(quality.passages(overall.quality())),
+                caption(messages.text("batch.statistics.qualityNote")));
+        content.getStyleClass().add("batch-statistics-content");
+        content.setMinWidth(560); // horizontal scrolling is retained on genuinely smaller windows
+        return content;
     }
 
-    private static VBox row(String profile, Summary summary, BatchSavingsMessages text) {
-        var title = wrapped(profile);
-        title.getStyleClass().add("detail-title");
-        var amount = wrapped(text.gain(summary));
-        amount.getStyleClass().add("batch-savings-highlight");
-        var header = new FlowPane(16, 4, title, amount);
-        var row = new VBox(5, header);
-        row.getStyleClass().add("batch-savings-row");
-        summary.savingsFraction().ifPresent(fraction -> row.getChildren().add(meter(fraction.doubleValue())));
-        var measures = new FlowPane(14, 3, wrapped(text.count(summary)), wrapped(text.vmaf(summary)));
-        addIfPresent(measures, text.sizes(summary));
-        addIfPresent(measures, text.coverage(summary));
-        row.getChildren().add(measures);
-        return row;
-    }
-
-    private static void addIfPresent(FlowPane row, String message) {
-        if (!message.isEmpty()) {
-            row.getChildren().add(wrapped(message));
-        }
-    }
-
-    private static StackPane meter(double fraction) {
-        var fill = new Region();
-        fill.getStyleClass().add("batch-savings-meter-fill");
-        var bar = new StackPane(fill);
-        bar.getStyleClass().add("batch-savings-meter");
-        StackPane.setAlignment(fill, Pos.CENTER_LEFT);
-        fill.maxWidthProperty().bind(bar.widthProperty().multiply(fraction));
-        bar.setMouseTransparent(true);
-        return bar;
-    }
-
-    private static Label wrapped(String value) {
-        var label = new Label(value);
-        label.setWrapText(true);
+    private static javafx.scene.control.Label caption(String value) {
+        var label = BatchStorageChart.label(value, "batch-statistics-caption");
+        label.setVisible(!value.isEmpty());
+        label.setManaged(label.isVisible());
         return label;
     }
 }

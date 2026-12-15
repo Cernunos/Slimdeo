@@ -51,6 +51,18 @@ jobs:
         if: runner.os == 'Linux'
         run: ./mvnw --batch-mode --no-transfer-progress -Dmedia.integration=true -Dav1.integration=true -Dslimdeo.requireLinuxPowerPeer=true verify
 
+      - name: Prepare virtual display for JavaFX results test
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends xauth xvfb
+          fi
+
+      - name: Verify actual JavaFX results presentation on Ubuntu
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=BatchStatisticsUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
+
       - name: Verify the build and AV1 integration on Windows
         if: runner.os == 'Windows'
         run: .\mvnw.cmd --batch-mode --no-transfer-progress "-Dmedia.integration=true" "-Dav1.integration=true" verify

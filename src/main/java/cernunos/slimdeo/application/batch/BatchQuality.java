@@ -14,7 +14,7 @@ import cernunos.slimdeo.application.conversion.PassageReport;
 /** Historical measurements of published rows, independent of present output availability.
  * A recorded score is not a versioned full-media proof receipt. */
 public record BatchQuality(int published, List<Integer> targets, int targetMet, int belowTarget,
-                           int targetUnknown, int proofUnknown, Optional<ScoreRange> vmaf,
+                           int targetUnknown, int proofUnknown, int vmafMeasured, Optional<ScoreRange> vmaf,
                            int chromaMeasured, int chromaMet, Optional<BigDecimal> minimumChromaPsnr,
                            int passageMeasured, Optional<BigDecimal> minimumPercentile5,
                            Optional<BigDecimal> minimumWorstPassage) {
@@ -31,6 +31,7 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
         private int published;
         private int met;
         private int below;
+        private int vmafMeasured;
         private int chromaMeasured;
         private int chromaMet;
         private int passageMeasured;
@@ -54,6 +55,7 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
         }
 
         private void measureScore(int target, int recordedTarget, BigDecimal score) {
+            vmafMeasured++;
             vmaf = Optional.of(vmaf.map(range -> new ScoreRange(range.min().min(score), range.max().max(score)))
                     .orElseGet(() -> new ScoreRange(score, score)));
             if (recordedTarget == target) {
@@ -85,7 +87,7 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
 
         BatchQuality summary() {
             return new BatchQuality(published, List.copyOf(targets), met, below, published - met - below,
-                    published, vmaf, chromaMeasured, chromaMet, chroma, passageMeasured, percentile5, worst);
+                    published, vmafMeasured, vmaf, chromaMeasured, chromaMet, chroma, passageMeasured, percentile5, worst);
         }
     }
 }
