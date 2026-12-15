@@ -44,8 +44,9 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
 
     static Optional<QuickTimeVideoTimeline> inspect(Path source, Tracks tracks, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
-        if (tracks.camera().hasZeroDurationPixelSamples()) {
-            var profile = tracks.camera().timedProfile().orElseThrow() == TimedMetadataProfile.PIXEL_MOTION_PHOTO
+        var metadata = tracks.camera().timedProfile();
+        if (tracks.camera().requiresPixelTimingProof()) {
+            var profile = metadata.orElseThrow() == TimedMetadataProfile.PIXEL_MOTION_PHOTO
                     ? Profile.PIXEL_MOTION_PHOTO : Profile.PIXEL_MP4;
             return inspect(source, profile, Optional.of(tracks.video()));
         }

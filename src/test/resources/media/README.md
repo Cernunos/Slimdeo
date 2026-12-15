@@ -89,6 +89,49 @@ PY
 
 Le MP4 décompressé fait 43 896 octets. Son SHA-256 est `1f66991553fcada6c2e6c21505830b89bd168c130497c5d8cafbf8a246e7b806`.
 
+## Fixtures de ralenti HEVC à une piste `mett`
+
+Les deux mires contiennent 30 images HEVC Main de 96 × 72, en BT.709 pleine plage, avec une rotation de −90°. L’horloge de lecture de 90 kHz présente deux écarts de cadence. Le fichier déclare une capture à 120 images/s. La piste audio AAC LC stéréo à 48 kHz présente un écart de 312 ticks après le premier paquet. La conservation du PCM décodé accompagne le contrôle de cette chronologie. La piste `mett` utilise le MIME Android `application/meta` répété, sans référence explicite ni montage. La mire admissible possède un paquet `mett` par image. La seconde s’arrête un paquet trop tôt. Les données de ces mires sont synthétiques et distribuées sous AGPL-3.0-only.
+
+Régénérer les ressources depuis la racine du dépôt avec FFmpeg `n8.1.4-18-g22b33bc196-20261210` et les encodeurs `libx265` et `aac`.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'testsrc2=size=96x72:rate=30' \
+  -f lavfi -i 'sine=frequency=443:sample_rate=48000' -t 1.0 \
+  -c:v libx265 -preset medium -profile:v main -crf 9 -pix_fmt yuv420p -g 6 -bf 0 \
+  -x265-params 'pools=1:frame-threads=1:log-level=error:info=0:scenecut=0:range=full:colorprim=bt709:transfer=bt709:colormatrix=bt709' \
+  -vf 'setsar=1,scale=in_range=tv:out_range=pc,setparams=range=full:colorspace=bt709:color_trc=bt709:color_primaries=bt709,settb=1/90000,setpts=N*3000+90*gte(N\,10)-90*gte(N\,20)' \
+  -fps_mode passthrough -enc_time_base:v filter -video_track_timescale 90000 -movie_timescale 10000 \
+  -color_range pc -colorspace bt709 -color_trc bt709 -color_primaries bt709 -tag:v hvc1 \
+  -af 'atrim=end_sample=44032' -c:a aac -profile:a aac_low -ac 2 -b:a 64k \
+  -avoid_negative_ts disabled -use_editlist 0 -movflags +write_colr+use_metadata_tags \
+  -metadata 'com.android.capture.fps=120.000000' \
+  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact single-mett-base.mp4
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+
+from generate_pixel_mett_corpus import append_slow_motion
+
+for case, missing in (('slow-motion', False), ('missing-sample', True)):
+    fixture = Path(f'pixel-single-mett-{case}.mp4')
+    append_slow_motion(Path('single-mett-base.mp4'), fixture, missing_terminal=missing)
+    encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+    Path('src/test/resources/media', f'{fixture.name}.gz.b64').write_text(
+        '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+| Disposition synthétique | SHA-256 du MP4 décodé |
+| --- | --- |
+| 30 paquets `mett` alignés | `468f2a88e50e972daa70f1d858a978d1c66c5311052da5ab37de710d0638c0cd` |
+| 29 paquets `mett` | `02f338a590eddd491d143a1ced68b9150f2ca7f7f6f4a3e512317ddc0f4c70d1` |
+
+Les autres cas déplacent un horodatage interne à durée totale constante, remplacent le MIME, déforment la matrice d’affichage ou changent le transfert déclaré par `nclx` en gardant la valeur BT.709 du flux. Le test de publication compare les intervalles via les PTS adjacents et vérifie aussi la dernière durée. La dixième image dure 34,333 ms dans la source. À l’horloge Matroska, son bloc indique 33 ms et l’image suivante apparaît 34 ms plus tard.
+
 ## Fixture Pixel Motion Photo à trois pistes `mett`
 
 La mire synthétique contient 30 images H.264 High BT.709 en plage complète à 25 images/s, une rotation de −90° et deux sinusoïdes sur une piste AAC LC stéréo à 48 kHz. La première durée audio crée un intervalle sans échantillons et les tables vidéo et audio finissent toutes deux par un échantillon de durée brute nulle. L’archive doit conserver les octets des trois échantillons `mett` de durée nulle, dont la piste ponctuelle qui n’apparaît pas dans les rapports de paquets FFprobe. Les données synthétiques sont distribuées sous AGPL-3.0-only.

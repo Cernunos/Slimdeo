@@ -59,6 +59,10 @@ public final class FfmpegCameraTracks {
             return TimedMetadataProfile.detect(dataTags(tracks));
         }
 
+        boolean requiresPixelTimingProof() {
+            return hasZeroDurationPixelSamples || timedProfile().equals(Optional.of(TimedMetadataProfile.PIXEL_SLOW_MOTION));
+        }
+
         boolean declaresSLog3() {
             return Stream.of(videoTags, containerTags).flatMap(tags -> tags.values().stream())
                     .map(String::strip).filter(value -> CAPTURE_SIGNAL.matcher(value).matches())
@@ -123,9 +127,7 @@ public final class FfmpegCameraTracks {
         boolean hasZeroDurationPixelSamples = false;
         if (timedProfile.isPresent()) {
             var profile = timedProfile.orElseThrow();
-            if (!profile.matches(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags)) {
-                throw profile.unsupportedLayout();
-            }
+            profile.requireLayout(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags);
             hasZeroDurationPixelSamples = !QuickTimeTimedMetadata.read(source, profile).terminalSamples().isEmpty();
         }
         return withSonyCaptureTags(metadata(video, container, tracks, hasZeroDurationPixelSamples),

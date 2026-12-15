@@ -122,7 +122,8 @@ class LocalBatchStoreTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"UNSUPPORTED_SOURCE_MP4_DISPLAY_PROFILE", "UNSUPPORTED_SOURCE_MP4_DISPLAY_MATRIX",
-            "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_FRAME_METADATA"})
+            "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_FRAME_METADATA", "UNSUPPORTED_SOURCE_MP4_COLOR_DECLARATION",
+            "UNSUPPORTED_SOURCE_METT_SAMPLE_TIMELINE"})
     void persistsSpecificVideoMetadataRefusalsWithTheLegacyFallback(String issue) throws IOException {
         String legacyIssue = "UNSUPPORTED_SOURCE_UNSUPPORTED_VIDEO_METADATA";
         var previous = batch();

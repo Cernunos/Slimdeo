@@ -35,6 +35,8 @@ public final class UnsupportedSourceException extends IOException {
         UNSUPPORTED_VIDEO_FRAME_METADATA,
         MP4_DISPLAY_PROFILE,
         MP4_DISPLAY_MATRIX,
+        MP4_COLOR_DECLARATION,
+        METT_SAMPLE_TIMELINE,
         QUICKTIME_DISPLAY_CROP,
         QUICKTIME_DISPLAY_MATRIX,
         QUICKTIME_DISPLAY_PROFILE,

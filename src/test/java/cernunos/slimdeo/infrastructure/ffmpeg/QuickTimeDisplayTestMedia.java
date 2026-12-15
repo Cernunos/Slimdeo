@@ -77,6 +77,16 @@ final class QuickTimeDisplayTestMedia {
 
     void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack, int frameCount)
             throws Exception {
+        assertTimestamps(source, inputTrack, candidate, outputTrack, frameCount, false);
+    }
+
+    void assertPresentationIntervals(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack,
+                                     int frameCount) throws Exception {
+        assertTimestamps(source, inputTrack, candidate, outputTrack, frameCount, true);
+    }
+
+    private void assertTimestamps(Path source, ProbeRows.Row inputTrack, Path candidate, ProbeRows.Row outputTrack,
+                                  int frameCount, boolean proveInternalEndsByNextStart) throws Exception {
         var before = frames(source, FfmpegTimestamps.timeBase(inputTrack));
         var after = frames(candidate, FfmpegTimestamps.timeBase(outputTrack));
         assertEquals(frameCount, before.size());
@@ -87,7 +97,14 @@ final class QuickTimeDisplayTestMedia {
             var right = after.get(index);
             assertWithin(tolerance, left.start().subtract(before.getFirst().start()),
                     right.start().subtract(after.getFirst().start()));
-            assertWithin(tolerance, left.duration(), right.duration());
+            if (proveInternalEndsByNextStart && index + 1 < frameCount) {
+                // The MKV block duration and its next presentation timestamp are rounded separately.
+                var next = after.get(index + 1).start();
+                assertWithin(tolerance, next, right.end());
+                assertWithin(tolerance, left.duration(), next.subtract(right.start()));
+            } else {
+                assertWithin(tolerance, left.duration(), right.duration());
+            }
         }
         assertWithin(tolerance, before.getLast().end().subtract(before.getFirst().start()),
                 after.getLast().end().subtract(after.getFirst().start()));

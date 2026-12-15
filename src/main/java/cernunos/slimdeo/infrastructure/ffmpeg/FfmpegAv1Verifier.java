@@ -125,7 +125,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         }
         if (tracks.audio().isPresent()) {
             Row audio = tracks.audio().orElseThrow();
-            var sourceMode = FfmpegAudio.resolveForSource(requestedAudio, tracks.camera().hasZeroDurationPixelSamples());
+            var sourceMode = FfmpegAudio.resolveForSource(requestedAudio, tracks.camera().requiresPixelTimingProof());
             FfmpegAudio.requireTranscodable(audio, FfmpegAudio.resolvedMode(sourceMode, audio));
         }
     }
@@ -354,7 +354,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 var actual = FfmpegFrameTiming.candidateSpan(after, candidateOrigin, candidateClock);
                 // Pixel presentation intervals end at the next PTS. The block duration and the
                 // neighboring PTS may round independently. The final block still proves its own end.
-                boolean endVerifiedByNextFrame = source.camera().hasZeroDurationPixelSamples() && planned.pts() != terminalPts;
+                boolean endVerifiedByNextFrame = source.camera().requiresPixelTimingProof() && planned.pts() != terminalPts;
                 if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame)) {
                     return new FrameMismatch(MediaCheck.TIMELINE);
                 }

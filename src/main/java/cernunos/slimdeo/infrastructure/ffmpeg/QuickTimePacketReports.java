@@ -52,6 +52,9 @@ final class QuickTimePacketReports {
         } catch (UnsupportedSourceException failure) {
             throw failure;
         } catch (IOException | NumberFormatException badReport) {
+            if (source.synchronizedTiming().isPresent()) {
+                throw QuickTimeSynchronizedMetadata.unsupported(badReport);
+            }
             throw profile.ineligible("The timed metadata packet report is incomplete or invalid.", badReport);
         }
         return new PacketReport(clocks, packets);
@@ -78,6 +81,7 @@ final class QuickTimePacketReports {
         long duration = row.number("duration");
         String hash = row.field("data_hash");
         var previous = progress.get(track);
+        requireSynchronizedPacket(source, previous, pts, dts, duration);
         if (duration <= 0 || !source.containsMediaBytes(offset, size) || !PACKET_HASH.matcher(hash).matches()
                 || (payloadRequired && row.field("data").isBlank())
                 || (previous != null && (pts < previous.pts() || dts <= previous.dts()))
@@ -88,17 +92,32 @@ final class QuickTimePacketReports {
         progress.put(track, new TrackProgress(pts, dts, count));
     }
 
+    private static void requireSynchronizedPacket(QuickTimeTimedMetadata source, TrackProgress previous,
+                                                   long pts, long dts, long duration) throws UnsupportedSourceException {
+        if (source.synchronizedTiming().isPresent()) {
+            long index = previous == null ? 0 : previous.count();
+            long previousPts = previous == null ? 0 : previous.pts();
+            source.synchronizedTiming().orElseThrow().requirePacket(index, previousPts, pts, dts, duration);
+        }
+    }
+
     private static void verifyCoverage(Map<Long, TrackClock> clocks, Map<Long, TrackProgress> progress, TerminalPackets terminal,
                                        QuickTimeTimedMetadata source) throws UnsupportedSourceException {
         var observed = new HashMap<Long, Long>();
         for (var entry : clocks.entrySet()) {
             var packets = progress.get(entry.getKey());
+            if (source.synchronizedTiming().isPresent()) {
+                source.synchronizedTiming().orElseThrow().requireClock(entry.getValue().timeBase());
+            }
             long represented = (packets == null ? 0 : packets.count()) + terminal.covers(entry.getKey(), entry.getValue());
             if (represented == 0 || observed.putIfAbsent(entry.getValue().id(), represented) != null) {
                 throw source.profile().ineligible("A timed metadata track is missing its samples or has a repeated identifier.");
             }
         }
         if (!clocks.keySet().containsAll(progress.keySet()) || !observed.equals(source.sampleCounts())) {
+            if (source.synchronizedTiming().isPresent()) {
+                throw QuickTimeSynchronizedMetadata.unsupported("The reported MP4 timed metadata does not cover the verified timeline.");
+            }
             throw source.profile().ineligible("The timed metadata samples do not cover the declared sample tables.");
         }
     }

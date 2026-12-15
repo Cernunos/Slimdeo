@@ -11,7 +11,7 @@ import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 /** Source geometry and timing that require the presentation-aware encoder. */
 record FfmpegSourcePresentation(Optional<QuickTimeDisplay> display, Optional<QuickTimeVideoTimeline> timeline,
-                                boolean pixelCapture) {
+                                boolean pixelAacPacketClock) {
     private static final FfmpegSourcePresentation ORDINARY =
             new FfmpegSourcePresentation(Optional.empty(), Optional.empty(), false);
 
@@ -23,7 +23,7 @@ record FfmpegSourcePresentation(Optional<QuickTimeDisplay> display, Optional<Qui
         var tracks = FfmpegTrackLayout.read(source, directory, false);
         var display = QuickTimeDisplay.inspectSource(source, tracks, treatment);
         return new FfmpegSourcePresentation(display, QuickTimeVideoTimeline.inspect(source, tracks, display),
-                tracks.camera().hasZeroDurationPixelSamples());
+                tracks.camera().requiresPixelTimingProof());
     }
 
     Optional<FfmpegQuickTimePresentationMux.Terminal> terminal() {
