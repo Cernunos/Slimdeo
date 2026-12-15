@@ -1,6 +1,6 @@
 # Next development increment — 0.2.0 Lot A (desktop diagnostics and remaining observations)
 
-Repository: `Cernunos/Slimdeo`. Verified starting main `cb0eacdcce3138a415d46a64dfa3e8ad2d639c6c` (PR #66 merged, all five workflows passed). Fourth increment code/tests/tools commit `38dca7d3ef87d0ccd4a47b6e4c7b01cf302a1234` adds early anonymous qualification checkpoints and measured corpus integrity passes. Start from exact current main only after review/merge of this increment, with no other active development PR.
+Repository: `Cernunos/Slimdeo`. Verified starting main `cb0eacdcce3138a415d46a64dfa3e8ad2d639c6c` (PR #66 merged, all five workflows passed). Fourth increment code/tests/tools commit `38dca7d3ef87d0ccd4a47b6e4c7b01cf302a1234` adds early anonymous qualification checkpoints and measured corpus integrity passes. PR #67 recovery commit `957fd986e9a63eb33b4f3c3a6d74919a36616692` corrects the Windows exact-installer interruption harness. Start from exact current main only after the corrected PR passes all five workflows and is reviewed/merged, with no other active development PR.
 
 Read [AGENTS.md](../AGENTS.md), [architecture](architecture.md), the [release plan—Lot A](release-0.2.0.md#lot-a--execution-observability-and-results-p0), [qualification](qualification.md), and [fourth increment evidence](evidence/lot-a-qualification-checkpoints-2026-12-15.md).
 
