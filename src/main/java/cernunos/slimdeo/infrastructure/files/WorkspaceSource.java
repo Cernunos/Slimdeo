@@ -14,7 +14,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.function.Consumer;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 
@@ -73,7 +73,11 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
     }
 
     static String sha256OfRegularFile(Path path) throws IOException, InterruptedException {
-        return fingerprint(path, ignored -> { }).sha256();
+        return sha256OfRegularFile(path, ignored -> { });
+    }
+
+    static String sha256OfRegularFile(Path path, Consumer<ReadProgress> progress) throws IOException, InterruptedException {
+        return fingerprint(path, progress).sha256();
     }
 
     private static Fingerprint fingerprint(Path source, Consumer<ReadProgress> progress)

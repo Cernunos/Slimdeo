@@ -26,7 +26,7 @@ import cernunos.slimdeo.application.conversion.ConversionWorkspace;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
@@ -221,7 +221,7 @@ class ConvertAv1BatchTest {
         }
 
         @Override
-        public String sha256(Path file) {
+        public String sha256(Path file, Consumer<cernunos.slimdeo.application.files.ReadProgress> progress) {
             throw new AssertionError("The session-only runner does not journal fingerprints");
         }
 

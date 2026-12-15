@@ -39,6 +39,32 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class LocalBatchFilesTest {
+    @Test
+    void measuresTheSameIndependentDigestWithoutAnExtraRead(@TempDir Path temp) throws Exception {
+        Path source = Files.writeString(temp.resolve("source.bin"), "abc");
+        var files = new LocalBatchFiles();
+        var updates = new ArrayList<cernunos.slimdeo.application.files.ReadProgress>();
+        String hash = files.sha256(source, updates::add);
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash);
+        assertEquals(0, updates.getFirst().bytesRead());
+        assertEquals(3, updates.getLast().bytesRead());
+        assertEquals(3, updates.getLast().expectedBytes());
+        assertEquals(1.0, updates.getLast().fraction().orElseThrow());
+        assertEquals("abc", Files.readString(source));
+    }
+
+    @Test
+    void interruptsAnIndependentDigestAtTheFirstObservation(@TempDir Path temp) throws Exception {
+        Path source = Files.writeString(temp.resolve("source.bin"), "abc");
+        try {
+            assertThrows(InterruptedException.class,
+                    () -> new LocalBatchFiles().sha256(source, read -> Thread.currentThread().interrupt()));
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals("abc", Files.readString(source));
+    }
+
     @TempDir
     Path directory;
 

@@ -9,6 +9,7 @@ param(
     [string]$Corpus,
     [string]$PreparedKit,
     [ValidateRange(1, 10)][int]$Repeats = 3,
+    [ValidateRange(1, 86400)][int]$TimeoutSeconds = 3600,
     [ValidateRange(1, 256)][int]$Processors = [Math]::Min(4, [Environment]::ProcessorCount)
 )
 
@@ -37,6 +38,7 @@ if (-not $MediaDirectory -or -not $AmfFfmpeg) {
     $release = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-10-15-30'
     $download = Join-Path $OutputDirectory $archive
     $expected = '61a9217fc6a6f3988959354d247b569c1be9c5bfc3fe913b6901d54c9b564138'
+    Write-Host "Telechargement des outils de qualification ; les rapports seront crees au demarrage de Python."
     Invoke-WebRequest -Uri "$release/$archive" -OutFile $download
     if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
         throw 'FFmpeg archive checksum mismatch.'
@@ -59,13 +61,14 @@ try {
         'tools/av1-hardware-benchmark/compare_amf.py', $results,
         '--media', $MediaDirectory, '--amf-ffmpeg', $AmfFfmpeg,
         '--adapter', $Adapter, '--expected-gpu', $GpuName, '--driver-version', $driver,
-        '--repeats', $Repeats, '--processors', $Processors
+        '--repeats', $Repeats, '--processors', $Processors, '--timeout-seconds', $TimeoutSeconds
     )
     if ($Corpus) { $arguments += @('--corpus', $Corpus) }
     if ($PreparedKit) { $arguments += @('--prepared', $PreparedKit, '--java', $java) }
+    Write-Host "Rapports anonymises : $results\summary.json et $results\checkpoint.json"
     & $python -E -s @arguments
     $code = $LASTEXITCODE
-    Write-Host "Rapport anonymise : $(Join-Path $results 'summary.json')"
+    Write-Host "Fin du processus de qualification (code $code)."
     if ($code -ne 0) { throw "Qualification incomplete (code $code)." }
 } finally {
     Pop-Location

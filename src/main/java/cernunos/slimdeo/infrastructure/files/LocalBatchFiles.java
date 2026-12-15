@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.domain.batch.FileIdentity;
@@ -231,8 +232,9 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     @Override
-    public String sha256(Path file) throws IOException, InterruptedException {
-        return LocalConversionWorkspace.sha256OfRegularFile(file);
+    public String sha256(Path file, Consumer<ReadProgress> progress) throws IOException, InterruptedException {
+        WindowsCloudFiles.requireLocal(absolutePath(file));
+        return WorkspaceSource.sha256OfRegularFile(file, progress);
     }
 
     @Override

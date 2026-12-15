@@ -3,7 +3,7 @@
 package cernunos.slimdeo.infrastructure.files;
 
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
-import cernunos.slimdeo.application.conversion.ReadProgress;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;

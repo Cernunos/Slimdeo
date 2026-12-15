@@ -222,8 +222,8 @@ class VerifiedDraftOutputsTest {
         }
 
         @Override
-        public String sha256(Path file) throws IOException, InterruptedException {
-            return delegate.sha256(file);
+        public String sha256(Path file, Consumer<cernunos.slimdeo.application.files.ReadProgress> progress) throws IOException, InterruptedException {
+            return delegate.sha256(file, progress);
         }
 
         @Override

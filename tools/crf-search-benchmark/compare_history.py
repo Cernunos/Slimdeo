@@ -71,10 +71,15 @@ def select_reserve(args, reserve):
     return selected
 
 
-def source_digests(cases):
+def source_digests(cases, checkpoint=None):
     digests = {}
     for index, case in enumerate(cases, 1):
         print(f"Corpus fingerprint {index}/{len(cases)}: opening source", flush=True)
+        if checkpoint:
+            checkpoint.progress(f"SLIMDEO_PROGRESS row={index} state=RUNNING stage=CORPUS_FINGERPRINT "
+                                "attempt=- fraction=- bytes=- total=- average_bps=- elapsed_ms=-")
+            checkpoint.flush()
+        batches.require_local_source(case.path)
         with case.path.open("rb") as source:
             expected = os.fstat(source.fileno()).st_size
             digest = hashlib.sha256()
@@ -89,10 +94,23 @@ def source_digests(cases):
                 if now - last_report >= 1:
                     print(f"Corpus fingerprint {index}/{len(cases)}: {read}/{expected} bytes; "
                           f"{read / (now - start):.0f} B/s average", flush=True)
+                    if checkpoint:
+                        fingerprint_progress(checkpoint, index, read, expected, now - start)
                     last_report = now
+            if checkpoint:
+                fingerprint_progress(checkpoint, index, read, expected, time.monotonic() - start)
+                checkpoint.flush()
             print(f"Corpus fingerprint {index}/{len(cases)}: {read}/{expected} bytes read", flush=True)
             digests[case.id] = digest.digest()
     return digests
+
+
+def fingerprint_progress(checkpoint, row, read, total, seconds):
+    fraction = f"{read / total:.4f}" if total and read <= total else "-"
+    rate = str(round(read / seconds)) if seconds >= 0.5 and read else "-"
+    checkpoint.progress(f"SLIMDEO_PROGRESS row={row} state=RUNNING stage=CORPUS_FINGERPRINT "
+                        f"attempt=- fraction={fraction} bytes={read} total={total} average_bps={rate} "
+                        f"elapsed_ms={int(seconds * 1000)}")
 
 
 def trial_order(scenario, repeat):
@@ -202,6 +220,8 @@ def run_campaign(args, reserve, classpaths, calibration, seed_manifest, summary)
             triplet = {"kind": kind, "ids": identities, "target": target, "repeat": repeat + 1, "order": order,
                        "profile": members[0].profile if kind == "individual" else "mixed"}
             print(f"{kind} {' '.join(identities)} VMAF {target} round {repeat + 1}: {' then '.join(order)}", flush=True)
+            summary["pending_triplet"] = triplet
+            batches.write_summary(args.work, summary)
             for condition in order:
                 report = work / "advice.private.tsv"
                 options = advice_options(args, calibration, seed_manifest, evaluation, target, report,
@@ -215,10 +235,12 @@ def run_campaign(args, reserve, classpaths, calibration, seed_manifest, summary)
                         triplet["advice"] = parse_advice(report, arm["rows"])
                     except (batches.BenchError, OSError, TypeError, ValueError):
                         arm["status"] = "invalid_advice"
+                batches.write_summary(args.work, summary)
             assess_advice(triplet.setdefault("advice", []), *(triplet[name] for name in STRATEGIES))
             triplet["comparisons"] = {name: batches.compare_pair(triplet[base], triplet[candidate], target)
                                       for name, base, candidate in COMPARISONS}
             summary["triplets"].append(triplet)
+            summary.pop("pending_triplet", None)
             save_summary(args.work, summary)
 
 
@@ -279,7 +301,7 @@ def aggregate_triplets(triplets, source_groups):
 
 
 def save_summary(work, summary):
-    groups = {item["id"]: item["group"] for item in summary["sources"]}
+    groups = {item["id"]: item["group"] for item in summary.get("sources", [])}
     summary["aggregates"] = aggregate_triplets(summary["triplets"], groups)
     batches.write_summary(work, summary)
 
@@ -302,34 +324,46 @@ def arguments():
 def main():
     args = arguments()
     try:
-        older, reserve = partition(batches.manifest_cases(args.corpus), read_chronology(args.chronology))
-        reserve = select_reserve(args, reserve)
         args.work.mkdir(parents=True)
-    except (batches.BenchError, OSError) as exc:
-        print(str(exc) if isinstance(exc, batches.BenchError) else "Cannot initialize the experiment", file=sys.stderr)
+    except OSError:
+        print("Cannot create a fresh experiment directory", file=sys.stderr)
         return 2
     summary = {"schema": 1, "status": "in_progress", "targets": args.targets, "repeats": args.repeats,
-               "host": batches.host_context(args.processors), "cutoff_lag_seconds": args.cutoff_lag_seconds,
-               "sources": [case.public_labels() for case in reserve], "calibration": [], "triplets": [],
+               "cutoff_lag_seconds": args.cutoff_lag_seconds, "calibration": [], "triplets": [],
                "source_integrity_verified": False}
+    checkpoint = args.checkpoint = batches.CampaignCheckpoint(args.work, summary)
+    reason = None
     try:
-        source_identities = source_digests([*older, *reserve])
+        summary["host"] = batches.host_context(args.processors)
+        checkpoint.phase("MANIFEST")
+        older, reserve = partition(batches.manifest_cases(args.corpus), read_chronology(args.chronology))
+        reserve = select_reserve(args, reserve)
+        summary["sources"] = [case.public_labels() for case in reserve]
+        checkpoint.phase("INITIAL_INTEGRITY")
+        source_identities = source_digests([*older, *reserve], checkpoint)
+        checkpoint.phase("PREPARING")
         classpaths, summary["versions"] = batches.prepare(args, "history", batches.HERE / "history/Av1SettingSearch.patch")
         calibration, manifest = seed(args, older, classpaths["baseline"], summary)
+        checkpoint.phase("CAMPAIGN")
         run_campaign(args, reserve, classpaths, calibration, manifest, summary)
-        if source_digests([*older, *reserve]) != source_identities:
+        checkpoint.phase("FINAL_INTEGRITY")
+        if source_digests([*older, *reserve], checkpoint) != source_identities:
             raise batches.BenchError("The sources changed between the compared batches")
         summary["source_integrity_verified"] = True
         incomplete = any(trial[arm]["status"] != "complete" for trial in summary["triplets"] for arm in STRATEGIES)
         violated = any(item["invariant_violations"] for trial in summary["triplets"]
                        for item in trial["comparisons"].values())
         summary["status"] = "incomplete" if incomplete or violated else "complete"
-    except (batches.BenchError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
-        summary["status"] = "incomplete"
-        print(str(exc) if isinstance(exc, batches.BenchError) else "The benchmark could not complete its campaign",
-              file=sys.stderr)
+        state = "INCOMPLETE" if incomplete or violated else "COMPLETE"
+    except KeyboardInterrupt:
+        summary["status"], state = "incomplete", "CANCELLED"
+    except Exception as failure:
+        summary["status"], state = "incomplete", "FAILED"
+        reason = failure.reason if isinstance(failure, batches.SourceAvailabilityError) else None
+        print("The benchmark could not complete its campaign", file=sys.stderr)
     save_summary(args.work, summary)
-    return 0 if summary["status"] == "complete" else 1
+    checkpoint.finish(summary, state, reason)
+    return 0 if state == "COMPLETE" else 1
 
 
 if __name__ == "__main__":
