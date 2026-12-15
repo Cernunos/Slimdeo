@@ -12,7 +12,7 @@ python3 tools/crf-search-benchmark/compare_history.py /tmp/crf-historique \
   --classes target/classes --targets 95 97 99 --repeats 3 --mixed-batch
 ```
 
-Le corpus contient une cohorte `history` et une cohorte `reserve`. Le TSV de chronologie associe chaque groupe à un `capture_order`. Les rangs de la réserve sont strictement postérieurs à ceux de l’historique. Utiliser des identifiants anonymes et conserver les originaux, les manifestes et les journaux de calibration localement. Le résumé ne porte que les groupes anonymes, les métriques et les motifs. Pour exercer une date de coupure qui exclut davantage de mesures de calibration, utiliser `--cutoff-lag-seconds` sur une campagne distincte.
+Le comparateur chronologique utilise Python 3.11 ou ultérieur. Le corpus contient une cohorte `history` et une cohorte `reserve`. Le TSV de chronologie associe chaque groupe à un `capture_order`. Les rangs de la réserve sont strictement postérieurs à ceux de l’historique. Utiliser des identifiants anonymes et conserver les originaux, les manifestes et les journaux de calibration localement. Le résumé ne porte que les groupes anonymes, les métriques et les motifs. Pour exercer une date de coupure qui exclut davantage de mesures de calibration, utiliser `--cutoff-lag-seconds` sur une campagne distincte.
 
 ## Conversions de bout en bout
 
