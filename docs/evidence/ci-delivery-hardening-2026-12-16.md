@@ -22,6 +22,8 @@ On head `9850443c16deca8a7280e32cc1fb7146ff4aedf1`, [CI 49765342478](https://git
 
 Therefore the preventive correction goes further: each workflow has a reusable dependency preparation job on Windows, where the previous preflight actually reached Central. Resolve both JavaFX platforms and a real Surefire JUnit provider, then transfer only the Maven repository within that run. Consumers require an isolated, complete offline repository before tests and installer assembly; digest mismatch is fatal. All platform-native qualification remains on its original runner. This adds an early dependency gate and a short-lived internal artifact, not a package dependency or product change. No third-party Maven mirror is introduced. If the seed job also loses Central access when cache is missing, it must fail clearly; success on one Windows run is not a permanent network guarantee.
 
+The first seed-workflow launch on `f2d345fd430525b3a8a69732f8276166ce18fe98` failed at runner setup, before checkout, because the newly copied checkout action SHA was incomplete ([CI 49766504151](https://github.com/Cernunos/Slimdeo/actions/runs/49766504151), [job 153314175789](https://github.com/Cernunos/Slimdeo/actions/runs/49766504151/job/153314175789)). This is a preventable workflow authoring defect, distinct from Maven rate limiting. The SHA is corrected to the same full, previously used pin as the other workflows. A local/CI regression checks complete 40-character immutable action pins and consistency across the three delivery workflows; the full policy suite now has 11 passing tests. The corrected workflows still require GitHub qualification.
+
 ## Local verification
 
 Linux, Temurin 25.0.5.1+2 and cached Maven 3.10.3 matching the wrapper:

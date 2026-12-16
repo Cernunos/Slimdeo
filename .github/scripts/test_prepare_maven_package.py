@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import importlib.util
+import re
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -73,6 +74,22 @@ class MavenPackagingPreflightTest(unittest.TestCase):
     def test_windows_uses_native_wrapper(self):
         calls = self.assert_prepare([(0, "")], 0, "Windows")
         self.assertEqual(["cmd.exe", "/d", "/c", "mvnw.cmd"], calls[0][:4])
+
+
+class WorkflowActionPinsTest(unittest.TestCase):
+    def test_delivery_workflows_use_the_same_complete_immutable_action_pins(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        pins = {}
+        for file in ("ci.yml", "packaging.yml", "maven-seed.yml"):
+            for action, ref in re.findall(r"^\s*uses:\s+(actions/[^@\s]+)@([^\s#]+)",
+                                          (workflows / file).read_text(encoding="utf-8"), re.MULTILINE):
+                with self.subTest(workflow=file, action=action):
+                    self.assertRegex(ref, r"^[0-9a-f]{40}$")
+                    self.assertEqual(pins.setdefault(action, ref), ref)
+        self.assertIn("actions/checkout", pins)
+        self.assertIn("actions/setup-java", pins)
+        self.assertIn("actions/upload-artifact", pins)
+        self.assertIn("actions/download-artifact", pins)
 
 
 if __name__ == "__main__":
