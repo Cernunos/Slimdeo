@@ -45,14 +45,19 @@ public final class SlimdeoLauncher {
         }
     }
 
-    private static void desktop(DesktopOptions options, String[] args) {
+    private static void desktop(DesktopOptions options, String[] args) throws IOException {
         try (var diagnostics = new PreparationDiagnostics(new LocalPreparationDiagnostics(options.stateDirectory()))) {
             var launch = diagnostics.launch();
             try {
-                SlimdeoApplication.launchDesktop(args, diagnostics, launch);
-            } catch (RuntimeException | Error failure) {
+                Path report = options.windowReport().orElse(null);
+                if (report != null) {
+                    report = DesktopReports.requireNew(report, options.stateDirectory());
+                }
+                SlimdeoApplication.launchDesktop(args, diagnostics, launch, report);
+            } catch (IOException | RuntimeException | Error failure) {
                 launch.finish(Status.FAILED);
-                throw failure;
+                // Return through the controlled process exit, not the native launcher's error dialog.
+                throw new IOException("Desktop initialization failed", failure);
             }
         }
     }

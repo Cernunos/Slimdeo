@@ -52,8 +52,8 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def run(*arguments, require_success=True, **options):
-    return subprocess.run(arguments, check=require_success, timeout=300, **options)
+def run(*arguments, require_success=True, timeout=300, **options):
+    return subprocess.run(arguments, check=require_success, timeout=timeout, **options)
 
 
 def digest(path):
@@ -414,11 +414,12 @@ def verify_failed_startup(desktop, launcher, state, report):
     report.write_text("occupied report\n", encoding="utf-8")
     before = report.read_bytes()
     result = desktop.launch(launcher, f"--smoke-window={report}", state=state,
-                            graphical=True, require_success=False, capture_output=True, text=True)
+                            require_success=False, timeout=30, capture_output=True, text=True)
     check(result.returncode != 0 and report.read_bytes() == before,
           "The packaged startup accepted an occupied report path")
     launch = preparation_receipt(state / "launch-checkpoint.json", "LAUNCH")
     check(launch["status"] == "FAILED", "Early startup failure was not recorded anonymously")
+    check(not (state / "restore-checkpoint.json").exists(), "Invalid startup reached queue restoration")
 
 
 def convert(desktop, launcher, state, source, output, report, previous,

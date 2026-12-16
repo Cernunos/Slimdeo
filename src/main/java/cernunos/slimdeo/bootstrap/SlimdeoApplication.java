@@ -26,15 +26,12 @@ public final class SlimdeoApplication extends Application {
     private SlimdeoView view;
     private static PreparationDiagnostics diagnostics;
     private static PreparationDiagnostics.Capture launchReceipt;
+    private static Path windowReport;
 
     @Override
     public void start(Stage window) throws IOException {
         var named = getParameters().getNamed();
         var options = DesktopOptions.from(named);
-        Path report = options.windowReport().orElse(null);
-        if (report != null) {
-            report = DesktopReports.requireNew(report, options.stateDirectory());
-        }
         var app = DesktopComponents.create(options.stateDirectory());
         var power = DesktopComponents.power();
         var languagePreferences = new LocalLanguagePreferences(options.stateDirectory());
@@ -48,8 +45,8 @@ public final class SlimdeoApplication extends Application {
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
         launchReceipt.finish(Status.COMPLETE);
-        if (report != null) {
-            checkWindow(window, report, DesktopLanguages.resolved(locale));
+        if (windowReport != null) {
+            checkWindow(window, windowReport, DesktopLanguages.resolved(locale));
         }
     }
 
@@ -104,9 +101,11 @@ public final class SlimdeoApplication extends Application {
         }
     }
 
-    static void launchDesktop(String[] args, PreparationDiagnostics receipts, PreparationDiagnostics.Capture launch) {
+    static void launchDesktop(String[] args, PreparationDiagnostics receipts, PreparationDiagnostics.Capture launch,
+                              Path report) {
         diagnostics = receipts;
         launchReceipt = launch;
+        windowReport = report;
         Application.launch(SlimdeoApplication.class, args);
     }
 
