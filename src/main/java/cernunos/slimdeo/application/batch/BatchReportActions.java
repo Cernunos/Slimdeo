@@ -141,6 +141,18 @@ final class BatchReportActions {
         return inspectOutput(row, ignored -> { });
     }
 
+    /** Clears the last file's percentage while the next integrity operation is not yet measured. */
+    PublishedOutputStatus inspectRecoveryOutput(Row row, Consumer<RunPreparation> observations)
+            throws InterruptedException {
+        var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE);
+        observations.accept(phase);
+        try {
+            return inspectOutput(row, read -> observations.accept(phase.reading(read)));
+        } finally {
+            observations.accept(phase);
+        }
+    }
+
     PublishedOutputStatus inspectOutput(Row row, Consumer<ReadProgress> read) throws InterruptedException {
         return files.inspectPublishedOutput(row.entry().outputRoot().orElseThrow(), row.entry().destination().orElseThrow(),
                 row.state().outputSha256().orElseThrow(), row.state().result().orElseThrow().candidateBytes(),

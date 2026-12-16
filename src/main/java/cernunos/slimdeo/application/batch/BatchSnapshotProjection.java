@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
@@ -27,11 +28,16 @@ final class BatchSnapshotProjection {
     }
 
     static Snapshot from(StoredBatch batch, boolean active, BatchReportActions actions) throws InterruptedException {
+        return from(batch, active, actions, ignored -> { });
+    }
+
+    static Snapshot from(StoredBatch batch, boolean active, BatchReportActions actions, Consumer<RunPreparation> observations)
+            throws InterruptedException {
         var updates = new ArrayList<Update>();
         var rows = batch.rows();
         for (int index = 0; index < rows.size(); index++) {
             if (rows.get(index).phase() != Phase.BLOCKED) {
-                updates.add(update(index, BatchReportActions.rowAt(batch, index), actions));
+                updates.add(update(index, BatchReportActions.rowAt(batch, index), actions, observations));
             }
         }
         var outcome = BatchOutcome.from(batch.plan(), batch.defaultRecipe(),
@@ -40,14 +46,15 @@ final class BatchSnapshotProjection {
                 batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder(), outcome);
     }
 
-    private static Update update(int index, BatchReportActions.Row row, BatchReportActions actions)
+    private static Update update(int index, BatchReportActions.Row row, BatchReportActions actions,
+                                 Consumer<RunPreparation> observations)
             throws InterruptedException {
         var stored = row.state();
         Path destination = row.entry().destination().orElseThrow();
         Optional<IOException> error = stored.phase() == Phase.PREPARED
                 ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
                 : stored.issue().map(code -> restoredError(code, destination, stored));
-        var outputStatus = stored.phase() == Phase.PUBLISHED ? Optional.of(actions.inspectOutput(row))
+        var outputStatus = stored.phase() == Phase.PUBLISHED ? Optional.of(actions.inspectRecoveryOutput(row, observations))
                 : Optional.<PublishedOutputStatus>empty();
         return new Update(index, state(stored.phase()), Optional.empty(), stored.result().filter(ignored -> stored.phase() != Phase.PREPARED),
                 error, OptionalDouble.empty(), OptionalInt.empty(), outputStatus);

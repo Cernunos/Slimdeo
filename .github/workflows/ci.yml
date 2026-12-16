@@ -63,9 +63,9 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=BatchStatisticsUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
 
-      - name: Verify actual JavaFX analysis progress on Ubuntu
+      - name: Verify actual JavaFX execution progress on Ubuntu
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=AnalysisProgressUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=ExecutionProgressUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
 
       - name: Verify the build and AV1 integration on Windows
         if: runner.os == 'Windows'
