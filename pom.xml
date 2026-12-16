@@ -101,7 +101,7 @@
                 <artifactId>javafx-maven-plugin</artifactId>
                 <version>0.0.8</version>
                 <configuration>
-                    <mainClass>cernunos.slimdeo.bootstrap.SlimdeoApplication</mainClass>
+                    <mainClass>cernunos.slimdeo.bootstrap.SlimdeoLauncher</mainClass>
                     <commandlineArgs>${app.args}</commandlineArgs>
                     <options>
                         <option>--enable-native-access=javafx.graphics,ALL-UNNAMED</option>

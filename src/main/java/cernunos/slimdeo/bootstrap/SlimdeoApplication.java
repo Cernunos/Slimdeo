@@ -12,6 +12,8 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
 import javafx.stage.Stage;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
 import cernunos.slimdeo.exposition.javafx.DesktopLanguages;
 import cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
@@ -22,15 +24,14 @@ import cernunos.slimdeo.infrastructure.files.LocalSleepPreference;
 
 public final class SlimdeoApplication extends Application {
     private SlimdeoView view;
+    private static PreparationDiagnostics diagnostics;
+    private static PreparationDiagnostics.Capture launchReceipt;
+    private static Path windowReport;
 
     @Override
     public void start(Stage window) throws IOException {
         var named = getParameters().getNamed();
         var options = DesktopOptions.from(named);
-        Path report = options.windowReport().orElse(null);
-        if (report != null) {
-            report = DesktopReports.requireNew(report, options.stateDirectory());
-        }
         var app = DesktopComponents.create(options.stateDirectory());
         var power = DesktopComponents.power();
         var languagePreferences = new LocalLanguagePreferences(options.stateDirectory());
@@ -40,11 +41,12 @@ public final class SlimdeoApplication extends Application {
         Locale locale = named.containsKey("language") ? options.locale() : configured.orElse(options.locale());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
                 locale, MediaExecutables.usesBundledTools(), app.files(), languagePreferences, configured,
-                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections, app.originals());
+                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections, app.originals(), diagnostics);
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
-        if (report != null) {
-            checkWindow(window, report, DesktopLanguages.resolved(locale));
+        launchReceipt.finish(Status.COMPLETE);
+        if (windowReport != null) {
+            checkWindow(window, windowReport, DesktopLanguages.resolved(locale));
         }
     }
 
@@ -99,7 +101,15 @@ public final class SlimdeoApplication extends Application {
         }
     }
 
+    static void launchDesktop(String[] args, PreparationDiagnostics receipts, PreparationDiagnostics.Capture launch,
+                              Path report) {
+        diagnostics = receipts;
+        launchReceipt = launch;
+        windowReport = report;
+        Application.launch(SlimdeoApplication.class, args);
+    }
+
     public static void main(String[] args) {
-        launch(args);
+        SlimdeoLauncher.main(args);
     }
 }

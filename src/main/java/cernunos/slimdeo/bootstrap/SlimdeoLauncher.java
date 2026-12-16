@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
+import cernunos.slimdeo.infrastructure.files.LocalPreparationDiagnostics;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.SelectLut;
 import cernunos.slimdeo.domain.batch.BatchPlan;
@@ -30,7 +33,7 @@ public final class SlimdeoLauncher {
             } else if (options.purgeReport().isPresent()) {
                 purge(options, options.purgeReport().orElseThrow());
             } else {
-                SlimdeoApplication.main(args);
+                desktop(options, args);
             }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
@@ -39,6 +42,23 @@ public final class SlimdeoLauncher {
         } catch (IOException | IllegalArgumentException failure) {
             System.err.println("Slimdeo: " + failure.getMessage());
             System.exit(1);
+        }
+    }
+
+    private static void desktop(DesktopOptions options, String[] args) throws IOException {
+        try (var diagnostics = new PreparationDiagnostics(new LocalPreparationDiagnostics(options.stateDirectory()))) {
+            var launch = diagnostics.launch();
+            try {
+                Path report = options.windowReport().orElse(null);
+                if (report != null) {
+                    report = DesktopReports.requireNew(report, options.stateDirectory());
+                }
+                SlimdeoApplication.launchDesktop(args, diagnostics, launch, report);
+            } catch (IOException | RuntimeException | Error failure) {
+                launch.finish(Status.FAILED);
+                // Return through the controlled process exit, not the native launcher's error dialog.
+                throw new IOException("Desktop initialization failed", failure);
+            }
         }
     }
 

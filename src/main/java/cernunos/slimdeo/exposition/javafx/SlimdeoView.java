@@ -55,6 +55,7 @@ import cernunos.slimdeo.application.batch.DurableAv1Batch.RetryDraft;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
 import cernunos.slimdeo.application.collections.FolderCollection;
 import cernunos.slimdeo.application.collections.FolderCollections;
 import cernunos.slimdeo.application.conversion.EncodingToolsProbe;
@@ -142,6 +143,7 @@ public final class SlimdeoView {
     private Optional<Locale> configuredLanguage;
     private Snapshot savedBatch;
     private RetryDraft retryDraft;
+    private final PreparationDiagnostics diagnostics;
     private Thread operation;
     private BatchRun activeRun;
     private boolean runningBatch;
@@ -157,7 +159,8 @@ public final class SlimdeoView {
                        boolean bundledTools, BatchFiles batchFiles, LanguagePreferences languagePreferences,
                        Optional<Locale> configuredLanguage, KeepAwake keepAwake, SleepPreference sleepPreference,
                        boolean keepAwakeEnabled, boolean awakeMayDeferLock, FolderCollections folderCollections,
-                       OriginalFileActions originals) {
+                       OriginalFileActions originals, PreparationDiagnostics diagnostics) {
+        this.diagnostics = diagnostics;
         this.inspector = inspector;
         this.batchFiles = batchFiles;
         this.toolsProbe = toolsProbe;
@@ -171,10 +174,10 @@ public final class SlimdeoView {
         this.sleepPreference = sleepPreference;
         this.folderCollections = folderCollections;
         messages = new Messages(locale, bundledTools);
-        restoreRun = new RestoreRun(messages, feedback, phaseProgress);
+        restoreRun = new RestoreRun(messages, feedback, phaseProgress, diagnostics);
         awakeControls = new KeepAwakeControls(messages, keepAwakeEnabled, awakeMayDeferLock);
         draftPreview = new DraftPreview(planner, messages, this::previewStarted, update -> feedback.showProgress(phaseProgress, update),
-                this::showPreview, this::previewFailed);
+                this::showPreview, this::previewFailed, diagnostics);
         rows = new BatchTable(messages);
         batchResults = new BatchResults(messages);
         resultControls = new BatchResultControls(messages, rows, new OriginalsDialog(messages, originals),
@@ -1146,6 +1149,7 @@ public final class SlimdeoView {
             return;
         }
         startOperation(background(() -> {
+            diagnostics.forget();
             batch.purge();
             return null;
         }), ignored -> {
@@ -1192,25 +1196,19 @@ public final class SlimdeoView {
 
     private void runDiagnostic(String status, Callable<String> diagnostic, Function<Throwable, String> describeError,
                                Consumer<String> showReport) {
-        String previousStatus = feedback.getText();
-        Node previousFocus = window.getScene().getFocusOwner();
-        Consumer<String> complete = report -> {
-            if (status.equals(feedback.getText())) {
-                feedback.setText(previousStatus);
-            }
-            Optional.ofNullable(previousFocus).ifPresent(Node::requestFocus);
-            showReport.accept(report);
-        };
-        feedback.setText(status);
+        var complete = feedback.temporaryStatus(status, window.getScene().getFocusOwner(), showReport);
         startOperation(background(diagnostic), complete, failure -> complete.accept(describeError.apply(failure)));
     }
 
     private <T> void startOperation(Task<T> task, Consumer<T> success, Consumer<Throwable> failure) {
         task.setOnSucceeded(event -> {
+            restoreRun.finish(PreparationDiagnostics.Status.COMPLETE);
             finishOperation();
             success.accept(task.getValue());
         });
         task.setOnFailed(event -> {
+            restoreRun.finish(task.getException() instanceof InterruptedException
+                    ? PreparationDiagnostics.Status.CANCELLED : PreparationDiagnostics.Status.FAILED);
             finishOperation();
             failure.accept(task.getException());
         });
@@ -1221,7 +1219,6 @@ public final class SlimdeoView {
 
     private void finishOperation() {
         operation = null;
-        restoreRun.finish();
         runningBatch = false;
         runningAnalysis = false;
         awakeControls.show(KeepAwake.Status.INACTIVE);
@@ -1303,6 +1300,7 @@ public final class SlimdeoView {
     }
 
     public void cancelOperation() {
+        restoreRun.finish(PreparationDiagnostics.Status.CANCELLED);
         draftPreview.discard();
         interruptOperation();
     }

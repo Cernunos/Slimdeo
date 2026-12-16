@@ -84,6 +84,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
 
     private static final class Session implements Locked {
         private final LocalStateFiles files;
+        private final Path directory;
         private final LocalAttemptJournal journal;
         private final LocalBatchArchive archive;
         private final WorkspaceRecovery workspaces;
@@ -91,6 +92,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
 
         private Session(LocalStateFiles files, Path directory) {
             this.files = files;
+            this.directory = directory;
             journal = new LocalAttemptJournal(files);
             archive = new LocalBatchArchive(files);
             workspaces = new WorkspaceRecovery(directory);
@@ -329,6 +331,7 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
                 LocalSleepPreference.clear(files);
                 LocalFolderCollections.clear(files);
                 files.delete(ExecutionCheckpoint.FILE_NAME);
+                LocalPreparationDiagnostics.purge(directory);
                 files.clearTemporary();
             });
             purgeAttempts();

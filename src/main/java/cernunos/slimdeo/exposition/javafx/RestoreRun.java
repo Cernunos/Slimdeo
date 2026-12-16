@@ -8,10 +8,13 @@ import javafx.concurrent.Task;
 import javafx.scene.control.ProgressBar;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.batch.RunPreparation;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Scope;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
 
 import static cernunos.slimdeo.exposition.javafx.BackgroundTask.background;
 
-/** Coalesces startup/reload preparation progress; has no conversion row or durable checkpoint. */
+/** Coalesces startup/reload preparation progress; without creating a conversion row. */
 final class RestoreRun {
     @FunctionalInterface
     interface Work {
@@ -23,11 +26,11 @@ final class RestoreRun {
     private final ProgressBar progress;
     private final PreparationPulse pulse;
 
-    RestoreRun(Messages messages, BatchFeedback feedback, ProgressBar progress) {
+    RestoreRun(Messages messages, BatchFeedback feedback, ProgressBar progress, PreparationDiagnostics diagnostics) {
         this.messages = messages;
         this.feedback = feedback;
         this.progress = progress;
-        pulse = new PreparationPulse(messages, update -> feedback.showProgress(progress, update));
+        pulse = new PreparationPulse(messages, update -> feedback.showProgress(progress, update), diagnostics, Scope.RESTORE);
     }
 
     Task<Optional<Snapshot>> start(Work work) {
@@ -37,8 +40,8 @@ final class RestoreRun {
         return background(() -> work.restore(run));
     }
 
-    void finish() {
-        pulse.finish();
+    void finish(Status status) {
+        pulse.finish(status);
     }
 
     boolean visibleWhile(boolean otherOperation) {

@@ -4,6 +4,8 @@ package cernunos.slimdeo.exposition.javafx;
 
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.function.Consumer;
+import javafx.scene.Node;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -57,8 +59,17 @@ final class BatchFeedback {
         progress.setProgress(update.fraction().orElse(ProgressBar.INDETERMINATE_PROGRESS));
     }
 
-    String getText() {
-        return status.getText();
+    /** Restore the previous status only if another operation has not replaced it. */
+    Consumer<String> temporaryStatus(String text, Node previousFocus, Consumer<String> showReport) {
+        String previous = status.getText();
+        setText(text);
+        return report -> {
+            if (text.equals(status.getText())) {
+                setText(previous);
+            }
+            Optional.ofNullable(previousFocus).ifPresent(Node::requestFocus);
+            showReport.accept(report);
+        };
     }
 
     void showDiskSpace(boolean editable, Optional<BatchWorkspaceReport> workspaceReport) {

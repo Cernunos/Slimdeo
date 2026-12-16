@@ -955,7 +955,7 @@ class LocalBatchStoreTest {
 
             assertTrue(locked.load().isEmpty());
             try (var paths = Files.list(state())) {
-                assertEquals(List.of("state.lock", "unrelated.properties", "workspaces"),
+                assertEquals(List.of("diagnostic.lock", "state.lock", "unrelated.properties", "workspaces"),
                         paths.map(path -> path.getFileName().toString()).sorted().toList());
             }
             assertFalse(Files.exists(workspaceRecord));

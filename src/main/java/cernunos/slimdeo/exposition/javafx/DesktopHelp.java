@@ -5,6 +5,7 @@ package cernunos.slimdeo.exposition.javafx;
 import java.nio.file.Path;
 import java.util.function.BooleanSupplier;
 import javafx.scene.Scene;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Scope;
 import javafx.scene.control.Button;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
@@ -46,7 +47,7 @@ final class DesktopHelp {
         var diagnostic = new MenuItem(messages.text("help.executionDiagnostic"));
         diagnostic.setId("execution-diagnostic");
         diagnostic.setOnAction(event -> dialogs.showReport("help.executionDiagnostic",
-                messages.format("help.executionDiagnosticDetails", diagnosticPath)));
+                messages.format("help.executionDiagnosticDetails", diagnosticPaths(diagnosticPath))));
         var purge = new MenuItem(messages.text("batch.data.purge"));
         purge.setId("batch-purge-all");
         purge.setOnAction(event -> purgeData.run());
@@ -54,6 +55,16 @@ final class DesktopHelp {
                 new SeparatorMenuItem(), purge);
         menu.setId("desktop-help");
         return menu;
+    }
+
+    private static String diagnosticPaths(Path conversion) {
+        var paths = new java.util.ArrayList<String>();
+        paths.add(conversion.toString());
+        for (Scope scope : Scope.values()) {
+            paths.add(conversion.resolveSibling(scope.fileName()).toString());
+            paths.add(conversion.resolveSibling(scope.previousFileName()).toString());
+        }
+        return String.join("\n", paths);
     }
 
     void installShortcuts(Scene scene, Button addFiles, BooleanSupplier canEditDraft, Button analyze, Button start, Button resume,
