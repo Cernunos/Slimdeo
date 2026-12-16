@@ -24,6 +24,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot B — approved source identity](lot-b-approved-source-identity-2026-12-16.md) — deterministic replacement reproduction and workspace binding.
 - [Lot B — candidate proof](lot-b-candidate-proof-2026-12-16.md) — candidate bytes bound to native verification, the durable checkpoint and publication.
 - [Lot B — publication receipts](lot-b-publication-receipts-2026-12-16.md) — full-file proof coverage in live results, saved batches and anonymous reports.
+- [Lot B — installer UI gate](lot-b-installer-ui-gate-2026-12-16.md) — same-EXE language checks, wrong-language refusal and diagnostics for failed delivery.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

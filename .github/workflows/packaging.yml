@@ -180,21 +180,22 @@ jobs:
           SLIMDEO_QUALIFICATION_CONTACT: ${{ github.server_url }}/${{ github.repository }}
         run: python packaging/qualify.py --build-dir target/beta-build --prior-build-dir target/beta-prior --media-sources target/private-media/sources.tar.xz --artifacts target/slimdeo-beta-windows
 
-      - name: Check that the installer chooses the Windows display language
+      - name: Qualify the welcome dialog of the exact EXE
+        id: wizard
         shell: powershell
-        continue-on-error: true
-        run: |
-          $setup = Get-ChildItem target/beta-build/installers -Filter '*.exe'
-          .\packaging\windows\qualify_ui.ps1 -Installer $setup.FullName -Screenshot target/slimdeo-beta-windows/installateur-systeme.png
+        run: .\packaging\windows\qualify_ui_gate.ps1 -Artifacts target/slimdeo-beta-windows -Diagnostics target/windows-installer-ui
 
-      - name: Inspect the French welcome dialog of the same EXE
-        shell: powershell
-        continue-on-error: true
-        run: |
-          $setup = Get-ChildItem target/beta-build/installers -Filter '*.exe'
-          .\packaging\windows\qualify_ui.ps1 -Installer $setup.FullName -Language fr -Screenshot target/slimdeo-beta-windows/installateur-fr.png
+      - name: Upload the failed wizard diagnostics
+        if: ${{ failure() && steps.wizard.outcome == 'failure' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: windows-installer-ui-failure
+          path: target/windows-installer-ui/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload the qualified EXE and app image
+        if: ${{ success() && steps.wizard.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: slimdeo-beta-windows-x64

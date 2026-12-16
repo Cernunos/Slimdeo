@@ -13,3 +13,11 @@ powershell.exe -NoProfile -File packaging/windows/qualify_ui.ps1 -Installer C:\t
 ```
 
 Use `-Language fr` or `-Language en` to test both translations of the same EXE. This complements silent installation. Install/Open Slimdeo, keyboard and SmartScreen/default download should be checked separately on physical Windows. See [distribution](../../docs/distribution.md) and [qualification](../../docs/qualification.md).
+
+Installable beta runs the same checks from Windows PowerShell 5.1 on the Windows x64 runner. The input directory comes from `packaging/qualify.py` and contains the installer already exercised by its installation and upgrade tests. The wrapper requires a single EXE and its SHA-256 entry, tests automatic and explicit French selection, then verifies rejection when the observed English wizard is expected to be French. That case must verify the welcome controls and cancel cleanly before reporting the mismatch.
+
+```powershell
+powershell.exe -NoProfile -File packaging/windows/qualify_ui_gate.ps1 -Artifacts target/slimdeo-beta-windows -Diagnostics target/windows-installer-ui
+```
+
+Successful checks add the transcript and both verified screenshots to the qualified bundle. A failed gate keeps those diagnostics apart from the staged installer for the workflow's failure upload.

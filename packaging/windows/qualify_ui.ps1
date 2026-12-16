@@ -5,7 +5,9 @@
 param(
     [Parameter(Mandatory)] [string] $Installer,
     [ValidateSet('auto', 'fr', 'en')] [string] $Language = 'auto',
-    [string] $Screenshot
+    [string] $Screenshot,
+    [ValidateSet('fr', 'en')] [string] $ExpectedLanguage,
+    [ValidatePattern('^[0-9a-f]{64}$')] [string] $ExpectedSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +15,8 @@ if ($PSEdition -eq 'Core') {
     # Windows PowerShell has the .NET Framework UI Automation and capture assemblies.
     $forward = @('-NoProfile', '-File', $PSCommandPath, '-Installer', $Installer, '-Language', $Language)
     if ($Screenshot) { $forward += @('-Screenshot', $Screenshot) }
+    if ($ExpectedLanguage) { $forward += @('-ExpectedLanguage', $ExpectedLanguage) }
+    if ($ExpectedSha256) { $forward += @('-ExpectedSha256', $ExpectedSha256) }
     & powershell.exe @forward
     exit $LASTEXITCODE
 }
@@ -52,15 +56,17 @@ function Wait-For([scriptblock] $Find, [string] $Description) {
 }
 
 function Get-SetupWindow {
-    $condition = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::NameProperty, $labels.SlimdeoTitle)
-    $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll(
-        [Windows.Automation.TreeScope]::Children, $condition)
-    foreach ($window in $windows) {
-        $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
-        if ($owner -and ($owner.Id -eq $started.Id -or ($owner.ProcessName -eq 'msiexec' -and
-                $owner.SessionId -eq $session -and $owner.StartTime -ge $launchTime))) {
-            return $window
+    foreach ($translation in $translations.Values) {
+        $condition = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, $translation.SlimdeoTitle)
+        $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [Windows.Automation.TreeScope]::Children, $condition)
+        foreach ($window in $windows) {
+            $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
+            if ($owner -and ($owner.Id -eq $started.Id -or ($owner.ProcessName -eq 'msiexec' -and
+                    $owner.SessionId -eq $session -and $owner.StartTime -ge $launchTime))) {
+                return $window
+            }
         }
     }
 }
@@ -95,7 +101,8 @@ function Test-WizardArtwork([Drawing.Bitmap] $Bitmap) {
 }
 
 function Save-VerifiedScreenshot($Window, [string] $Output) {
-    Add-Type -TypeDefinition @'
+    if (-not ('SlimdeoWizardCapture' -as [type])) {
+        Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
@@ -106,6 +113,7 @@ public static class SlimdeoWizardCapture
     public static extern bool PrintWindow(IntPtr window, IntPtr targetContext, uint flags);
 }
 '@
+    }
     $bounds = $Window.Current.BoundingRectangle
     $handle = [IntPtr] $Window.Current.NativeWindowHandle
     $bitmap = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
@@ -130,19 +138,27 @@ if (@(Get-RegisteredSlimdeo).Count -ne 0) {
     throw 'The interactive cancellation check needs a desktop without a Slimdeo installation.'
 }
 
-$expectedLanguage = $Language
+$requiredLanguage = $Language
 $launch = @{ FilePath = $package.FullName; PassThru = $true }
 if ($Language -eq 'auto') {
     $currentLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
-    $expectedLanguage = if ($currentLanguage -eq 'fr') { 'fr' } else { 'en' }
+    $requiredLanguage = if ($currentLanguage -eq 'fr') { 'fr' } else { 'en' }
 } else {
     $launch.ArgumentList = "SLIMDEO_WIZARD_LANGUAGE=$Language"
 }
+if ($ExpectedLanguage) { $requiredLanguage = $ExpectedLanguage }
 
-[xml]$strings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot "setup-$expectedLanguage.wxl")
-$labels = @{}
-foreach ($entry in $strings.WixLocalization.String) { $labels[$entry.Id] = $entry.InnerText }
+$translations = @{}
+foreach ($locale in @('en', 'fr')) {
+    [xml]$strings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot "setup-$locale.wxl")
+    $labels = @{}
+    foreach ($entry in $strings.WixLocalization.String) { $labels[$entry.Id] = $entry.InnerText }
+    $translations[$locale] = $labels
+}
 $hash = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
+if ($ExpectedSha256 -and $hash -ne $ExpectedSha256) {
+    throw 'The installer SHA-256 differs from the qualified package manifest.'
+}
 $installedLauncher = Join-Path $env:LOCALAPPDATA 'Slimdeo-Desktop\Slimdeo.exe'
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Slimdeo.lnk'
 if ((Test-Path -LiteralPath $installedLauncher) -or (Test-Path -LiteralPath $desktopShortcut)) {
@@ -160,13 +176,15 @@ try {
     }
     $started = Start-Process @launch
     $welcome = Wait-For { Get-SetupWindow } 'the Slimdeo installer window'
+    $observedLanguage = if ($welcome.Current.Name -eq $translations.fr.SlimdeoTitle) { 'fr' } else { 'en' }
+    $labels = $translations[$observedLanguage]
     $text = [Windows.Automation.ControlType]::Text
     $button = [Windows.Automation.ControlType]::Button
     $cancel = Wait-For { Get-WizardControl $welcome $labels.SlimdeoCancel $button } 'the Cancel button'
     if (-not (Get-WizardControl $welcome $labels.SlimdeoWelcome $text) -or
             -not (Get-WizardControl $welcome $labels.SlimdeoWelcomeDescription $text) -or
             -not (Get-WizardControl $welcome $labels.SlimdeoInstall $button)) {
-        throw "The actual Slimdeo welcome dialog does not match the $expectedLanguage translation."
+        throw "The Slimdeo welcome controls do not match the $observedLanguage window title."
     }
     if ($Screenshot) { Save-VerifiedScreenshot $welcome $Screenshot }
 
@@ -189,10 +207,13 @@ try {
     if ($hash -ne (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash) {
         throw 'The installer changed during qualification.'
     }
-    if ($log -and -not (Select-String -Quiet -LiteralPath $log -Pattern "SLIMDEO_WIZARD_LANGUAGE.*\b$expectedLanguage\b")) {
-        throw 'Windows Installer did not record the language selected by Slimdeo.'
+    if ($log -and -not (Select-String -Quiet -LiteralPath $log -Pattern "SLIMDEO_WIZARD_LANGUAGE.*\b$observedLanguage\b")) {
+        throw 'Windows Installer did not record the language observed in the Slimdeo wizard.'
     }
-    Write-Output "Verified the $expectedLanguage welcome dialog ($Language selection) and cancellation of $($package.Name), SHA-256 $hash."
+    if ($observedLanguage -ne $requiredLanguage) {
+        throw "The Slimdeo wizard displayed '$observedLanguage' instead of '$requiredLanguage' and was cancelled."
+    }
+    Write-Output "Verified the $observedLanguage welcome dialog ($Language selection) and cancellation of $($package.Name), SHA-256 $hash."
 } finally {
     if ($started -and -not $started.HasExited) {
         $window = Get-SetupWindow
