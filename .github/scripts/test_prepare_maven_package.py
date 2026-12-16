@@ -19,9 +19,9 @@ COMPILE_ERROR = "[ERROR] COMPILATION ERROR"
 
 
 class MavenPackagingPreflightTest(unittest.TestCase):
-    def assert_prepare(self, results, expected, host="Linux"):
+    def assert_prepare(self, results, expected, host="Linux", **kwargs):
         run = Mock(side_effect=results)
-        self.assertEqual(expected, preflight.prepare(host, run))
+        self.assertEqual(expected, preflight.prepare(host, run, **kwargs))
         for call in run.call_args_list:
             self.assertIn("--strict-checksums", call.args[0])
             self.assertIn("-Ppackaging", call.args[0])
@@ -60,6 +60,15 @@ class MavenPackagingPreflightTest(unittest.TestCase):
         self.assert_prepare([(1, MISSING), (1, "[ERROR] Checksum validation failed")], 1)
         self.assert_prepare([(1, MISSING), (1, RATE_LIMIT + "\n[ERROR] Checksum validation failed")], 1)
         self.assert_prepare([(1, MISSING), (1, RATE_LIMIT.replace("repo.maven.apache.org", "example.org"))], 1)
+
+    def test_seed_resolves_linux_classifier_and_test_provider(self):
+        calls = self.assert_prepare([(0, "")], 0, "Windows", linux_seed=True)
+        self.assertIn("-Djavafx.platform=linux", calls[0])
+        self.assertIn("-Dtest=JavaQualityTest", calls[0])
+        self.assertNotIn("-DskipTests", calls[0])
+
+    def test_offline_consumer_never_contacts_central(self):
+        self.assert_prepare([(1, MISSING)], 1, offline_only=True)
 
     def test_windows_uses_native_wrapper(self):
         calls = self.assert_prepare([(0, "")], 0, "Windows")

@@ -3,6 +3,7 @@
 
 """Preflight the real Maven packaging lifecycle before native installer qualification."""
 
+import argparse
 from pathlib import Path
 import platform
 import subprocess
@@ -13,10 +14,11 @@ ALTERNATE = ".github/maven-packaging-settings.xml"
 CENTRAL = ("https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2")
 
 
-def maven_command(host):
+def maven_command(host, linux_seed=False):
     wrapper = ["cmd.exe", "/d", "/c", "mvnw.cmd"] if host == "Windows" else ["./mvnw"]
+    args = ["-Djavafx.platform=linux", "-Dtest=JavaQualityTest"] if linux_seed else ["-DskipTests"]
     return wrapper + ["--batch-mode", "--no-transfer-progress", "--strict-checksums",
-                      "-Ppackaging", "-DskipTests", "package"]
+                      "-Ppackaging", *args, "package"]
 
 
 def run_maven(command):
@@ -44,11 +46,11 @@ def central_rate_limited(errors):
                  or "status: 429" in errors))
 
 
-def prepare(host, run=run_maven):
-    command = maven_command(host)
+def prepare(host, run=run_maven, linux_seed=False, offline_only=False):
+    command = maven_command(host, linux_seed)
     print("Preflight: try the exact packaging profile from the local Maven cache.", flush=True)
     code, errors = run(command + ["--offline"])
-    if code == 0 or not missing_offline_artifacts(errors):
+    if code == 0 or offline_only or not missing_offline_artifacts(errors):
         return code
 
     print("Preflight: missing cached artifacts; resolve from Maven Central.", flush=True)
@@ -68,4 +70,9 @@ def prepare(host, run=run_maven):
 
 
 if __name__ == "__main__":
-    sys.exit(prepare(platform.system()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--linux-seed", action="store_true", help="Resolve Linux JavaFX and the real test provider.")
+    mode.add_argument("--offline-only", action="store_true", help="Require a complete pre-resolved Maven repository.")
+    args = parser.parse_args()
+    sys.exit(prepare(platform.system(), linux_seed=args.linux_seed, offline_only=args.offline_only))

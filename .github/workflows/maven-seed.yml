@@ -1,0 +1,60 @@
+name: Prepare Maven dependencies
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve Windows and Linux Maven dependencies
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+            .github/maven-packaging-settings.xml
+            .github/scripts/prepare-maven-package.py
+            .github/workflows/maven-seed.yml
+
+      - name: Test the Maven packaging preflight policy
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Resolve the Windows packaging profile
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py
+
+      - name: Resolve the packaging profile with Linux JavaFX and a real test provider
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py --linux-seed
+
+      - name: Stage only the dependency repository
+        run: |
+          $linuxGraphics = Get-ChildItem target/packaging-dependencies -Filter 'javafx-graphics-*-linux.jar'
+          $windowsGraphics = Get-ChildItem target/packaging-dependencies -Filter 'javafx-graphics-*-win.jar'
+          if (!$linuxGraphics -or !$windowsGraphics) { throw 'Expected both JavaFX classifiers from the resolved packaging profiles.' }
+          $source = Join-Path $env:USERPROFILE '.m2/repository'
+          if (!(Test-Path -LiteralPath $source -PathType Container)) { throw 'Maven repository missing.' }
+          New-Item -ItemType Directory -Force target/maven-repository | Out-Null
+          Copy-Item -Path (Join-Path $source '*') -Destination target/maven-repository -Recurse -Force -ErrorAction Stop
+
+      - name: Transfer the dependency repository to the consumer jobs in this run
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: maven-repository
+          path: target/maven-repository/
+          if-no-files-found: error
+          retention-days: 1
