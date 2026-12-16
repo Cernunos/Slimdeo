@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.application.Platform;
@@ -27,6 +28,8 @@ import cernunos.slimdeo.application.batch.AnalysisObservations.Snapshot;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.ExecutionTiming;
+import cernunos.slimdeo.application.batch.RunPreparation;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.AttemptDetails;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.EncoderInvocation;
@@ -41,7 +44,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named = "slimdeo.ui.integration", matches = "true")
-class AnalysisProgressUiTest {
+class ExecutionProgressUiTest {
     @BeforeAll
     static void startToolkit() { Platform.startup(() -> Platform.setImplicitExit(false)); }
     @AfterAll
@@ -57,6 +60,89 @@ class AnalysisProgressUiTest {
         });
         Platform.runLater(task);
         task.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void startupReadProgressIsAccessibleAndStopsOnFailureInFrenchAndGerman() throws Exception {
+        for (Locale locale : List.of(Locale.FRENCH, Locale.GERMAN)) {
+            var rendered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var finished = new java.util.concurrent.CompletableFuture<Void>();
+            var verified = new java.util.concurrent.CompletableFuture<Void>();
+            var setup = new FutureTask<Void>(() -> {
+                var messages = new Messages(locale);
+                var feedback = new BatchFeedback();
+                var progress = new ProgressBar();
+                progress.setMaxWidth(Double.MAX_VALUE);
+                var window = new Stage();
+                var content = new VBox(6, progress, feedback.controls(window, messages, Optional::empty));
+                window.setScene(new Scene(content, 720, 180));
+                window.show();
+                var label = (Label) content.lookup("#batch-feedback");
+                var run = new RestoreRun(messages, feedback, progress);
+                var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE,
+                        Optional.of(new ReadProgress(25, 100, Duration.ofSeconds(1), ReadProgress.Purpose.OUTPUT)),
+                        Optional.empty());
+                label.textProperty().addListener((property, previous, next) -> {
+                    if (next.contains(FingerprintText.describe(messages, phase.read().orElseThrow()))) {
+                        Platform.runLater(() -> {
+                            try {
+                                content.applyCss();
+                                content.layout();
+                                assertEquals(label.getText(), label.queryAccessibleAttribute(AccessibleAttribute.TEXT));
+                                assertEquals(messages.text("batch.restoring"), progress.getAccessibleText());
+                                assertEquals(0.25, progress.getProgress());
+                                assertTrue(label.getWidth() <= 720 && label.getBoundsInParent().getMaxY() <= 180);
+                                verified.complete(null);
+                            } catch (Throwable failure) {
+                                verified.completeExceptionally(failure);
+                            } finally {
+                                rendered.countDown();
+                            }
+                        });
+                    }
+                });
+                var task = run.start(observations -> {
+                    observations.accept(phase);
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Test did not release restore");
+                    }
+                    throw new java.io.IOException("Synthetic restore failure");
+                });
+                progress.setAccessibleText(run.accessibleText(false));
+                assertTrue(run.visibleWhile(false));
+                task.setOnFailed(event -> {
+                    run.finish();
+                    progress.setVisible(run.visibleWhile(false));
+                    progress.setManaged(progress.isVisible());
+                    try {
+                        assertFalse(progress.isVisible());
+                        assertInstanceOf(java.io.IOException.class, task.getException());
+                        finished.complete(null);
+                    } catch (Throwable failure) {
+                        finished.completeExceptionally(failure);
+                    } finally {
+                        window.close();
+                    }
+                });
+                task.setOnSucceeded(event -> {
+                    run.finish();
+                    window.close();
+                    finished.completeExceptionally(new AssertionError("Expected failed restore"));
+                });
+                Thread.ofPlatform().daemon().start(task);
+                return null;
+            });
+            Platform.runLater(setup);
+            try {
+                setup.get(10, TimeUnit.SECONDS);
+                assertTrue(rendered.await(10, TimeUnit.SECONDS), "Expected actual digest feedback on a JavaFX pulse");
+                verified.get(10, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+            finished.get(10, TimeUnit.SECONDS);
+        }
     }
 
     private static void verify(Locale locale) {

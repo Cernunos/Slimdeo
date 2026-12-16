@@ -95,6 +95,57 @@ class DurableAv1BatchTest {
     }
 
     @Test
+    void startupObservesSavedOutputProofWithoutReplacingTheConversionCheckpoint() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 95, update -> { });
+        var checkpoint = Files.readString(controller.executionCheckpointPath());
+        var preparations = new ArrayList<RunPreparation>();
+        var restored = controller.restore(preparations::add).orElseThrow();
+
+        assertEquals(RunPreparation.Phase.RECOVER_WORKSPACE, preparations.getFirst().phase());
+        assertTrue(preparations.stream().anyMatch(value -> value.phase() == RunPreparation.Phase.RECOVER_QUEUE));
+        assertTrue(preparations.stream().flatMap(value -> value.read().stream()).anyMatch(value ->
+                value.purpose() == ReadProgress.Purpose.OUTPUT && value.bytesRead() == 8));
+        assertTrue(preparations.getLast().read().isEmpty(), "Completed output read must not remain active");
+        assertEquals(State.PUBLISHED, restored.updates().getFirst().state());
+        assertEquals(PublishedOutputStatus.MATCHES, restored.updates().getFirst().outputStatus().orElseThrow());
+        assertEquals(checkpoint, Files.readString(controller.executionCheckpointPath()));
+        assertEquals(1, fixture.encoder.encodes);
+        assertEquals("original bytes", Files.readString(fixture.source));
+        assertEquals("verified", Files.readString(fixture.output));
+    }
+
+    @Test
+    void startupReportsStoreUnavailableAndCanBeRetriedWithoutLosingEvidence() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 95, update -> { });
+        var checkpoint = Files.readString(controller.executionCheckpointPath());
+        var preparations = new ArrayList<RunPreparation>();
+        try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
+            var failure = assertThrows(BatchStoreException.class, () -> controller.restore(preparations::add));
+            assertEquals(BatchStoreException.Reason.IN_USE, failure.reason());
+        }
+        assertEquals(RunPreparation.Phase.RECOVER_WORKSPACE, preparations.getFirst().phase());
+        assertEquals(checkpoint, Files.readString(controller.executionCheckpointPath()));
+        assertEquals(State.PUBLISHED, controller.restore().orElseThrow().updates().getFirst().state());
+        assertEquals(1, fixture.encoder.encodes);
+    }
+
+    @Test
+    void startupWithoutASavedBatchDoesNotCreateConversionEvidence() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        var preparations = new ArrayList<RunPreparation>();
+        assertTrue(controller.restore(preparations::add).isEmpty());
+        assertEquals(List.of(RunPreparation.Phase.RECOVER_WORKSPACE),
+                preparations.stream().map(RunPreparation::phase).toList());
+        assertFalse(Files.exists(controller.executionCheckpointPath()));
+        assertEquals(0, fixture.encoder.encodes);
+    }
+
+    @Test
     void observesCandidateThenSourceProofWithoutChangingPublication() throws Exception {
         var fixture = new Fixture();
         var reads = new ArrayList<ReadProgress>();

@@ -79,7 +79,7 @@ final class BatchRun {
     private void showPendingUpdates() {
         var preparation = pendingPreparation.getAndSet(null);
         if (preparation != null) {
-            showProgress.accept(preparationProgress(preparation));
+            showProgress.accept(preparationProgress(messages, preparation));
         }
         for (Update update : pending.drain()) {
             showRow.accept(update);
@@ -102,7 +102,7 @@ final class BatchRun {
         };
     }
 
-    private Progress preparationProgress(RunPreparation preparation) {
+    static Progress preparationProgress(Messages messages, RunPreparation preparation) {
         String label = messages.text("batch.preparation." + preparation.phase().name());
         String phase = preparation.read().map(read -> label + " · " + FingerprintText.describe(messages, read))
                 .orElse(label);

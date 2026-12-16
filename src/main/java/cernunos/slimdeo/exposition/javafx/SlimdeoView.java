@@ -72,6 +72,8 @@ import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Analysis;
 import cernunos.slimdeo.exposition.javafx.DraftPreviewState.AnalysisOutcome;
 
+import static cernunos.slimdeo.exposition.javafx.BackgroundTask.background;
+
 public final class SlimdeoView {
     private final VideoInspector inspector;
     private final BatchFiles batchFiles;
@@ -91,6 +93,7 @@ public final class SlimdeoView {
     private final BatchResultControls resultControls;
     private final BatchSettings settings;
     private final DraftPreview draftPreview;
+    private final RestoreRun restoreRun;
     private final List<Path> files = new ArrayList<>();
     private final LinkedHashSet<Path> folders = new LinkedHashSet<>();
     private final LinkedHashSet<Path> excludedSources = new LinkedHashSet<>();
@@ -168,6 +171,7 @@ public final class SlimdeoView {
         this.sleepPreference = sleepPreference;
         this.folderCollections = folderCollections;
         messages = new Messages(locale, bundledTools);
+        restoreRun = new RestoreRun(messages, feedback, phaseProgress);
         awakeControls = new KeepAwakeControls(messages, keepAwakeEnabled, awakeMayDeferLock);
         draftPreview = new DraftPreview(planner, messages, this::previewStarted, feedback::setText,
                 this::showPreview, this::previewFailed);
@@ -1009,8 +1013,7 @@ public final class SlimdeoView {
         }
         draftPreview.discard();
         queueAvailable = false;
-        feedback.setText(messages.text("batch.restoring"));
-        startOperation(background(batch::restore), snapshot -> {
+        startOperation(restoreRun.start(batch::restore), snapshot -> {
             boolean sameBatch = snapshot.filter(restored -> savedBatch != null && savedBatch.id().equals(restored.id()))
                     .isPresent();
             queueAvailable = true;
@@ -1202,15 +1205,6 @@ public final class SlimdeoView {
         startOperation(background(diagnostic), complete, failure -> complete.accept(describeError.apply(failure)));
     }
 
-    private static <T> Task<T> background(Callable<T> work) {
-        return new Task<>() {
-            @Override
-            protected T call() throws Exception {
-                return work.call();
-            }
-        };
-    }
-
     private <T> void startOperation(Task<T> task, Consumer<T> success, Consumer<Throwable> failure) {
         task.setOnSucceeded(event -> {
             finishOperation();
@@ -1227,6 +1221,7 @@ public final class SlimdeoView {
 
     private void finishOperation() {
         operation = null;
+        restoreRun.finish();
         runningBatch = false;
         runningAnalysis = false;
         awakeControls.show(KeepAwake.Status.INACTIVE);
@@ -1271,9 +1266,8 @@ public final class SlimdeoView {
         finishCurrent.setDisable(!runningBatch || finishRequested || cancel.isDisabled());
         boolean previewInProgress = draftPreview.isRunning();
         show(cancelImport, previewInProgress);
-        show(phaseProgress, runningBatch || runningAnalysis || previewInProgress);
-        phaseProgress.setAccessibleText(messages.text(!previewInProgress ? "batch.progress.accessible"
-                : "batch.import.accessible"));
+        show(phaseProgress, restoreRun.visibleWhile(runningBatch || runningAnalysis || previewInProgress));
+        phaseProgress.setAccessibleText(restoreRun.accessibleText(previewInProgress));
         show(resume, !runningBatch && savedBatch != null && savedBatch.resumable());
         resume.setDisable(busy || !queueAvailable);
         newBatch.setDisable(!queueAvailable);

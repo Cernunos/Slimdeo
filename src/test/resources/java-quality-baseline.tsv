@@ -8,7 +8,7 @@ COMPLEXITY	15	cernunos.slimdeo.bootstrap.DesktopOptions#from(Map<String,String>)
 COMPLEXITY	19	cernunos.slimdeo.domain.quality.PublicationPolicy#assess(QualityTarget,PublicationEvidence,boolean)
 COMPLEXITY	21	cernunos.slimdeo.exposition.javafx.BatchTable#show(BatchPlan,List<Update>,List<UUID>,Optional<BatchRecipe>,boolean,Optional<ContentDiscovery>,Set<Path>,Set<Path>)
 COMPLEXITY	15	cernunos.slimdeo.exposition.javafx.Messages#conversionResult(Av1ConversionResult,boolean)
-COMPLEXITY	34	cernunos.slimdeo.exposition.javafx.SlimdeoView#refreshActions()
+COMPLEXITY	33	cernunos.slimdeo.exposition.javafx.SlimdeoView#refreshActions()
 COMPLEXITY	22	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte[])
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAudio#compareTranscoded(Path,Path,Path,Row,Row,AudioMode,BigDecimal,BigDecimal,Duration)
 COMPLEXITY	16	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAudio#readSignal(Path,int,int,String,BigDecimal,BigDecimal,boolean)
@@ -29,8 +29,7 @@ METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
 TYPE_LINES	424	cernunos.slimdeo.exposition.javafx.BatchTable
 TYPE_LINES	566	cernunos.slimdeo.exposition.javafx.Messages
-TYPE_LINES	1249	cernunos.slimdeo.exposition.javafx.SlimdeoView
+TYPE_LINES	1241	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
-TYPE_METHODS	36	cernunos.slimdeo.application.batch.DurableAv1Batch
 TYPE_METHODS	65	cernunos.slimdeo.exposition.javafx.Messages
-TYPE_METHODS	77	cernunos.slimdeo.exposition.javafx.SlimdeoView
+TYPE_METHODS	76	cernunos.slimdeo.exposition.javafx.SlimdeoView
