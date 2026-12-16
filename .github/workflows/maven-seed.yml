@@ -43,11 +43,16 @@ jobs:
 
       - name: Stage only the dependency repository
         run: |
-          $linuxGraphics = Get-ChildItem target/packaging-dependencies -Filter 'javafx-graphics-*-linux.jar'
-          $windowsGraphics = Get-ChildItem target/packaging-dependencies -Filter 'javafx-graphics-*-win.jar'
-          if (!$linuxGraphics -or !$windowsGraphics) { throw 'Expected both JavaFX classifiers from the resolved packaging profiles.' }
           $source = Join-Path $env:USERPROFILE '.m2/repository'
           if (!(Test-Path -LiteralPath $source -PathType Container)) { throw 'Maven repository missing.' }
+          [xml]$pom = Get-Content -Raw -LiteralPath pom.xml
+          $version = $pom.project.properties.'javafx.version'
+          foreach ($module in @('javafx-base', 'javafx-controls', 'javafx-graphics')) {
+            foreach ($classifier in @('win', 'linux')) {
+              $jar = Join-Path $source "org/openjfx/$module/$version/$module-$version-$classifier.jar"
+              if (!(Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Required JavaFX artifact missing: $module/$classifier" }
+            }
+          }
           New-Item -ItemType Directory -Force target/maven-repository | Out-Null
           Copy-Item -Path (Join-Path $source '*') -Destination target/maven-repository -Recurse -Force -ErrorAction Stop
 

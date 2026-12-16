@@ -2,6 +2,8 @@
 
 import importlib.util
 import re
+import tempfile
+import shutil
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -25,8 +27,8 @@ class MavenPackagingPreflightTest(unittest.TestCase):
         self.assertEqual(expected, preflight.prepare(host, run, **kwargs))
         for call in run.call_args_list:
             self.assertIn("--strict-checksums", call.args[0])
-            self.assertIn("-Ppackaging", call.args[0])
-            self.assertIn("package", call.args[0])
+            self.assertTrue("package" in call.args[0]
+                            or any(arg.endswith(":get") for arg in call.args[0]))
         self.assertEqual(len(results), run.call_count)
         return [call.args[0] for call in run.call_args_list]
 
@@ -62,11 +64,27 @@ class MavenPackagingPreflightTest(unittest.TestCase):
         self.assert_prepare([(1, MISSING), (1, RATE_LIMIT + "\n[ERROR] Checksum validation failed")], 1)
         self.assert_prepare([(1, MISSING), (1, RATE_LIMIT.replace("repo.maven.apache.org", "example.org"))], 1)
 
-    def test_seed_resolves_linux_classifier_and_test_provider(self):
-        calls = self.assert_prepare([(0, "")], 0, "Windows", linux_seed=True)
-        self.assertIn("-Djavafx.platform=linux", calls[0])
-        self.assertIn("-Dtest=JavaQualityTest", calls[0])
-        self.assertNotIn("-DskipTests", calls[0])
+    def test_seed_resolves_linux_classifiers_explicitly_and_real_test_provider(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            shutil.copyfile(preflight.ROOT / "pom.xml", root / "pom.xml")
+            deps = root / "target/packaging-dependencies"
+            deps.mkdir(parents=True)
+            version = preflight.ET.parse(root / "pom.xml").findtext(
+                "m:properties/m:javafx.version", namespaces={"m": "http://maven.apache.org/POM/4.0.0"})
+            modules = ["javafx-base", "javafx-controls", "javafx-graphics"]
+            for module in modules:
+                (deps / f"{module}-{version}-win.jar").touch()
+            calls = self.assert_prepare([(0, "")] * 4, 0, "Windows", linux_seed=True, root=root)
+            self.assertIn("-Dtest=JavaQualityTest", calls[0])
+            self.assertNotIn("-DskipTests", calls[0])
+            for module, call in zip(modules, calls[1:]):
+                self.assertIn(f"-Dartifact=org.openjfx:{module}:{version}:jar:linux", call)
+                self.assertIn("-Dtransitive=false", call)
+                self.assertNotIn("-Djavafx.platform=linux", call)
+            (deps / f"javafx-graphics-{version}-win.jar").unlink()
+            with self.assertRaisesRegex(ValueError, "required JavaFX modules"):
+                preflight.linux_classifier_commands("Windows", root)
 
     def test_offline_consumer_never_contacts_central(self):
         self.assert_prepare([(1, MISSING)], 1, offline_only=True)

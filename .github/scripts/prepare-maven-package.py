@@ -8,17 +8,42 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 ALTERNATE = ".github/maven-packaging-settings.xml"
 CENTRAL = ("https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2")
 
 
-def maven_command(host, linux_seed=False):
+def maven_prefix(host):
     wrapper = ["cmd.exe", "/d", "/c", "mvnw.cmd"] if host == "Windows" else ["./mvnw"]
-    args = ["-Djavafx.platform=linux", "-Dtest=JavaQualityTest"] if linux_seed else ["-DskipTests"]
-    return wrapper + ["--batch-mode", "--no-transfer-progress", "--strict-checksums",
-                      "-Ppackaging", *args, "package"]
+    return wrapper + ["--batch-mode", "--no-transfer-progress", "--strict-checksums"]
+
+
+def maven_command(host, resolve_test_provider=False):
+    args = ["-Dtest=JavaQualityTest"] if resolve_test_provider else ["-DskipTests"]
+    return maven_prefix(host) + ["-Ppackaging", *args, "package"]
+
+
+def linux_classifier_commands(host, root=ROOT):
+    # Resolve exact classifiers explicitly: overriding javafx.platform across OSes in
+    # the OpenJFX parent POM can produce a recursive expression and retain the host classifier.
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    pom = ET.parse(root / "pom.xml")
+    version = pom.findtext("m:properties/m:javafx.version", namespaces=ns)
+    plugin = pom.findtext(
+        ".//m:plugin[m:artifactId='maven-dependency-plugin']/m:version", namespaces=ns)
+    if not version or not plugin:
+        raise ValueError("The packaging profile must pin JavaFX and the Maven dependency plugin.")
+    suffix = f"-{version}-" + ("win.jar" if host == "Windows" else "linux.jar")
+    native = root / "target/packaging-dependencies"
+    modules = sorted(path.name.removesuffix(suffix) for path in native.glob(f"javafx-*{suffix}"))
+    if not {"javafx-base", "javafx-controls", "javafx-graphics"}.issubset(modules):
+        raise ValueError("The native packaging profile did not collect the required JavaFX modules.")
+    return [maven_prefix(host) + [
+        f"org.apache.maven.plugins:maven-dependency-plugin:{plugin}:get",
+        f"-Dartifact=org.openjfx:{module}:{version}:jar:linux", "-Dtransitive=false"]
+        for module in modules]
 
 
 def run_maven(command):
@@ -46,9 +71,8 @@ def central_rate_limited(errors):
                  or "status: 429" in errors))
 
 
-def prepare(host, run=run_maven, linux_seed=False, offline_only=False):
-    command = maven_command(host, linux_seed)
-    print("Preflight: try the exact packaging profile from the local Maven cache.", flush=True)
+def prepare_command(command, run, offline_only=False):
+    print("Preflight: try the Maven operation from the local cache.", flush=True)
     code, errors = run(command + ["--offline"])
     if code == 0 or offline_only or not missing_offline_artifacts(errors):
         return code
@@ -67,6 +91,17 @@ def prepare(host, run=run_maven, linux_seed=False, offline_only=False):
     print("Preflight: verify that the resolved packaging profile now works offline.", flush=True)
     code, _ = run(command + ["--offline"])
     return code
+
+
+def prepare(host, run=run_maven, linux_seed=False, offline_only=False, root=ROOT):
+    code = prepare_command(maven_command(host, resolve_test_provider=linux_seed), run, offline_only)
+    if code != 0 or not linux_seed:
+        return code
+    for command in linux_classifier_commands(host, root):
+        code = prepare_command(command, run, offline_only)
+        if code != 0:
+            return code
+    return 0
 
 
 if __name__ == "__main__":
