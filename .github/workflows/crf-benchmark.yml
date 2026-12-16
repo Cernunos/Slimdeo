@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/actions/qualified-ffmpeg/**'
       - '.github/actions/maven-benchmark-build/**'
+      - '.github/actions/maven-offline-inputs/**'
+      - '.github/scripts/prepare-maven-distribution.py'
+      - '.mvn/wrapper/maven-wrapper.properties'
       - '.github/workflows/maven-seed.yml'
       - '.github/scripts/prepare-maven-package.py'
       - '.github/workflows/crf-benchmark.yml'
