@@ -19,20 +19,18 @@ import cernunos.slimdeo.exposition.javafx.DraftPreviewState.Discovery;
 final class DraftPreview {
     private final PauseTransition editDelay = new PauseTransition(Duration.millis(250));
     private final PlanAv1Batch planner;
-    private final Messages messages;
+    private final PreparationPulse pulse;
     private final Runnable onStarted;
-    private final Consumer<String> onProgress;
     private final Consumer<ImportResult> onFinished;
     private final Runnable onFailed;
     private final DraftPreviewState state = new DraftPreviewState();
     private Task<ImportResult> runningTask;
 
-    DraftPreview(PlanAv1Batch planner, Messages messages, Runnable onStarted, Consumer<String> onProgress,
+    DraftPreview(PlanAv1Batch planner, Messages messages, Runnable onStarted, Consumer<BatchRun.Progress> onProgress,
                  Consumer<ImportResult> onFinished, Runnable onFailed) {
         this.planner = planner;
-        this.messages = messages;
+        this.pulse = new PreparationPulse(messages, onProgress);
         this.onStarted = onStarted;
-        this.onProgress = onProgress;
         this.onFinished = onFinished;
         this.onFailed = onFailed;
     }
@@ -90,6 +88,7 @@ final class DraftPreview {
     }
 
     private void stopDiscovery() {
+        pulse.finish();
         editDelay.stop();
         editDelay.setOnFinished(null);
         var superseded = runningTask;
@@ -104,28 +103,19 @@ final class DraftPreview {
             return;
         }
         editDelay.setOnFinished(null);
-        var task = new Task<ImportResult>() {
-            @Override
-            protected ImportResult call() throws InterruptedException {
-                return planner.plan(ticket.request(), ticket.inventory(), progress ->
-                        updateMessage(messages.format("batch.import.progress", progress.directoriesVisited(),
-                                progress.filesVisited(), progress.videosFound())));
-            }
-        };
-        task.messageProperty().addListener((property, previous, message) -> {
-            if (state.isDiscovering(ticket) && !message.isBlank()) {
-                onProgress.accept(message);
-            }
-        });
+        var observations = pulse.start();
+        var task = BackgroundTask.background(() -> planner.planObserved(ticket.request(), ticket.inventory(), observations));
         task.setOnSucceeded(event -> {
             var result = task.getValue();
             if (state.complete(ticket, result)) {
+                pulse.finish();
                 runningTask = null;
                 onFinished.accept(result);
             }
         });
         task.setOnFailed(event -> {
             if (state.fail(ticket)) {
+                pulse.finish();
                 runningTask = null;
                 onFailed.run();
             }

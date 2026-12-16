@@ -86,10 +86,16 @@ public interface BatchFiles {
 
     /** Returns the digest only if the direct file still has its discovery identity. */
     default Optional<String> sourceFingerprint(Path source, FileIdentity observed) throws IOException, InterruptedException {
+        return sourceFingerprint(source, observed, ignored -> { });
+    }
+
+    /** Observes the same existing fingerprint, preserving identity validation. */
+    default Optional<String> sourceFingerprint(Path source, FileIdentity observed, Consumer<ReadProgress> progress)
+            throws IOException, InterruptedException {
         if (sourceIdentity(source).filter(observed::equals).isEmpty()) {
             return Optional.empty();
         }
-        String fingerprint = sha256(source);
+        String fingerprint = sha256(source, progress);
         return sourceIdentity(source).filter(observed::equals).map(ignored -> fingerprint);
     }
 

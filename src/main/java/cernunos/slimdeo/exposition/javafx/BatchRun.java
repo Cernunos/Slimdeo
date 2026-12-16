@@ -12,6 +12,7 @@ import javafx.animation.AnimationTimer;
 import javafx.concurrent.Task;
 import cernunos.slimdeo.application.batch.BatchRunControl;
 import cernunos.slimdeo.application.batch.RunPreparation;
+import cernunos.slimdeo.application.batch.DiscoveryProgress;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 
@@ -105,8 +106,17 @@ final class BatchRun {
     static Progress preparationProgress(Messages messages, RunPreparation preparation) {
         String label = messages.text("batch.preparation." + preparation.phase().name());
         String phase = preparation.read().map(read -> label + " · " + FingerprintText.describe(messages, read))
-                .orElse(label);
+                .orElseGet(() -> preparation.discovery().map(progress -> label + " · " + discoveryText(messages, progress))
+                        .orElse(label));
         return new Progress(ExecutionTimingText.describePreparation(messages, phase, preparation.timing()), preparation.fraction());
+    }
+
+    private static String discoveryText(Messages messages, DiscoveryProgress progress) {
+        return switch (progress) {
+            case DiscoveryProgress.Scan scan -> messages.format("batch.import.progress", scan.counts().directoriesVisited(),
+                    scan.counts().filesVisited(), scan.counts().videosFound());
+            case DiscoveryProgress.Count count -> messages.format("batch.import.count", count.completed(), count.total());
+        };
     }
 
     private Progress progress(Update update) {

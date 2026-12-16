@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -49,6 +50,11 @@ final class BatchFeedback {
 
     void setText(String text) {
         status.setText(text);
+    }
+
+    void showProgress(ProgressBar progress, BatchRun.Progress update) {
+        setText(update.text());
+        progress.setProgress(update.fraction().orElse(ProgressBar.INDETERMINATE_PROGRESS));
     }
 
     String getText() {
