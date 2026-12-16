@@ -173,7 +173,7 @@ public final class SlimdeoView {
         messages = new Messages(locale, bundledTools);
         restoreRun = new RestoreRun(messages, feedback, phaseProgress);
         awakeControls = new KeepAwakeControls(messages, keepAwakeEnabled, awakeMayDeferLock);
-        draftPreview = new DraftPreview(planner, messages, this::previewStarted, feedback::setText,
+        draftPreview = new DraftPreview(planner, messages, this::previewStarted, update -> feedback.showProgress(phaseProgress, update),
                 this::showPreview, this::previewFailed);
         rows = new BatchTable(messages);
         batchResults = new BatchResults(messages);

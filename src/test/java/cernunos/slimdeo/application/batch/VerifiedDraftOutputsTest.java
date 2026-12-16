@@ -17,6 +17,7 @@ import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.application.batch.PublishedOutputs.Proof;
 import cernunos.slimdeo.application.batch.PublishedOutputs.Snapshot;
 import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
 import cernunos.slimdeo.domain.batch.FileIdentity;
@@ -67,8 +68,14 @@ class VerifiedDraftOutputsTest {
                 new Proof(root.resolve("previous-location.mkv"), Files.size(moved), files.sha256(confirmed)),
                 new Proof(root.resolve("deleted.mkv"), Files.size(confirmed), files.sha256(confirmed))));
         partial = true;
-        var result = planner.plan(request().withExcludedVerifiedOutputs(
-                Set.of(confirmed, suffixOnly, wrongSize, replaced, moved, unavailable)), ignored -> { });
+        var events = new ArrayList<RunPreparation>();
+        var result = planner.planObserved(request().withExcludedVerifiedOutputs(
+                Set.of(confirmed, suffixOnly, wrongSize, replaced, moved, unavailable)), Optional.empty(), events::add);
+        var reads = events.stream().filter(event -> event.phase() == RunPreparation.Phase.DISCOVERY_PROOFS)
+                .flatMap(event -> event.read().stream()).toList();
+        assertTrue(reads.stream().allMatch(read -> read.purpose() == ReadProgress.Purpose.OUTPUT));
+        assertTrue(reads.stream().anyMatch(read -> read.bytesRead() == history.getFirst().sizeBytes()));
+
 
         assertEquals(Set.of(confirmed), result.verifiedOutputs());
         assertTrue(result.publicationHistoryPartial());
@@ -227,7 +234,7 @@ class VerifiedDraftOutputsTest {
         }
 
         @Override
-        public Optional<String> sourceFingerprint(Path source, FileIdentity observed)
+        public Optional<String> sourceFingerprint(Path source, FileIdentity observed, Consumer<ReadProgress> progress)
                 throws IOException, InterruptedException {
             fingerprintCalls.merge(source, 1, Integer::sum);
             if (cancelFingerprint) {
@@ -236,7 +243,7 @@ class VerifiedDraftOutputsTest {
             if (unavailable.filter(source::equals).isPresent()) {
                 throw new IOException("Cannot read the file");
             }
-            return delegate.sourceFingerprint(source, observed);
+            return delegate.sourceFingerprint(source, observed, progress);
         }
 
         @Override

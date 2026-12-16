@@ -8,6 +8,7 @@ import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
 import cernunos.slimdeo.application.batch.VideoContentProbe;
 import cernunos.slimdeo.application.conversion.SelectLut;
 import cernunos.slimdeo.application.files.BatchFiles;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.domain.batch.FileIdentity;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.BatchRecipe;
@@ -360,9 +361,9 @@ class MeasureDraftInventory {
         }
 
         @Override
-        public Optional<String> sourceFingerprint(Path source, FileIdentity observed) throws IOException, InterruptedException {
+        public Optional<String> sourceFingerprint(Path source, FileIdentity observed, Consumer<ReadProgress> progress) throws IOException, InterruptedException {
             fingerprintChecks++;
-            var fingerprint = local.sourceFingerprint(source, observed);
+            var fingerprint = local.sourceFingerprint(source, observed, progress);
             if (fingerprint.isPresent()) {
                 fingerprintBytes += observed.sizeBytes();
             }

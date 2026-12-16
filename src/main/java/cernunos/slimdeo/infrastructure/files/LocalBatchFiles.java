@@ -4,16 +4,12 @@ package cernunos.slimdeo.infrastructure.files;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -90,124 +86,6 @@ public final class LocalBatchFiles implements BatchFiles {
         return new ScanResult(List.of(), List.of(new ScanIssue(root, reason)), new ScanProgress(0, 0, 0));
     }
 
-    private static final class DirectoryScan extends SimpleFileVisitor<Path> {
-        private static final int PROGRESS_INTERVAL = 64;
-
-        private final Set<Path> excluded;
-        private final Consumer<ScanProgress> onProgress;
-        private final CandidateSelector selector;
-        private final List<Path> videos = new ArrayList<>();
-        private final List<ScanIssue> issues = new ArrayList<>();
-        private long directoriesVisited;
-        private long filesVisited;
-        private int visitsSinceUpdate = PROGRESS_INTERVAL - 1;
-
-        private DirectoryScan(Set<Path> excluded, Consumer<ScanProgress> onProgress, CandidateSelector selector) {
-            this.excluded = excluded;
-            this.onProgress = onProgress;
-            this.selector = selector;
-        }
-
-        @Override
-        public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes info) {
-            if (Thread.currentThread().isInterrupted()) {
-                return FileVisitResult.TERMINATE;
-            }
-            directoriesVisited++;
-            reportVisit();
-            if (Thread.currentThread().isInterrupted()) {
-                return FileVisitResult.TERMINATE;
-            }
-            if (isStagingDirectory(path)) {
-                return skip(path, ScanIssue.Reason.WORK_DIRECTORY);
-            }
-            try {
-                Path realPath = path.toRealPath();
-                if (!info.isDirectory() || !LocalPaths.resolvesDirectly(path, realPath)) {
-                    return skip(path, ScanIssue.Reason.REDIRECTED);
-                }
-                if (excluded.contains(realPath)) {
-                    return skip(path, ScanIssue.Reason.OUTPUT_DIRECTORY);
-                }
-            } catch (IOException | SecurityException inaccessible) {
-                return skip(path, ScanIssue.Reason.UNAVAILABLE);
-            }
-            return continueUnlessInterrupted();
-        }
-
-        @Override
-        public FileVisitResult visitFile(Path path, BasicFileAttributes info) {
-            if (Thread.currentThread().isInterrupted()) {
-                return FileVisitResult.TERMINATE;
-            }
-            // Directories encountered at the depth limit are left unopened by design.
-            if (!info.isDirectory()) {
-                filesVisited++;
-                if (info.isSymbolicLink()) {
-                    recordIssue(path, ScanIssue.Reason.REDIRECTED);
-                } else if (info.isRegularFile() || WindowsCloudFiles.status(path) != WindowsCloudFiles.Status.OTHER) {
-                    try {
-                        if (selector.include(path)) {
-                            videos.add(path);
-                        }
-                    } catch (InterruptedException stopped) {
-                        Thread.currentThread().interrupt();
-                        return FileVisitResult.TERMINATE;
-                    }
-                }
-                reportVisit();
-            }
-            return continueUnlessInterrupted();
-        }
-
-        @Override
-        public FileVisitResult visitFileFailed(Path path, IOException failure) {
-            recordIssue(path, ScanIssue.Reason.UNAVAILABLE);
-            return continueUnlessInterrupted();
-        }
-
-        @Override
-        public FileVisitResult postVisitDirectory(Path path, IOException failure) {
-            if (failure != null) {
-                recordIssue(path, ScanIssue.Reason.UNAVAILABLE);
-            }
-            return continueUnlessInterrupted();
-        }
-
-        private FileVisitResult skip(Path path, ScanIssue.Reason reason) {
-            recordIssue(path, reason);
-            return FileVisitResult.SKIP_SUBTREE;
-        }
-
-        private void recordIssue(Path path, ScanIssue.Reason reason) {
-            issues.add(new ScanIssue(path, reason));
-        }
-
-        private void reportVisit() {
-            if (++visitsSinceUpdate == PROGRESS_INTERVAL) {
-                visitsSinceUpdate = 0;
-                onProgress.accept(progress());
-            }
-        }
-
-        private ScanResult result() throws InterruptedException {
-            var sources = videos.stream().sorted(Comparator.comparing(Path::toString)).toList();
-            checkInterrupted();
-            var progress = progress();
-            onProgress.accept(progress);
-            checkInterrupted();
-            return new ScanResult(sources, issues, progress);
-        }
-
-        private ScanProgress progress() {
-            return new ScanProgress(directoriesVisited, filesVisited, videos.size());
-        }
-
-        private static FileVisitResult continueUnlessInterrupted() {
-            return Thread.currentThread().isInterrupted() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
-        }
-    }
-
     @Override
     public boolean isImportDirectory(Path input) throws IOException {
         Path path = absolutePath(input);
@@ -238,7 +116,7 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     @Override
-    public Optional<String> sourceFingerprint(Path source, FileIdentity observed)
+    public Optional<String> sourceFingerprint(Path source, FileIdentity observed, Consumer<ReadProgress> progress)
             throws IOException, InterruptedException {
         checkInterrupted();
         Path path = absolutePath(source);
@@ -251,7 +129,7 @@ public final class LocalBatchFiles implements BatchFiles {
         if (sourceIdentity(path).filter(observed::equals).isEmpty()) {
             return Optional.empty();
         }
-        var fingerprint = fingerprintUnchanged(path, observed, ignored -> { });
+        var fingerprint = fingerprintUnchanged(path, observed, progress);
         checkInterrupted();
         requireDirectDirectory(parent);
         return directory.equals(DirectoryIdentity.read(parent)) ? fingerprint : Optional.empty();
@@ -436,12 +314,12 @@ public final class LocalBatchFiles implements BatchFiles {
         return path.toAbsolutePath().normalize();
     }
 
-    private static boolean isStagingDirectory(Path path) {
+    static boolean isStagingDirectory(Path path) {
         return path.getFileName() != null
                 && path.getFileName().toString().toLowerCase(Locale.ROOT).startsWith(".slimdeo-");
     }
 
-    private static void checkInterrupted() throws InterruptedException {
+    static void checkInterrupted() throws InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException("Batch file operation interrupted");
         }

@@ -3,6 +3,7 @@
 package cernunos.slimdeo.exposition.javafx;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -25,6 +26,10 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import cernunos.slimdeo.application.batch.AnalysisObservations.Snapshot;
+import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.VideoContentProbe;
+import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.ExecutionTiming;
@@ -39,6 +44,7 @@ import cernunos.slimdeo.domain.batch.FileIdentity;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -142,6 +148,99 @@ class ExecutionProgressUiTest {
                 release.countDown();
             }
             finished.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void blockedDiscoveryCanBeCancelledWithKeyboardWithoutApprovingObsoleteResults(@TempDir Path root) throws Exception {
+        Path input = Files.createFile(root.resolve("video.mp4"));
+        for (Locale locale : List.of(Locale.FRENCH, Locale.GERMAN)) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var interrupted = new CountDownLatch(1);
+            var rendered = new java.util.concurrent.CompletableFuture<Void>();
+            var completed = new java.util.concurrent.CompletableFuture<Void>();
+            var planner = new PlanAv1Batch(new LocalBatchFiles(), path -> {
+                entered.countDown();
+                try {
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Test did not release probe");
+                    }
+                } catch (InterruptedException stopped) {
+                    interrupted.countDown();
+                    throw stopped;
+                }
+                return new VideoContentProbe.Observation(VideoContentProbe.Result.VIDEO, true);
+            });
+            var request = new BatchRequest(List.of(input), List.of(), Optional.empty(), false, "-av1");
+            var setup = new FutureTask<Void>(() -> {
+                var messages = new Messages(locale);
+                var feedback = new BatchFeedback();
+                var progress = new ProgressBar();
+                progress.setAccessibleText(messages.text("batch.import.accessible"));
+                progress.setMaxWidth(Double.MAX_VALUE);
+                var cancel = new Button(messages.text("batch.import.cancel"));
+                var window = new Stage();
+                var content = new VBox(6, progress, feedback.controls(window, messages, Optional::empty), cancel);
+                window.setScene(new Scene(content, 720, 180));
+                window.show();
+                var preview = new DraftPreview(planner, messages, () -> progress.setProgress(-1),
+                        update -> feedback.showProgress(progress, update), result -> {
+                            try {
+                                assertEquals(1, result.plan().readyCount());
+                                completed.complete(null);
+                            } catch (Throwable failure) {
+                                completed.completeExceptionally(failure);
+                            } finally {
+                                window.close();
+                            }
+                        }, () -> completed.completeExceptionally(new AssertionError("Unexpected failed draft")));
+                cancel.setOnAction(event -> {
+                    preview.discard();
+                    feedback.setText(messages.text("batch.import.cancelled"));
+                });
+                var label = (Label) content.lookup("#batch-feedback");
+                var checked = new AtomicBoolean();
+                label.textProperty().addListener((property, previous, next) -> {
+                    if (next.contains(messages.format("batch.import.count", 0, 1)) && checked.compareAndSet(false, true)) {
+                        Platform.runLater(() -> {
+                            try {
+                                content.applyCss();
+                                content.layout();
+                                assertEquals(label.getText(), label.queryAccessibleAttribute(AccessibleAttribute.TEXT));
+                                assertEquals(messages.text("batch.import.accessible"), progress.getAccessibleText());
+                                assertEquals(0, progress.getProgress());
+                                assertTrue(cancel.getBoundsInParent().getMaxY() <= 180);
+                                assertFalse(preview.canApprove());
+                                cancel.requestFocus();
+                                assertEquals(cancel, window.getScene().getFocusOwner());
+                                cancel.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, " ", " ", KeyCode.SPACE, false, false, false, false));
+                                cancel.fireEvent(new KeyEvent(KeyEvent.KEY_RELEASED, " ", " ", KeyCode.SPACE, false, false, false, false));
+                                assertFalse(preview.isRunning());
+                                assertFalse(preview.canApprove());
+                                assertEquals(messages.text("batch.import.cancelled"), feedback.getText());
+                                preview.schedule(request, true);
+                                rendered.complete(null);
+                            } catch (Throwable failure) {
+                                rendered.completeExceptionally(failure);
+                                window.close();
+                            }
+                        });
+                    }
+                });
+                preview.schedule(request.withContentSearch(true), true);
+                return null;
+            });
+            Platform.runLater(setup);
+            try {
+                setup.get(10, TimeUnit.SECONDS);
+                assertTrue(entered.await(10, TimeUnit.SECONDS));
+                rendered.get(10, TimeUnit.SECONDS);
+                assertTrue(interrupted.await(10, TimeUnit.SECONDS), "Cancelled probe must be interrupted");
+                completed.get(10, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
         }
     }
 

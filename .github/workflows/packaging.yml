@@ -11,6 +11,9 @@ env:
   SLIMDEO_SOURCE_REVISION: ${{ github.sha }}
 
 jobs:
+  maven-seed:
+    uses: ./.github/workflows/maven-seed.yml
+
   media:
     name: Build private media tools (${{ matrix.target }})
     runs-on: ubuntu-24.04
@@ -50,7 +53,7 @@ jobs:
 
   ubuntu:
     name: Ubuntu 24.04 DEB
-    needs: media
+    needs: [media, maven-seed]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -65,6 +68,27 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+            .github/maven-packaging-settings.xml
+            .github/scripts/prepare-maven-package.py
+
+      - name: Download the resolved Maven repository
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: maven-repository
+          path: target/maven-repository
+          digest-mismatch: error
+
+      - name: Test the Maven packaging preflight policy
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Preflight the Maven packaging profile offline
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py --offline-only
 
       - name: Download the Linux media payload
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
@@ -87,8 +111,7 @@ jobs:
 
       - name: Build the candidate DEB
         env:
-          # Maven Central's default hostname returned HTTP 429 on the Ubuntu runner.
-          MAVEN_ARGS: --settings .github/maven-packaging-settings.xml --strict-checksums
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
           SLIMDEO_DEB_MAINTAINER: ${{ vars.SLIMDEO_DEB_MAINTAINER }}
         run: |
           python3 -m unittest discover -s packaging -p 'test_*.py'
@@ -108,7 +131,7 @@ jobs:
 
   windows:
     name: Windows Server 2025 x64 EXE
-    needs: media
+    needs: [media, maven-seed]
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -123,6 +146,27 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+            .github/maven-packaging-settings.xml
+            .github/scripts/prepare-maven-package.py
+
+      - name: Download the resolved Maven repository
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: maven-repository
+          path: target/maven-repository
+          digest-mismatch: error
+
+      - name: Test the Maven packaging preflight policy
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Preflight the Maven packaging profile offline
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py --offline-only
 
       - name: Download the Windows media payload
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
@@ -155,6 +199,7 @@ jobs:
 
       - name: Build the candidate EXE
         env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
           PYTHONPATH: packaging
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

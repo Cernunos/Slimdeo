@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Initial scan: main c240c37. Ceilings decrease as the code is simplified.
 # metric	maximum	symbol
-COMPLEXITY	15	cernunos.slimdeo.application.batch.PlanAv1Batch#planDestinations(BatchRequest,Optional<Path>,DraftInventory,boolean)
 COMPLEXITY	16	cernunos.slimdeo.application.batch.PlanAv1Batch#preview(Source,Optional<FileIdentity>,BatchRequest,Optional<Path>,boolean,Optional<Av1OutputNaming.Template>,BatchRequest.RowOptions,int,Optional<Problem>)
 COMPLEXITY	14	cernunos.slimdeo.application.batch.StoredRow#<init>(Phase,Optional<Av1ConversionResult>,Optional<String>,Optional<String>,Optional<String>,Optional<String>)
 COMPLEXITY	15	cernunos.slimdeo.bootstrap.DesktopOptions#from(Map<String,String>)
@@ -30,6 +29,5 @@ METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record
 TYPE_LINES	424	cernunos.slimdeo.exposition.javafx.BatchTable
 TYPE_LINES	566	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_LINES	1241	cernunos.slimdeo.exposition.javafx.SlimdeoView
-TYPE_LINES	420	cernunos.slimdeo.infrastructure.files.LocalBatchFiles
 TYPE_METHODS	65	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_METHODS	76	cernunos.slimdeo.exposition.javafx.SlimdeoView

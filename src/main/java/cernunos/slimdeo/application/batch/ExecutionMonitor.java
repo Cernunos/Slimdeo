@@ -88,9 +88,10 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         if (newStage) {
             stageStart = now;
         }
-        observeMeasurement(newStage || changedRead(preparation.read(), update.read()), update.fraction(),
-                newStage ? OptionalDouble.empty() : preparation.fraction(), bytes(update.read()),
-                newStage ? 0 : bytes(preparation.read()), now);
+        // A count is measured activity, but heterogeneous inputs do not justify a time estimate.
+        observeMeasurement(newStage || changedRead(preparation.read(), update.read()), readFraction(update),
+                newStage ? OptionalDouble.empty() : readFraction(preparation), update.measuredUnits(),
+                newStage ? 0 : preparation.measuredUnits(), now);
         preparation = update;
         deliverPreparation(now, false);
     }
@@ -125,6 +126,10 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
                 || before.progress().isPresent() != after.progress().isPresent()
                 || after.progress().orElse(-1) < before.progress().orElse(-1)
                 || changedRead(before.fingerprint(), after.fingerprint());
+    }
+
+    private static OptionalDouble readFraction(RunPreparation preparation) {
+        return preparation.read().map(ReadProgress::fraction).orElseGet(OptionalDouble::empty);
     }
 
     private static long bytes(Optional<ReadProgress> read) {

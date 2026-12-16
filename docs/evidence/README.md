@@ -16,6 +16,8 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — graphical results presentation](lot-a-results-presentation-2026-12-15.md) — eighth increment, actual JavaFX results, accessible charts, localization and remaining qualification.
 - [Lot A — acceptance readiness and analysis observations](lot-a-acceptance-readiness-2026-12-15.md) — ninth increment, exact qualified beta artifacts, short physical pilot and remaining P0 gap matrix.
 - [December 16 Pixel 6 Windows pilot](pixel-6-windows-pilot-2026-12-16.md) — physical results UI and visual acceptance of nine published outputs, recorded quality and stage costs.
+- [Lot A — discovery and inspection observability](lot-a-discovery-observability-2026-12-16.md) — shared preparation phases, real counters, proof reads and large-tree regression.
+- [December 16 delivery hardening](ci-delivery-hardening-2026-12-16.md) — recurrence of Maven Central rate limiting, preventive preflight and delivery gate.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

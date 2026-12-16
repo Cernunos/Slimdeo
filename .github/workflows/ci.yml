@@ -10,7 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  maven-seed:
+    uses: ./.github/workflows/maven-seed.yml
+
   verify:
+    needs: maven-seed
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -35,6 +39,27 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+            .github/maven-packaging-settings.xml
+            .github/scripts/prepare-maven-package.py
+
+      - name: Download the resolved Maven repository
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: maven-repository
+          path: target/maven-repository
+          digest-mismatch: error
+
+      - name: Test the Maven packaging preflight policy
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Preflight the Maven packaging profile offline
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py --offline-only
 
       - name: Prepare FFmpeg with SVT-AV1 and VMAF
         uses: ./.github/actions/qualified-ffmpeg
@@ -49,6 +74,8 @@ jobs:
 
       - name: Verify the build and AV1 integration on Ubuntu
         if: runner.os == 'Linux'
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
         run: ./mvnw --batch-mode --no-transfer-progress -Dmedia.integration=true -Dav1.integration=true -Dslimdeo.requireLinuxPowerPeer=true verify
 
       - name: Prepare virtual display for JavaFX results test
@@ -61,12 +88,18 @@ jobs:
 
       - name: Verify actual JavaFX results presentation on Ubuntu
         if: runner.os == 'Linux'
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
         run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=BatchStatisticsUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
 
       - name: Verify actual JavaFX execution progress on Ubuntu
         if: runner.os == 'Linux'
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
         run: xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw --batch-mode --no-transfer-progress -Dtest=ExecutionProgressUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test
 
       - name: Verify the build and AV1 integration on Windows
         if: runner.os == 'Windows'
+        env:
+          MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
         run: .\mvnw.cmd --batch-mode --no-transfer-progress "-Dmedia.integration=true" "-Dav1.integration=true" verify
