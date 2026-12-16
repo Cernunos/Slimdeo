@@ -6,6 +6,8 @@ The optional content search reads a sample of up to 4 MiB from each candidate fi
 
 Slimdeo stores the current batch, archived reports and the attempt journal on your computer. Batches and their reports include the paths and fingerprints of the files you select, settings and results. The journal includes technical media properties and conversion measurements. You can choose to export a CSV copy of it. The export excludes file paths and fingerprints.
 
+The optional anonymous batch report includes saved quality receipts and filtered technical media properties. It excludes media and LUT paths, file names, fingerprints, raw native messages and media content. Recipe identifiers in a receipt come from the qualified encoder recipes.
+
 Slimdeo stores your language and keep-awake preferences on your computer. **Help → Clear all local data…** also clears these preferences.
 
 When you save a collection, Slimdeo keeps its name, ordered folder paths and discovery settings in its local state directory. Use **Collections…** to remove a definition or **Help → Clear all local data…** to remove all of them. The folders and their media stay where they are.

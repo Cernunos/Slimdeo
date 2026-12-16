@@ -236,12 +236,21 @@ class Av1ConversionIntegrationTest {
         var updates = new ArrayList<Update>();
         new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state)).start(plan, 97, updates::add);
         var restarted = new DurableAv1Batch(runner, files, new Ffprobe(), new LocalBatchStore(state));
-        var report = restarted.restore().orElseThrow().updates().getFirst().result().orElseThrow();
+        var restored = restarted.restore().orElseThrow();
+        var report = restored.updates().getFirst().result().orElseThrow();
         restarted.export(export);
 
         assertTrue(report.published());
         assertTrue(report.candidateBytes() < sourceBytes.length);
         assertTrue(report.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        var receipt = report.publicationReceipt().orElseThrow();
+        assertEquals(updates.getLast().result().orElseThrow().publicationReceipt(), report.publicationReceipt());
+        assertEquals("vmaf_v0.6.1", receipt.modelVersion());
+        assertEquals(Coverage.FULL_FILE, receipt.coverage());
+        assertEquals(25L * FULL_VIDEO_SECONDS, receipt.expectedFrames());
+        assertEquals(receipt.expectedFrames(), receipt.measuredFrames());
+        assertEquals("svt-av1-420-lp4-v1", receipt.recipe().encoderRecipeId().orElseThrow());
+        assertEquals(1, restored.outcome().overall().quality().proofComplete());
         assertEquals(List.of(ConversionStage.VALIDATING, ConversionStage.SAMPLING, ConversionStage.ENCODING, ConversionStage.VERIFYING, ConversionStage.PUBLISHING),
                 report.costs().stream().map(StageCost::step).toList());
         assertTrue(report.costs().stream().allMatch(cost -> !cost.elapsed().isZero()

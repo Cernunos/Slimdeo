@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -38,6 +39,7 @@ import cernunos.slimdeo.application.conversion.DetectedTrack;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.StageCost;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
@@ -55,6 +57,9 @@ import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -381,12 +386,20 @@ class MessagesTest {
 
     @Test
     void showsTheActualCostsAlongsideFullVideoEvidenceWhenRecorded() {
+        var receipt = new PublicationReceipt("vmaf", "vmaf_v0.6.1", Coverage.FULL_FILE, 50, 50,
+                Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
+                        MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
+                        MediaCheck.TRACKS, CheckResult.PASSED),
+                new PublicationReceipt.Recipe(AudioMode.COPY, false, Optional.of("svt-av1-420-lp4-v1"), OptionalInt.of(8)));
         var result = new Av1ConversionResult(Path.of("candidate.mkv"), 95, 32, Optional.of(new BigDecimal("96.1")),
                 20000, 10000, Optional.empty(), false, Optional.empty(), Optional.empty(),
-                List.of(new StageCost(ConversionStage.VERIFYING, Duration.ofSeconds(2), OptionalLong.of(16384))));
+                List.of(new StageCost(ConversionStage.VERIFYING, Duration.ofSeconds(2), OptionalLong.of(16384))),
+                Optional.of(new ChromaReport(50, BigDecimal.valueOf(40), BigDecimal.valueOf(41), BigDecimal.valueOf(20))),
+                Optional.of(receipt));
 
         String report = new Messages(Locale.ROOT).conversionResult(result);
         assertTrue(report.contains("Full-video VMAF score  96.1 points"));
+        assertTrue(report.contains("Full proof · vmaf_v0.6.1 · 50/50 frames · media checks passed"));
         assertTrue(report.contains("Full-video verification  ·  0:00:02.000  ·  Maximum observed temporary size  16 KiB"));
     }
 
@@ -512,7 +525,8 @@ class MessagesTest {
             assertEquals(expectedEnglish, english.batchStatus(update));
             String fr = french.batchUpdate(update);
             String en = english.batchUpdate(update);
-            assertTrue(fr.contains("Score VMAF sur toute la vidéo  98 points"));
+            assertTrue(fr.contains("Score VMAF enregistré  98 points"));
+            assertTrue(fr.contains("Couverture de la preuve complète inconnue"));
             if (status == PublishedOutputStatus.MATCHES) {
                 assertTrue(fr.startsWith("Slimdeo a enregistré une vidéo plus légère"));
                 assertFalse(fr.contains("Mesures enregistrées lors de la conversion"));
@@ -894,7 +908,7 @@ class MessagesTest {
                 Optional.of(new BigDecimal("98.712")), 2000, 1000, Optional.empty(), false, Optional.of(passage),
                 Optional.of("pcm_s24le"), List.of(), Optional.of(colour));
 
-        assertTrue(french.conversionResult(result).contains("Score VMAF sur toute la vidéo  98,712"));
+        assertTrue(french.conversionResult(result).contains("Score VMAF enregistré  98,712"));
         assertTrue(french.conversionResult(result).contains("Seuil des 5 % d’images les moins bien notées  95,62 points (5e percentile)"));
         assertTrue(french.conversionResult(result).contains("96,45 points VMAF  ·  0:00:01,200 à 0:00:02,200"));
         assertTrue(french.conversionResult(result).contains("La moyenne de ce passage est sous la cible de 97 points."));

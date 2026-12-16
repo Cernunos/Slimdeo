@@ -15,8 +15,12 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.ChromaReport;
+import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
@@ -26,6 +30,10 @@ import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
 import cernunos.slimdeo.domain.batch.FileIdentity;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -110,14 +118,17 @@ class BatchDiagnosticReportTest {
         assertFalse(after.fields().toString().contains(source.getFileName().toString()));
     }
 
-    @Test
-    void exportsTheSameOutcomeAsBothSnapshotsAndRevalidatesChangedOutputs() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void exportsTheSameOutcomeAsBothSnapshotsAndRevalidatesChangedOutputs(boolean hasReceipt) throws Exception {
         var files = new LocalBatchFiles();
         var source = Files.writeString(directory.resolve("private-source.mp4"), "original data to preserve");
         var output = Files.writeString(directory.resolve("private-output.mkv"), "verified");
         var entry = new Entry(source, files.sourceIdentity(source), Optional.of(directory), Optional.of(output), Optional.empty());
         var result = new Av1ConversionResult(output, 95, 30, Optional.of(new BigDecimal("95.04")),
-                Files.size(source), Files.size(output), Optional.empty(), false);
+                Files.size(source), Files.size(output), Optional.empty(), false, Optional.empty(), Optional.empty(),
+                List.of(), Optional.of(new ChromaReport(25, BigDecimal.valueOf(35), BigDecimal.valueOf(34), BigDecimal.valueOf(20))),
+                hasReceipt ? Optional.of(receipt()) : Optional.empty());
         var row = new StoredRow(Phase.PUBLISHED, Optional.of(result), Optional.of(files.sha256(source)),
                 Optional.of(files.sha256(output)), Optional.empty())
                 .withMediaDiagnostic(Optional.of(new MediaDiagnostic(Map.of(MediaDiagnostic.Field.CODEC, "h264"), List.of())));
@@ -133,8 +144,18 @@ class BatchDiagnosticReportTest {
         assertEquals(BatchOutcomeJson.describe(active.outcome()), export.fields().get("outcome"));
         assertEquals("MATCHES", object(rows(export).getFirst()).get("output_status"));
         assertEquals(1, active.outcome().overall().quality().targetMet());
-        assertEquals(1, active.outcome().overall().quality().proofUnknown());
+        assertEquals(hasReceipt ? 1 : 0, active.outcome().overall().quality().proofComplete());
+        assertEquals(hasReceipt ? 0 : 1, active.outcome().overall().quality().proofUnknown());
         assertEquals(1, active.outcome().overall().savings().measured());
+        var exportedResult = object(object(rows(export).getFirst()).get("result"));
+        assertEquals(hasReceipt ? "COMPLETE" : "UNKNOWN", exportedResult.get("publication_proof_status"));
+        if (hasReceipt) {
+            assertReceiptFields(exportedResult);
+        } else {
+            assertFalse(exportedResult.containsKey("publication_receipt"));
+            assertEquals(new BigDecimal("95.04"), exportedResult.get("vmaf"));
+            assertTrue(exportedResult.containsKey("chroma"));
+        }
 
         Files.writeString(output, "external");
         var changed = BatchSnapshotProjection.from(batch, false, actions);
@@ -143,11 +164,36 @@ class BatchDiagnosticReportTest {
         });
         assertEquals(BatchOutcomeJson.describe(changed.outcome()), after.fields().get("outcome"));
         assertEquals("REPLACED", object(rows(after).getFirst()).get("output_status"));
+        assertEquals(exportedResult, object(object(rows(after).getFirst()).get("result")));
         assertEquals(active.outcome().overall().quality(), changed.outcome().overall().quality());
         assertEquals(0, changed.outcome().overall().savings().measured());
         assertFalse(after.fields().toString().contains(source.getFileName().toString()));
         assertFalse(after.fields().toString().contains(output.getFileName().toString()));
+        assertFalse(after.fields().toString().contains(row.sourceSha256().orElseThrow()));
+        assertFalse(after.fields().toString().contains(row.outputSha256().orElseThrow()));
         assertEquals("original data to preserve", Files.readString(source));
+    }
+
+    private static PublicationReceipt receipt() {
+        return new PublicationReceipt("vmaf", "vmaf_v0.6.1", Coverage.FULL_FILE, 25, 25,
+                Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
+                        MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
+                        MediaCheck.TRACKS, CheckResult.PASSED, MediaCheck.AUDIO_COPY, CheckResult.PASSED),
+                new PublicationReceipt.Recipe(AudioMode.COPY, false, Optional.of("svt-av1-420-lp4-v1"), OptionalInt.of(8)));
+    }
+
+    private static void assertReceiptFields(Map<?, ?> result) {
+        var receipt = object(result.get("publication_receipt"));
+        assertEquals(1, receipt.get("schema_version"));
+        assertEquals("full-file-vmaf-chroma-v1", receipt.get("policy"));
+        assertEquals("vmaf_v0.6.1", receipt.get("vmaf_model_version"));
+        assertEquals("FULL_FILE", receipt.get("scope"));
+        assertEquals(25L, receipt.get("expected_frames"));
+        assertEquals(25L, receipt.get("measured_frames"));
+        assertEquals("PASSED", object(receipt.get("media_checks")).get("AUDIO_COPY"));
+        assertEquals("PASSED", receipt.get("chroma_check"));
+        assertEquals(Map.of("target_vmaf", 95, "crf", 30, "audio_mode", "COPY", "lut_applied", false,
+                "encoder_recipe", "svt-av1-420-lp4-v1", "preset", 8), receipt.get("recipe"));
     }
 
     private Entry entry(String source, String output) {

@@ -3,13 +3,17 @@
 package cernunos.slimdeo.exposition.javafx;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import cernunos.slimdeo.application.batch.BatchOutcome;
 import cernunos.slimdeo.application.batch.BatchProcessingTime;
 import cernunos.slimdeo.application.batch.BatchQuality;
 import cernunos.slimdeo.application.batch.BatchSavings;
+import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.PassageReport;
 
-/** Formats recorded evidence without equating it with current integrity or a complete proof receipt. */
+/** Formats saved measurement and receipt coverage independently of current output availability. */
 final class BatchQualityMessages {
     private final Messages messages;
 
@@ -45,8 +49,8 @@ final class BatchQualityMessages {
     }
 
     String proofCoverage(BatchQuality quality) {
-        return quality.published() == 0 ? "" : messages.format("batch.statistics.proofUnknown",
-                quality.proofUnknown(), quality.published());
+        return quality.published() == 0 ? "" : messages.format("batch.statistics.proofCoverage",
+                quality.proofComplete(), quality.published(), quality.proofUnknown());
     }
 
     String targetExceptions(BatchQuality quality) {
@@ -78,6 +82,40 @@ final class BatchQualityMessages {
         return quality.passageMeasured() == 0 ? "" : messages.format("batch.statistics.passages", quality.passageMeasured(),
                 quality.published(), quality.minimumPercentile5().map(value -> messages.formatScore(value, 2)).orElseGet(this::unavailable),
                 quality.minimumWorstPassage().map(value -> messages.formatScore(value, 2)).orElseGet(this::unavailable));
+    }
+
+    static void appendConversionEvidence(Messages messages, List<String> lines, Av1ConversionResult result,
+                                         Optional<BigDecimal> score, String rejection) {
+        lines.add(messages.format("conversion.result.target", result.targetVmaf()));
+        boolean partial = "PARTIAL_VMAF_MEASUREMENT".equals(rejection);
+        var reportedScore = score.filter(ignored -> !"MISSING_VMAF_MEASUREMENT".equals(rejection));
+        String scoreLabel = partial ? "conversion.result.partialVmaf" : publishedScoreLabel(result);
+        lines.add(reportedScore.map(value -> messages.format(scoreLabel, messages.formatScore(value, 6)))
+                .orElseGet(() -> messages.text("conversion.result.vmafUnavailable")));
+        if (result.published()) {
+            lines.add(result.publicationReceipt().map(proof -> messages.format("conversion.result.proofComplete",
+                    proof.modelVersion(), proof.measuredFrames(), proof.expectedFrames()))
+                    .orElseGet(() -> messages.text("conversion.result.proofUnknown")));
+        }
+        var passage = !partial && reportedScore.isPresent() ? result.passage() : Optional.<PassageReport>empty();
+        passage.ifPresent(value -> appendPassage(messages, lines, result.targetVmaf(), value));
+        if (result.published() && passage.isEmpty()) {
+            lines.add(messages.text("conversion.result.passageUnavailable"));
+        }
+    }
+
+    private static String publishedScoreLabel(Av1ConversionResult result) {
+        return result.published() && result.publicationReceipt().isEmpty()
+                ? "conversion.result.recordedVmaf" : "conversion.result.vmaf";
+    }
+
+    private static void appendPassage(Messages messages, List<String> lines, int target, PassageReport passage) {
+        lines.add(messages.format("conversion.result.percentile5", messages.formatScore(passage.percentile5(), 2)));
+        lines.add(messages.format("conversion.result.worstPassage", messages.formatScore(passage.worstScore(), 2),
+                messages.formatDuration(passage.start()), messages.formatDuration(passage.start().plus(passage.duration()))));
+        if (passage.worstScore().compareTo(BigDecimal.valueOf(target)) < 0) {
+            lines.add(messages.format("conversion.result.passageReview", target));
+        }
     }
 
     private String unavailable() {

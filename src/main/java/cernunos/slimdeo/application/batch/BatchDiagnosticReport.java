@@ -18,6 +18,7 @@ import cernunos.slimdeo.application.batch.BatchReportActions.Row;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic.Field;
@@ -172,6 +173,10 @@ public final class BatchDiagnosticReport {
         fields.put("candidate_bytes", result.candidateBytes());
         fields.put("cleanup_warning", result.cleanupWarning());
         result.vmafScore().ifPresent(score -> fields.put("vmaf", score));
+        if (result.published()) {
+            fields.put("publication_proof_status", result.publicationReceipt().isPresent() ? "COMPLETE" : "UNKNOWN");
+        }
+        result.publicationReceipt().ifPresent(receipt -> fields.put("publication_receipt", receipt(result, receipt)));
         result.outputAudioCodec().filter(AUDIO_CODECS::contains).ifPresent(codec -> fields.put("output_audio_codec", codec));
         result.passage().ifPresent(passage -> fields.put("video_passage", Map.of(
                 "vmaf_percentile_5", passage.percentile5(), "vmaf_worst", passage.worstScore(),
@@ -187,6 +192,31 @@ public final class BatchDiagnosticReport {
             cost.observedTemporaryBytes().ifPresent(bytes -> stage.put("peak_temporary_bytes", bytes));
             return immutable(stage);
         }).toList());
+        return immutable(fields);
+    }
+
+    private static Map<String, Object> receipt(Av1ConversionResult result, PublicationReceipt receipt) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("schema_version", PublicationReceipt.SCHEMA_VERSION);
+        fields.put("policy", PublicationReceipt.POLICY_ID);
+        fields.put("vmaf_model", receipt.modelName());
+        fields.put("vmaf_model_version", receipt.modelVersion());
+        fields.put("scope", receipt.coverage().name());
+        fields.put("expected_frames", receipt.expectedFrames());
+        fields.put("measured_frames", receipt.measuredFrames());
+        var checks = new LinkedHashMap<String, String>();
+        receipt.mediaChecks().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                checks.put(entry.getKey().name(), entry.getValue().name()));
+        fields.put("media_checks", immutable(checks));
+        fields.put("chroma_check", "PASSED");
+        var recipe = new LinkedHashMap<String, Object>();
+        recipe.put("target_vmaf", result.targetVmaf());
+        recipe.put("crf", result.crf());
+        recipe.put("audio_mode", receipt.recipe().audioMode().name());
+        recipe.put("lut_applied", receipt.recipe().lutApplied());
+        receipt.recipe().encoderRecipeId().ifPresent(id -> recipe.put("encoder_recipe", id));
+        receipt.recipe().preset().ifPresent(preset -> recipe.put("preset", preset));
+        fields.put("recipe", immutable(recipe));
         return immutable(fields);
     }
 

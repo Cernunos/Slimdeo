@@ -251,7 +251,8 @@ class DurableAv1BatchTest {
     void observesTheCandidateAndSourceEvidenceWithoutChangingPublication() throws Exception {
         var fixture = new Fixture();
         var updates = new ArrayList<Update>();
-        fixture.controller(Cut.NONE).start(fixture.plan, 95, updates::add);
+        var controller = fixture.controller(Cut.NONE);
+        controller.start(fixture.plan, 95, updates::add);
         var completed = updates.stream()
                 .filter(update -> update.step().filter(step -> step == ConversionStage.VERIFYING
                         || step == ConversionStage.PUBLISHING).isPresent())
@@ -265,6 +266,14 @@ class DurableAv1BatchTest {
                         ReadProgress.Purpose.SOURCE, ReadProgress.Purpose.CANDIDATE),
                 reads.stream().map(ReadProgress::purpose).toList());
         assertEquals(List.of(8L, 8L, 14L, 8L), reads.stream().map(ReadProgress::bytesRead).toList());
+        var live = updates.getLast().result().orElseThrow();
+        var proof = live.publicationReceipt().orElseThrow();
+        assertEquals(Coverage.FULL_FILE, proof.coverage());
+        assertEquals(50, proof.expectedFrames());
+        assertEquals(proof.expectedFrames(), proof.measuredFrames());
+        var restored = controller.restore().orElseThrow();
+        assertEquals(live, restored.updates().getFirst().result().orElseThrow());
+        assertEquals(1, restored.outcome().overall().quality().proofComplete());
         assertEquals("verified", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
     }
@@ -363,6 +372,11 @@ class DurableAv1BatchTest {
         assertEquals(plan, saved.plan());
         assertEquals(List.of(97, 97, 95), saved.updates().stream()
                 .map(update -> update.result().orElseThrow().targetVmaf()).toList());
+        var recipes = saved.updates().stream().map(update -> update.result().orElseThrow()
+                .publicationReceipt().orElseThrow().recipe()).toList();
+        assertEquals(List.of(AudioMode.COPY, AudioMode.COPY, AudioMode.FLAC),
+                recipes.stream().map(recipe -> recipe.audioMode()).toList());
+        assertEquals(List.of(false, false, true), recipes.stream().map(recipe -> recipe.lutApplied()).toList());
         assertEquals(List.of(AudioMode.COPY, AudioMode.FLAC, AudioMode.COPY), fixture.encoder.audioModes);
         assertEquals(List.of(VideoTreatment.PRESERVE, override.videoTreatment(), VideoTreatment.PRESERVE),
                 fixture.encoder.treatments);
@@ -513,9 +527,12 @@ class DurableAv1BatchTest {
         assertThrows(StopProcess.class, () -> fixture.controller(Cut.AFTER_LINK)
                 .start(fixture.plan, 97, update -> { }));
         UUID id;
+        Av1ConversionResult prepared;
         try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
             var active = locked.load().orElseThrow();
             assertEquals(Phase.PREPARED, active.rows().getFirst().phase());
+            prepared = active.rows().getFirst().result().orElseThrow();
+            assertTrue(prepared.publicationReceipt().isPresent());
             id = active.id();
         }
 
@@ -526,6 +543,8 @@ class DurableAv1BatchTest {
         var archived = restarted.restoreArchived(id);
         assertFalse(archived.resumable());
         assertEquals(State.PUBLISHED, archived.updates().getFirst().state());
+        assertEquals(prepared.publicationReceipt(), archived.updates().getFirst().result().orElseThrow().publicationReceipt());
+        assertEquals(1, archived.outcome().overall().quality().proofComplete());
         assertEquals(Optional.of(PublishedOutputStatus.MATCHES), archived.updates().getFirst().outputStatus());
         assertEquals("verified", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
@@ -596,9 +615,13 @@ class DurableAv1BatchTest {
             assumeFalse(Files.isWritable(exports));
             var report = controller.restore().orElseThrow();
             assertTrue(report.resumable());
+            assertEquals(0, report.outcome().overall().quality().proofComplete());
+            assertTrue(report.updates().getFirst().result().isEmpty());
             controller.resume(report.id(), update -> { throw new AssertionError("The destination is read-only"); });
             try (var locked = new LocalBatchStore(fixture.storeDirectory).open()) {
-                assertEquals(Phase.PREPARED, locked.load().orElseThrow().rows().getFirst().phase());
+                var prepared = locked.load().orElseThrow().rows().getFirst();
+                assertEquals(Phase.PREPARED, prepared.phase());
+                assertTrue(prepared.result().orElseThrow().publicationReceipt().isPresent());
             }
         } finally {
             Files.setPosixFilePermissions(exports, permissions);
@@ -665,6 +688,8 @@ class DurableAv1BatchTest {
         var saved = controller.restore().orElseThrow();
         assertEquals(State.PUBLISHED, saved.updates().getFirst().state());
         assertEquals(Optional.of(PublishedOutputStatus.UNAVAILABLE), saved.updates().getFirst().outputStatus());
+        assertEquals(1, saved.outcome().overall().quality().proofComplete());
+        assertEquals(0, saved.outcome().overall().savings().available());
         assertFalse(saved.resumable());
         assertEquals("original bytes", Files.readString(fixture.source));
 

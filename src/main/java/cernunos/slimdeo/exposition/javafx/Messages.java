@@ -445,7 +445,7 @@ final class Messages {
         if (result.published() && smaller) {
             lines.add(sizeSaving(result.sourceBytes(), result.candidateBytes()));
         }
-        appendQualityEvidence(lines, result, score, rejection);
+        BatchQualityMessages.appendConversionEvidence(this, lines, result, score, rejection);
         result.chroma().ifPresent(report -> {
             String status = text(report.meetsMinimum() ? "conversion.result.chromaPassed" : "conversion.result.chromaBelow");
             lines.add(format("conversion.result.chromaCoverage", report.frameCount(), status));
@@ -495,30 +495,6 @@ final class Messages {
         }
         String readable = fileSize(bytes);
         return bytes < 1024 ? readable : format("conversion.result.sizeWithBytes", readable, bytes);
-    }
-
-    private void appendQualityEvidence(List<String> lines, Av1ConversionResult result, Optional<BigDecimal> score,
-                                       String rejection) {
-        lines.add(format("conversion.result.target", result.targetVmaf()));
-        boolean partial = "PARTIAL_VMAF_MEASUREMENT".equals(rejection);
-        var reportedScore = score.filter(ignored -> !"MISSING_VMAF_MEASUREMENT".equals(rejection));
-        String measure = reportedScore
-                .map(value -> format(partial ? "conversion.result.partialVmaf" : "conversion.result.vmaf",
-                        formatScore(value, 6)))
-                .orElseGet(() -> text("conversion.result.vmafUnavailable"));
-        lines.add(measure);
-        var reportedPassage = !partial && reportedScore.isPresent() ? result.passage() : Optional.<PassageReport>empty();
-        reportedPassage.ifPresent(passage -> {
-            lines.add(format("conversion.result.percentile5", formatScore(passage.percentile5(), 2)));
-            lines.add(format("conversion.result.worstPassage", formatScore(passage.worstScore(), 2),
-                    formatDuration(passage.start()), formatDuration(passage.start().plus(passage.duration()))));
-            if (passage.worstScore().compareTo(BigDecimal.valueOf(result.targetVmaf())) < 0) {
-                lines.add(format("conversion.result.passageReview", result.targetVmaf()));
-            }
-        });
-        if (result.published() && reportedPassage.isEmpty()) {
-            lines.add(text("conversion.result.passageUnavailable"));
-        }
     }
 
     void appendStageCosts(List<String> lines, List<StageCost> costs) {
