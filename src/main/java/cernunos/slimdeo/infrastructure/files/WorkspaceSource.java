@@ -83,24 +83,24 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
         return fingerprint(path, progress).sha256();
     }
 
-    private static Fingerprint fingerprint(Path source, Consumer<ReadProgress> progress)
+    static Fingerprint fingerprint(Path file, Consumer<ReadProgress> progress)
             throws IOException, InterruptedException {
         checkInterrupted();
-        FileIdentity before = FileIdentity.read(source);
+        FileIdentity before = FileIdentity.read(file);
         var meter = new FingerprintMeter(before.size(), System::nanoTime, progress);
         checkInterrupted();
         MessageDigest digest = sha256Digest();
-        try (var input = WorkerWait.during(Kind.FILE_OPEN, () -> Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS))) {
+        try (var input = WorkerWait.during(Kind.FILE_OPEN, () -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))) {
             consume(input, digest, meter);
         } catch (ClosedByInterruptException interruptedRead) {
             Thread.interrupted();
-            throw new InterruptedException("Source inspection interrupted");
+            throw new InterruptedException("File fingerprint interrupted");
         }
         checkInterrupted();
         meter.finish();
         checkInterrupted();
-        if (!before.equals(FileIdentity.read(source))) {
-            throw new IOException("The source changed while it was being read");
+        if (!before.equals(FileIdentity.read(file))) {
+            throw new IOException("The file changed while it was being read");
         }
         return new Fingerprint(before, HexFormat.of().formatHex(digest.digest()));
     }
@@ -131,7 +131,7 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
         }
     }
 
-    private record Fingerprint(FileIdentity identity, String sha256) { }
+    record Fingerprint(FileIdentity identity, String sha256) { }
 
     record FileIdentity(Object fileKey, FileTime creationTime, FileTime lastModifiedTime, long size) {
         static FileIdentity fromAttributes(BasicFileAttributes attributes, Object key) {

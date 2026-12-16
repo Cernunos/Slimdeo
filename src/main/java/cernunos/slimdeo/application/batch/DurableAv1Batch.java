@@ -128,7 +128,7 @@ public final class DurableAv1Batch {
         this.inspector = inspector;
         this.store = store;
         actions = new BatchReportActions(files, desktop);
-        execution = new DurableBatchExecution(converter, files, inspector);
+        execution = new DurableBatchExecution(converter, inspector);
         recovery = new BatchRecovery(converter, files, actions);
     }
 

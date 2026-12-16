@@ -9,8 +9,10 @@ import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.conversion.Av1Encoder;
 import cernunos.slimdeo.application.conversion.Av1Verifier;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.quality.ChromaMeasurement;
@@ -29,6 +31,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 import static java.nio.file.StandardOpenOption.APPEND;
 import static java.nio.file.StandardOpenOption.CREATE;
@@ -179,7 +182,13 @@ public final class BatchCrashWorker {
         }
 
         @Override
-        public void publish(Path candidate) throws IOException {
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress)
+                throws IOException, InterruptedException {
+            return delegate.fingerprintCandidate(candidate, progress);
+        }
+
+        @Override
+        public void publish(CandidateFingerprint candidate) throws IOException, InterruptedException {
             if (cut == Cut.BEFORE_LINK) {
                 waitForTermination(fixture, directory());
             }

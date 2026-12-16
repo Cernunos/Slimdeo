@@ -233,10 +233,6 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         }
     }
 
-    static String sha256OfRegularFile(Path file) throws IOException, InterruptedException {
-        return WorkspaceSource.sha256OfRegularFile(file);
-    }
-
     private static void deleteOwnedDirectory(Path directory, DirectoryIdentity identity) throws IOException {
         try {
             identity.requireMatch(directory);
@@ -370,18 +366,25 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         }
 
         @Override
-        public void publish(Path candidate) throws IOException {
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress)
+                throws IOException, InterruptedException {
             Path file = requireOwnedCandidate(candidate);
-            FileIdentity before = FileIdentity.read(file);
+            var measured = WorkspaceSource.fingerprint(file, progress);
+            var proof = new CandidateFingerprint(measured.identity().asObserved(file), measured.sha256());
+            requireCandidateIdentity(proof);
+            return proof;
+        }
+
+        @Override
+        public void publish(CandidateFingerprint expected) throws IOException {
+            Path file = requireCandidateIdentity(expected);
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Conversion interrupted before publication");
             }
             try (var channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 channel.force(true);
             }
-            if (!before.equals(FileIdentity.read(requireOwnedCandidate(candidate)))) {
-                throw new IOException("The candidate changed before publication");
-            }
+            requireCandidateIdentity(expected);
             requireUnredirectedParent(destination);
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Conversion interrupted before publication");
@@ -392,6 +395,14 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             } catch (UnsupportedOperationException unsupported) {
                 throw new IOException("The destination file system does not support safe publication by hard link", unsupported);
             }
+        }
+
+        private Path requireCandidateIdentity(CandidateFingerprint expected) throws IOException {
+            Path file = requireOwnedCandidate(expected.identity().canonicalPath());
+            if (!FileIdentity.read(file).asObserved(file).equals(expected.identity())) {
+                throw new IOException("The candidate changed before publication");
+            }
+            return file;
         }
 
         @Override
@@ -412,7 +423,7 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
             directoryIdentity.requireMatch(directory);
             Path file = candidate.toAbsolutePath();
             if (!directory.equals(file.getParent()) || !attributes(file).isRegularFile()
-                    || Files.isSameFile(file, source.realPath())) {
+                    || WindowsCloudFiles.needsDownload(file) || Files.isSameFile(file, source.realPath())) {
                 throw new IOException("The candidate must be a separate regular file in this conversion's staging directory");
             }
             return file;

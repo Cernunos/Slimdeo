@@ -19,6 +19,7 @@ import java.util.OptionalLong;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.Av1SettingSearch.SamplingMode;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
@@ -63,13 +64,8 @@ public final class ConvertAv1 {
         }
 
         /** Records the verified candidate before the destination is created. */
-        default void beforePublication(Staging staging, Path candidate, Av1ConversionResult verifiedResult)
+        default void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult)
                 throws IOException, InterruptedException {
-        }
-
-        default void beforePublication(Staging staging, Path candidate, Av1ConversionResult verifiedResult,
-                                       Consumer<ReadProgress> read) throws IOException, InterruptedException {
-            beforePublication(staging, candidate, verifiedResult);
         }
     }
 
@@ -309,8 +305,9 @@ public final class ConvertAv1 {
             var encoding = new AttemptProgress(attempt, settings.size() - firstSetting, progress);
             reportStage(progress, costs, encoding.snapshot(ConversionStage.ENCODING));
             long start = System.nanoTime();
-            PublicationEvidence evidence = encodeAndVerify(source, candidate, staging, crf, recipe, encoding,
+            var verified = encodeAndVerify(source, candidate, staging, crf, recipe, encoding,
                     progress, observer, start, inspected, costs);
+            PublicationEvidence evidence = verified.evidence();
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
             boolean eligible = decision == PublicationDecision.ELIGIBLE;
             var score = evidence.measurement().map(VmafMeasurement::score);
@@ -325,9 +322,12 @@ public final class ConvertAv1 {
                     evidence.outputAudioCodec(), List.of(), chroma);
             if (eligible) {
                 reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
-                observer.beforePublication(staging, candidate, result.withCosts(costs.completed()),
-                        read -> progress.accept(Progress.fingerprint(ConversionStage.PUBLISHING,
-                                OptionalInt.of(attempt), read.withPurpose(ReadProgress.Purpose.CANDIDATE))));
+            }
+            var proof = verified.fingerprint();
+            var proofRead = encoding.candidateRead(eligible ? ConversionStage.PUBLISHING : ConversionStage.VERIFYING);
+            verified.requireUnchanged(staging, proofRead);
+            if (eligible) {
+                observer.beforePublication(proof, result.withCosts(costs.completed()));
             }
             recheckMeasuredSource(staging, recipe, evidence, eligible, attempt, progress);
             observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
@@ -341,9 +341,10 @@ public final class ConvertAv1 {
                 continue;
             }
             if (eligible) {
+                verified.requireUnchanged(staging, proofRead);
                 staging.checkSourceIdentity();
                 checkCancelled();
-                staging.publish(candidate);
+                staging.publish(proof);
             }
             return result;
         }
@@ -360,7 +361,7 @@ public final class ConvertAv1 {
         }
     }
 
-    private PublicationEvidence encodeAndVerify(Path source, Path candidate, Staging staging, int crf,
+    private VerifiedCandidate encodeAndVerify(Path source, Path candidate, Staging staging, int crf,
                                                  MediaRecipe recipe, AttemptProgress encoding, Consumer<Progress> progress,
                                                  Observer observer, long start, Av1Verifier.PreparedSource inspected,
                                                  StageCosts costs)
@@ -380,10 +381,15 @@ public final class ConvertAv1 {
         try {
             reportStage(progress, costs, encoding.snapshot(ConversionStage.VERIFYING));
             staging.checkSourceIdentity();
+            var fingerprint = staging.fingerprintCandidate(candidate, encoding.candidateRead(ConversionStage.VERIFYING));
+            report(progress, encoding.snapshot(ConversionStage.VERIFYING));
             var evidence = frames > 0 ? inspected.verify(candidate, encoding.frames(ConversionStage.VERIFYING, frames))
                     : inspected.verify(candidate);
+            if (fingerprint.identity().sizeBytes() != evidence.candidateBytes()) {
+                throw new IOException("The verified candidate size differs from its fingerprint");
+            }
             staging.checkSourceIdentity();
-            return evidence;
+            return new VerifiedCandidate(fingerprint, evidence);
         } catch (IOException | InterruptedException failure) {
             observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "VERIFICATION_ERROR", failure);
             throw failure;

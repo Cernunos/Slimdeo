@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -14,13 +15,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConvertAv1.Progress;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
+import cernunos.slimdeo.application.files.ReadProgress;
+import cernunos.slimdeo.domain.batch.FileIdentity;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.ChromaMeasurement;
@@ -210,8 +215,7 @@ class ConvertAv1Test {
             }
 
             @Override
-            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
-                                          Av1ConversionResult verifiedResult) {
+            public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult) {
                 throw new AssertionError("A chroma-rejected candidate cannot reach publication");
             }
         };
@@ -251,11 +255,22 @@ class ConvertAv1Test {
         var sampling = updates.stream().filter(update -> update.step() == ConversionStage.SAMPLING && update.attempt().isPresent()).toList();
         assertEquals(List.of(1, 2), sampling.stream().map(update -> update.attempt().orElseThrow()).toList());
         assertTrue(sampling.stream().allMatch(update -> update.attemptDetails().orElseThrow().maximumAttempts() >= 2));
-        var fullPasses = updates.stream().filter(update -> update.attempt().isPresent() && update.step() != ConversionStage.SAMPLING).toList();
+        var fullPasses = updates.stream()
+                .filter(update -> update.attemptDetails().isPresent() && update.step() != ConversionStage.SAMPLING)
+                .distinct().toList();
         assertEquals(List.of(ConversionStage.ENCODING, ConversionStage.VERIFYING, ConversionStage.ENCODING, ConversionStage.VERIFYING),
                 fullPasses.stream().map(Progress::step).toList());
         assertEquals(List.of(1, 1, 2, 2), fullPasses.stream().map(update -> update.attempt().orElseThrow()).toList());
         assertTrue(fullPasses.stream().allMatch(update -> update.fraction().isEmpty()));
+        var candidateReads = updates.stream().filter(update ->
+                update.fingerprint().map(read -> read.bytesRead() == read.expectedBytes()).orElse(false)).toList();
+        assertEquals(List.of(ConversionStage.VERIFYING, ConversionStage.VERIFYING, ConversionStage.VERIFYING,
+                ConversionStage.PUBLISHING, ConversionStage.PUBLISHING), candidateReads.stream().map(Progress::step).toList());
+        assertEquals(List.of(1, 1, 2, 2, 2), candidateReads.stream().map(update -> update.attempt().orElseThrow()).toList());
+        assertEquals(List.of(720L, 720L, 810L, 810L, 810L), candidateReads.stream()
+                .map(update -> update.fingerprint().orElseThrow().bytesRead()).toList());
+        assertTrue(candidateReads.stream().allMatch(update ->
+                update.fingerprint().orElseThrow().purpose() == ReadProgress.Purpose.CANDIDATE));
     }
 
     @ParameterizedTest
@@ -417,10 +432,10 @@ class ConvertAv1Test {
             }
 
             @Override
-            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
-                                          Av1ConversionResult verifiedResult) {
-                assertSame(fixture, staging);
-                assertEquals(fixture.candidates.getLast(), candidate);
+            public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult) {
+                assertEquals(fixture.candidates.getLast(), candidate.identity().canonicalPath());
+                assertEquals(810, candidate.identity().sizeBytes());
+                assertEquals("12".repeat(32), candidate.sha256());
                 assertEquals(3, attempts.size());
                 assertNull(fixture.publishedCandidate);
                 assertEquals(1, fixture.sourceChecks);
@@ -460,8 +475,7 @@ class ConvertAv1Test {
         var storageFailure = new IOException("Report cannot be stored");
         var observer = new ConvertAv1.Observer() {
             @Override
-            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
-                                          Av1ConversionResult verifiedResult) throws IOException {
+            public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult) throws IOException {
                 throw storageFailure;
             }
         };
@@ -486,8 +500,7 @@ class ConvertAv1Test {
             }
 
             @Override
-            public void beforePublication(ConversionWorkspace.Staging staging, Path candidate,
-                                          Av1ConversionResult verifiedResult) {
+            public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult) {
                 fixture.sourceCheckFailure = new IOException("Source changed during preparation");
             }
         };
@@ -592,6 +605,7 @@ class ConvertAv1Test {
         private AnalysisBudgetExceededException analysisLimit;
         private BigDecimal defaultSampleScore = BigDecimal.valueOf(96);
         private Path publishedCandidate;
+        private long encodedCandidateBytes;
         private IOException verificationFailure;
         private IOException sourceChangedDuringIdentification;
         private IOException sourceChangedDuringVerification;
@@ -659,6 +673,7 @@ class ConvertAv1Test {
         public void encode(Path source, Path candidate, int crf) {
             encodedCrfs.add(crf);
             candidates.add(candidate);
+            encodedCandidateBytes = evidence.isEmpty() ? 800 : evidence.getFirst().candidateBytes();
         }
 
         @Override
@@ -761,9 +776,17 @@ class ConvertAv1Test {
         }
 
         @Override
-        public void publish(Path candidate) {
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress) {
+            progress.accept(new ReadProgress(0, encodedCandidateBytes, Duration.ZERO));
+            progress.accept(new ReadProgress(encodedCandidateBytes, encodedCandidateBytes, Duration.ofMillis(1)));
+            var identity = new FileIdentity(candidate, Optional.empty(), encodedCandidateBytes, Instant.EPOCH, Instant.EPOCH);
+            return new CandidateFingerprint(identity, "12".repeat(32));
+        }
+
+        @Override
+        public void publish(CandidateFingerprint candidate) {
             sourceCheckedBeforePublication = sourceChecked;
-            publishedCandidate = candidate;
+            publishedCandidate = candidate.identity().canonicalPath();
         }
 
         @Override

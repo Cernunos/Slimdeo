@@ -33,7 +33,7 @@ class WorkspaceRecoveryTest {
             staging = stage.directory();
             anchor = staging.resolveSibling(staging.getFileName() + ".owner");
             Path candidate = Files.writeString(staging.resolve("candidate.mkv"), "result");
-            stage.publish(candidate);
+            stage.publish(stage.fingerprintCandidate(candidate, ignored -> { }));
             workspace.recover();
 
             assertTrue(Files.isSameFile(candidate, destination));
@@ -103,7 +103,8 @@ class WorkspaceRecoveryTest {
         workspace.recover();
         try (var stage = workspace.open(source, destination)) {
             staging = stage.directory();
-            stage.publish(Files.writeString(staging.resolve("candidate.mkv"), "result"));
+            Path candidate = Files.writeString(staging.resolve("candidate.mkv"), "result");
+            stage.publish(stage.fingerprintCandidate(candidate, ignored -> { }));
         }
 
         assertFalse(Files.exists(staging));

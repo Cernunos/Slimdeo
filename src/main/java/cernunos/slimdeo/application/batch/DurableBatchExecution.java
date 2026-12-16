@@ -10,7 +10,6 @@ import java.time.Instant;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.ExecutionCheckpoint.Status;
-import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.domain.batch.BatchQueue;
 
@@ -22,12 +21,10 @@ final class DurableBatchExecution {
     }
 
     private final ConvertAv1Batch converter;
-    private final BatchFiles files;
     private final VideoInspector inspector;
 
-    DurableBatchExecution(ConvertAv1Batch converter, BatchFiles files, VideoInspector inspector) {
+    DurableBatchExecution(ConvertAv1Batch converter, VideoInspector inspector) {
         this.converter = converter;
-        this.files = files;
         this.inspector = inspector;
     }
 
@@ -49,7 +46,7 @@ final class DurableBatchExecution {
             var batch = preparation.prepare(observations::preparing);
             observations.prepared();
             checkpoint.prepared(batch.rows().size());
-            var recording = new BatchRecorder(locked, batch, files, inspector);
+            var recording = new BatchRecorder(locked, batch, inspector);
             run(batch, recording, control, observations);
             checkpoint.finish(status(recording));
         } catch (UncheckedIOException failure) {

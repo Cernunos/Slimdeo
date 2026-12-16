@@ -15,6 +15,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
@@ -32,6 +33,7 @@ import cernunos.slimdeo.application.conversion.Av1Verifier;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionStage;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.DetectedTrack;
@@ -62,6 +64,7 @@ import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import cernunos.slimdeo.infrastructure.files.LocalBatchStore;
 import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -110,6 +113,68 @@ class DurableAv1BatchTest {
         try (var paths = Files.list(directory)) {
             assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".slimdeo-")));
         }
+    }
+
+    @Test
+    void changedCandidateBytesWithRestoredTimestampCannotAcquireTheVerifiedProof() throws Exception {
+        var fixture = new Fixture();
+        var verifier = new Verifier() {
+            @Override
+            public PublicationEvidence verify(Path source, Path candidate, Path workDirectory) throws IOException {
+                var quality = super.verify(source, candidate, workDirectory);
+                changeCandidateBytesAndRestoreTimestamp(candidate);
+                return quality;
+            }
+        };
+        var controller = fixture.controller(Cut.NONE, Fixture::completeTools, verifier);
+        var updates = new ArrayList<Update>();
+
+        controller.start(fixture.plan, 95, updates::add);
+
+        fixture.assertCandidateRefused(updates.getLast());
+    }
+
+    @Test
+    void changedCandidateBytesDuringTheFinalSourceReadCannotUseThePreparedProof() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.NONE);
+        var updates = new ArrayList<Update>();
+
+        controller.start(fixture.plan, 95, update -> {
+            updates.add(update);
+            if (update.step().filter(ConversionStage.PUBLISHING::equals).isPresent()
+                    && update.fingerprint().filter(read -> read.purpose() == ReadProgress.Purpose.SOURCE
+                            && read.bytesRead() == 0).isPresent()) {
+                assertDoesNotThrow(() -> {
+                    Path candidate = fixture.encoder.candidate;
+                    fixture.assertPreparedProof(candidate);
+                    changeCandidateBytesAndRestoreTimestamp(candidate);
+                });
+            }
+        });
+
+        fixture.assertCandidateRefused(updates.getLast());
+    }
+
+    private static void changeCandidateBytesAndRestoreTimestamp(Path candidate) throws IOException {
+        assertEquals("verified", Files.readString(candidate));
+        var verifiedSize = Files.size(candidate);
+        var originalTime = Files.getLastModifiedTime(candidate);
+        Files.writeString(candidate, "tampered");
+        Files.setLastModifiedTime(candidate, originalTime);
+        assertEquals(verifiedSize, Files.size(candidate));
+        assertEquals(originalTime, Files.getLastModifiedTime(candidate));
+    }
+
+    @Test
+    void replacementAfterThePreparedProofCannotBePublished() throws Exception {
+        var fixture = new Fixture();
+        var controller = fixture.controller(Cut.REPLACE_BEFORE_LINK);
+        var updates = new ArrayList<Update>();
+
+        controller.start(fixture.plan, 95, updates::add);
+
+        fixture.assertCandidateRefused(updates.getLast());
     }
 
     @Test
@@ -183,19 +248,23 @@ class DurableAv1BatchTest {
     }
 
     @Test
-    void observesCandidateThenSourceProofWithoutChangingPublication() throws Exception {
+    void observesTheCandidateAndSourceEvidenceWithoutChangingPublication() throws Exception {
         var fixture = new Fixture();
-        var reads = new ArrayList<ReadProgress>();
-        fixture.controller(Cut.NONE).start(fixture.plan, 95, update -> {
-            if (update.step().filter(ConversionStage.PUBLISHING::equals).isPresent()) {
-                update.fingerprint().ifPresent(reads::add);
-            }
-        });
-        var completed = reads.stream().filter(read -> read.fraction().orElse(0) == 1).toList();
-        assertEquals(List.of(ReadProgress.Purpose.CANDIDATE,
-                        ReadProgress.Purpose.SOURCE),
-                completed.stream().map(ReadProgress::purpose).toList());
-        assertEquals(List.of(8L, 14L), completed.stream().map(ReadProgress::bytesRead).toList());
+        var updates = new ArrayList<Update>();
+        fixture.controller(Cut.NONE).start(fixture.plan, 95, updates::add);
+        var completed = updates.stream()
+                .filter(update -> update.step().filter(step -> step == ConversionStage.VERIFYING
+                        || step == ConversionStage.PUBLISHING).isPresent())
+                .filter(update -> update.fingerprint().filter(read -> read.fraction().orElse(0) == 1).isPresent())
+                .toList();
+        assertEquals(List.of(ConversionStage.VERIFYING, ConversionStage.PUBLISHING,
+                        ConversionStage.PUBLISHING, ConversionStage.PUBLISHING),
+                completed.stream().map(update -> update.step().orElseThrow()).toList());
+        var reads = completed.stream().map(update -> update.fingerprint().orElseThrow()).toList();
+        assertEquals(List.of(ReadProgress.Purpose.CANDIDATE, ReadProgress.Purpose.CANDIDATE,
+                        ReadProgress.Purpose.SOURCE, ReadProgress.Purpose.CANDIDATE),
+                reads.stream().map(ReadProgress::purpose).toList());
+        assertEquals(List.of(8L, 8L, 14L, 8L), reads.stream().map(ReadProgress::bytesRead).toList());
         assertEquals("verified", Files.readString(fixture.output));
         assertEquals("original bytes", Files.readString(fixture.source));
     }
@@ -921,7 +990,7 @@ class DurableAv1BatchTest {
         assertEquals(0, fixture.encoder.encodes);
     }
 
-    private enum Cut { NONE, BEFORE_LINK, AFTER_LINK }
+    private enum Cut { NONE, BEFORE_LINK, AFTER_LINK, REPLACE_BEFORE_LINK }
 
     private static final class StopProcess extends Error {
         @java.io.Serial
@@ -965,6 +1034,31 @@ class DurableAv1BatchTest {
                     new LocalBatchStore(storeDirectory));
         }
 
+        void assertCandidateRefused(Update terminal) throws IOException {
+            assertEquals(State.FAILED, terminal.state());
+            assertTrue(terminal.result().isEmpty());
+            assertFalse(Files.exists(output));
+            assertEquals("original bytes", Files.readString(source));
+            assertEquals(1, encoder.encodes);
+            try (var locked = new LocalBatchStore(storeDirectory).open()) {
+                var row = locked.load().orElseThrow().rows().getFirst();
+                assertEquals(Phase.FAILED, row.phase());
+                assertTrue(row.outputSha256().isEmpty());
+                assertTrue(row.result().isEmpty());
+            }
+        }
+
+        void assertPreparedProof(Path candidate) throws IOException, InterruptedException {
+            var prepared = new Properties();
+            // The running controller still holds the store's exclusive session.
+            try (var rows = Files.newDirectoryStream(storeDirectory, "row-*.properties");
+                 var row = Files.newBufferedReader(rows.iterator().next())) {
+                prepared.load(row);
+            }
+            assertEquals(Phase.PREPARED.name(), prepared.getProperty("row.phase"));
+            assertEquals(files.sha256(candidate), prepared.getProperty("row.outputSha256"));
+        }
+
         private static EncodingToolStatus completeTools() {
             return new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
         }
@@ -972,6 +1066,7 @@ class DurableAv1BatchTest {
 
     private static final class Encoder implements Av1Encoder {
         private int encodes;
+        private Path candidate;
         private final List<VideoTreatment> treatments = new ArrayList<>();
         private final List<AudioMode> audioModes = new ArrayList<>();
 
@@ -997,11 +1092,12 @@ class DurableAv1BatchTest {
         @Override
         public void encode(Path source, Path candidate, int crf) throws IOException {
             encodes++;
+            this.candidate = candidate;
             Files.writeString(candidate, "verified");
         }
     }
 
-    private static final class Verifier implements Av1Verifier {
+    private static class Verifier implements Av1Verifier {
         @Override
         public PreparedSource prepareSource(Path source, Path directory, AudioMode audioMode,
                                             boolean reuseInspections, VideoTreatment treatment)
@@ -1062,11 +1158,22 @@ class DurableAv1BatchTest {
         }
 
         @Override
-        public void publish(Path candidate) throws IOException {
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress)
+                throws IOException, InterruptedException {
+            return delegate.fingerprintCandidate(candidate, progress);
+        }
+
+        @Override
+        public void publish(CandidateFingerprint expected) throws IOException, InterruptedException {
             if (cut == Cut.BEFORE_LINK) {
                 throw new StopProcess();
             }
-            delegate.publish(candidate);
+            if (cut == Cut.REPLACE_BEFORE_LINK) {
+                Path candidate = expected.identity().canonicalPath();
+                Files.move(candidate, candidate.resolveSibling("verified-candidate.mkv"));
+                Files.writeString(candidate, "tampered");
+            }
+            delegate.publish(expected);
             if (cut == Cut.AFTER_LINK) {
                 throw new StopProcess();
             }
@@ -1079,7 +1186,7 @@ class DurableAv1BatchTest {
 
         @Override
         public void close() throws IOException {
-            if (cut == Cut.NONE) {
+            if (cut != Cut.BEFORE_LINK && cut != Cut.AFTER_LINK) {
                 delegate.close();
             }
             // A stopped process cannot clean its staging directory.
