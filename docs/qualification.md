@@ -24,6 +24,18 @@ PYTHONPATH=packaging python3 -m unittest windows.test_resources
 
 Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`. On Linux CI the results presentation also runs on a virtual display: `xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw -Dtest=BatchStatisticsUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test`. This renders the actual JavaFX result components in French and German, checks keyboard table navigation, minimum-width layout and exact segment widths, and writes anonymous fixture screenshots under `target/batch-statistics-ui`. No physical desktop acceptance is implied. Qualified tools: [.github/actions/qualified-ffmpeg](../.github/actions/qualified-ffmpeg/action.yml); private tools: [native build](../packaging/media/README.md). Tests that require special platform capabilities must explicitly justify skips. The exact qualification scripts reside under [tools](../tools) and [packaging](../packaging). Native fixture generation is documented [with its sources](../src/test/resources/media/README.md).
 
+## Delivery quality gate
+
+Use the real delivery lifecycle as an early check, not only the Java test lifecycle.
+
+- Before opening or updating a development PR, run the focused regression, the Maven packaging profile preflight and the qualified tests available locally. State unavailable tools and skips explicitly; never substitute default tests for platform qualification.
+- Run the same [preflight](../.github/scripts/prepare-maven-package.py) in Windows and Ubuntu CI **before** expensive native integration and in the native installer jobs before installer preparation. A warm cache must build offline. A missing offline dependency triggers normal resolution; an evidenced HTTP 429 from Maven Central permits one alternate official Central hostname, with strict checksums and a final offline build. Compilation, integrity and unknown failures remain failures. Do not retry an entire failing build blindly. The CI and packaging jobs share a cache identity that includes the packaging preparation contract, not just the POM.
+- The installer job builds its Maven inputs offline after preflight. It still validates the media bundle and qualifies the exact installer; no installation, upgrade, crash/recovery or uninstall check is bypassed.
+- Classify each red check using its first failed step and logs: source defect, test/fixture defect, toolchain/dependency availability, runner/environment, or unknown. Fix deterministic defects and add a focused regression; for demonstrably transient infrastructure failures only, rerun the affected job once if necessary. Recurrent failures require a preventive correction or a documented unresolved limitation.
+- Keep the PR draft until **both** CI and Installable beta succeed on its exact current revision; record first-pass versus rerun evidence, exact artifacts and remaining physical gates. No automatic merge or publication. Track first-pass delivery success and time to green across subsequent PRs; do not infer rates from final green status alone.
+
+Local preflight: `python .github/scripts/prepare-maven-package.py`; policy tests: `python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py`. A preflight is not a native installer qualification.
+
 ## Regression matrix
 
 | Journey | Required evidence |

@@ -8,7 +8,7 @@
 - Keep ArchUnit and [Java quality checks](docs/qualite-java.md) active. Run targeted tests, then `./mvnw verify -Dmedia.integration=true -Dav1.integration=true` with qualified tools (Windows: `.\mvnw.cmd verify "-Dmedia.integration=true" "-Dav1.integration=true"`). Tighten or remove legacy complexity limits when improved.
 - On changed UI journeys, test keyboard, focus, accessible names/status, minimum size and a long-label locale. On import/table/queue changes, exercise a representative large batch; measure before/after when optimizing.
 - Qualify exact installer artifacts using the [qualification protocol](docs/qualification.md). Record the tested revision, environment, results and limits; do not infer physical qualification from CI alone.
-- Keep one active development PR. Never merge or publish automatically. Preserve in-flight experimental artifacts and explicitly document any exception.
+- Keep one active development PR. Never merge or publish automatically. Leave it in draft until CI and Installable beta succeed on the exact current revision. Inspect the first failed step and classify the cause before any rerun. Apply the [delivery quality gate](docs/qualification.md#delivery-quality-gate); a recurring failure warrants a preventive fix, not repeated blind retries. Preserve in-flight experimental artifacts and explicitly document any exception.
 - The 0.2.0 scope is frozen in the [release plan](docs/release-0.2.0.md). Add new ideas to the [post-release roadmap](docs/roadmap.md); admit exceptions only after explicit maintainer approval for release-blocking risk or demonstrated necessity.
 
 ## Handoff

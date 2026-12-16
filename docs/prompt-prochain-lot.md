@@ -1,6 +1,6 @@
 # Next increment — 0.2.0 Lot A (launch diagnostics and acceptance)
 
-Repository: `Cernunos/Slimdeo`. Verified base of the discovery increment: main `9da339fbc84d2400ac6e17de03ee7189975c0a4d` (PR #74 merged, CI and Installable beta passed). Begin only from the reviewed, merged discovery increment once its checks pass; confirm the exact current main and that there is no other active development PR. See [discovery evidence](evidence/lot-a-discovery-observability-2026-12-16.md), the [physical Pixel 6 pilot](evidence/pixel-6-windows-pilot-2026-12-16.md) and [acceptance-readiness matrix](evidence/lot-a-acceptance-readiness-2026-12-15.md).
+Repository: `Cernunos/Slimdeo`. Verified base of the discovery increment: main `9da339fbc84d2400ac6e17de03ee7189975c0a4d` (PR #74 merged, CI and Installable beta passed). Begin only from the reviewed, merged discovery increment (including the [delivery hardening](evidence/ci-delivery-hardening-2026-12-16.md)) once its checks pass; confirm the exact current main and that there is no other active development PR. See [discovery evidence](evidence/lot-a-discovery-observability-2026-12-16.md), the [physical Pixel 6 pilot](evidence/pixel-6-windows-pilot-2026-12-16.md) and [acceptance-readiness matrix](evidence/lot-a-acceptance-readiness-2026-12-15.md).
 
 Read [AGENTS.md](../AGENTS.md), [release plan—Lot A](release-0.2.0.md#lot-a--execution-observability-and-results-p0), [architecture](architecture.md), [qualification](qualification.md) and [evidence register](evidence/README.md).
 

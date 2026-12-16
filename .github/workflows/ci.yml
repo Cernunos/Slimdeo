@@ -35,6 +35,18 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+            .github/maven-packaging-settings.xml
+            .github/scripts/prepare-maven-package.py
+
+      - name: Test the Maven packaging preflight policy
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Preflight the Maven packaging profile
+        timeout-minutes: 8
+        run: python .github/scripts/prepare-maven-package.py
 
       - name: Prepare FFmpeg with SVT-AV1 and VMAF
         uses: ./.github/actions/qualified-ffmpeg
