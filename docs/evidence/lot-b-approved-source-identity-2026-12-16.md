@@ -1,0 +1,23 @@
+# Lot B — bind the approved source to the workspace (2026-12-16)
+
+Baseline: verified merged main `e71cbe63667e0f9fc0efe321fd5db168476ca9c2` (PR #77; see [handoff](lot-a-delivery-and-physical-handoff-2026-12-16.md)). The maintainer approved consolidating remaining physical acceptance at Lot C. This increment is restricted to the approved-source boundary; the candidate proof boundary and compact receipts remain separate P0 work.
+
+## Reproduction and correction
+
+`DurableAv1BatchTest.replacementAfterPlanValidationCannotAcquireTheApprovedRowsProof` uses real temporary files and a deterministic hook at workspace open, after `ConvertAv1Batch` has checked the approved identity and prepared the destination. The hook moves the approved original aside, writes an external replacement at the same path and opens the actual local workspace. Fake media tools allow the application decision to be tested without relying on codec timing. On unmodified main the test failed: expected FAILED, got PUBLISHED. The replacement's digest could have become the first source proof for the approved row.
+
+The approved conversion entry now passes the frozen `FileIdentity` and recipe to `ConvertAv1`. The workspace reports the identity captured with its existing fingerprint rather than looking the path up again. The application refuses absent or different captured identity before source-proof recording, native inspection/encoding or publication. Planning and the workspace use one mapping of the raw filesystem attributes to the domain observation. The source fingerprint read, source rechecks, approval path, destination safeguards and historical schema are unchanged. Direct non-batch qualification calls retain their existing contract. The user sees the existing localized `SOURCE_CHANGED` refusal; there is no new presentation logic.
+
+The regression asserts a failed durable row, no source/output proof, no encode or destination, both original and replacement bytes intact and removal of the owned staging directory. Additional tests cover absent workspace identity, differing file key with otherwise unchanged metadata, and the difference between the captured observation and a later lookup after real replacement. Crash-test decorators forward the captured identity and existing rechecks. Full state recovery remains independently tested.
+
+## Limits
+
+This closes the reproduced observable replacement between the plan check and the initial workspace observation, and adds no full read. The check is before expensive native work, not before the existing initial fingerprint read. The filesystem attributes are not a cryptographic proof of historical plan contents: same-metadata changes on filesystems lacking stable identity, adversarial ABA race patterns, and the candidate verification/publication window are not claimed solved. Existing final source fingerprint and identity checks remain mandatory. No new UI strings, persisted state schema or native recipe. Physical cancellation/recovery and the final candidate platform tests stay in Lot C.
+
+## Verification
+
+- Before fix: targeted reproduction failed as expected (`FAILED` versus `PUBLISHED`), one test, no errors/skips.
+- After fix: initial focused suite 118/118; full default Maven verify 935 declared, 782 passed, 153 conditional skips, no failures or errors (including the four new regression tests, ArchUnit and Java complexity controls without new exemptions).
+- Native integration: 5/5, no skips, using the *actual* private Linux media payload from PR #77, artifact [16994494231](https://github.com/Cernunos/Slimdeo/actions/runs/49787998347/artifacts/16994494231), downloaded ZIP SHA-256 `733804504f5bf675d93dde32dcc1b27b445700d5dd2d7957d1f97ea8384f9477` and all internal `SHA256SUMS` entries verified. FFmpeg/ffprobe 8.1.4 with VMAF. The selected `Av1ConversionIntegrationTest` methods cover real durable conversion/restore/anonymized report, multi-row independent success/refusal/occupied target, source replacement after draft reuse, native encoding timeout and strict-smaller refusal. Local Debian 13 / Java 25.0.5.1; this is real native evidence, not the complete CI suite with its different fixture-capable binary or physical Ubuntu desktop qualification.
+- Real packaging preflight with the wrapper-pinned **official** Maven 3.10.3 ZIP (SHA-256 `2de8fb0ea3128cf57d070602a2aa05821647943e1e09bd36f29eb1f7b2bd935d`), new isolated wrapper home and isolated dependency repository: passed. Policy tests 18/18; packaging tests 9 passed/3 platform skips; Windows resource tests 1/1; CRF and AMF contract tests 28/28 and 15/15. No workflow changes.
+- Exact-head remote CI and Installable beta still required before ready-for-review; no auto merge or release.

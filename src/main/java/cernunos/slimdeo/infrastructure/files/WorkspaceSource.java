@@ -134,6 +134,15 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
     private record Fingerprint(FileIdentity identity, String sha256) { }
 
     record FileIdentity(Object fileKey, FileTime creationTime, FileTime lastModifiedTime, long size) {
+        static FileIdentity fromAttributes(BasicFileAttributes attributes, Object key) {
+            return new FileIdentity(key, attributes.creationTime(), attributes.lastModifiedTime(), attributes.size());
+        }
+
+        cernunos.slimdeo.domain.batch.FileIdentity asObserved(Path realPath) {
+            return new cernunos.slimdeo.domain.batch.FileIdentity(realPath, Optional.ofNullable(fileKey).map(Object::toString),
+                    size, lastModifiedTime.toInstant(), creationTime.toInstant());
+        }
+
         static FileIdentity read(Path file) throws IOException {
             return read(file, false);
         }
@@ -150,7 +159,7 @@ record WorkspaceSource(Path requestedPath, Path realPath, FileIdentity identity,
             }
             var nativeId = analysis ? WindowsFileIdentity.read(file) : null;
             Object fileKey = nativeId == null ? attributes.fileKey() : nativeId;
-            return new FileIdentity(fileKey, attributes.creationTime(), attributes.lastModifiedTime(), attributes.size());
+            return fromAttributes(attributes, fileKey);
         }
     }
 }

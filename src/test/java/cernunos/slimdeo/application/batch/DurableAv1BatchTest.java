@@ -76,6 +76,43 @@ class DurableAv1BatchTest {
     Path directory;
 
     @Test
+    void replacementAfterPlanValidationCannotAcquireTheApprovedRowsProof() throws Exception {
+        var fixture = new Fixture();
+        var original = directory.resolve("held-original.mkv");
+        var workspace = new LocalConversionWorkspace();
+        var converter = new ConvertAv1(fixture.encoder, new Verifier(), (input, destination) -> {
+            // The batch has already accepted the plan identity and prepared the destination.
+            Files.move(input, original);
+            Files.writeString(input, "external replacement bytes");
+            return workspace.open(input, destination);
+        }, Fixture::completeTools);
+        var store = new LocalBatchStore(fixture.storeDirectory);
+        var controller = new DurableAv1Batch(new ConvertAv1Batch(converter, fixture.files), fixture.files,
+                path -> new VideoInfo("ffv1", 320, 180, "yuv420p", Optional.of(Duration.ofSeconds(2)), Files.size(path)),
+                store);
+        var updates = new ArrayList<Update>();
+        controller.start(fixture.plan, 95, updates::add);
+
+        var terminal = updates.getLast();
+        assertEquals(State.FAILED, terminal.state());
+        assertEquals(ConversionPreflightException.Reason.SOURCE_CHANGED,
+                assertInstanceOf(ConversionPreflightException.class, terminal.error().orElseThrow()).reason());
+        assertEquals(0, fixture.encoder.encodes);
+        assertFalse(Files.exists(fixture.output));
+        assertEquals("original bytes", Files.readString(original));
+        assertEquals("external replacement bytes", Files.readString(fixture.source));
+        try (var locked = store.open()) {
+            var row = locked.load().orElseThrow().rows().getFirst();
+            assertEquals(Phase.FAILED, row.phase());
+            assertTrue(row.sourceSha256().isEmpty());
+            assertTrue(row.outputSha256().isEmpty());
+        }
+        try (var paths = Files.list(directory)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".slimdeo-")));
+        }
+    }
+
+    @Test
     void resumeReconcilesTheExistingPublicationWithRunLevelReadObservations() throws Exception {
         var fixture = new Fixture();
         assertThrows(StopProcess.class, () -> fixture.controller(Cut.AFTER_LINK).start(fixture.plan, 95, update -> { }));
@@ -1000,8 +1037,18 @@ class DurableAv1BatchTest {
         }
 
         @Override
+        public Optional<cernunos.slimdeo.domain.batch.FileIdentity> observedSourceIdentity() {
+            return delegate.observedSourceIdentity();
+        }
+
+        @Override
         public Optional<String> sourceSha256() {
             return delegate.sourceSha256();
+        }
+
+        @Override
+        public void checkSourceIdentity() throws IOException, InterruptedException {
+            delegate.checkSourceIdentity();
         }
 
         @Override

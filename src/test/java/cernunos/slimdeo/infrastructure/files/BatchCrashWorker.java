@@ -159,6 +159,11 @@ public final class BatchCrashWorker {
         }
 
         @Override
+        public Optional<cernunos.slimdeo.domain.batch.FileIdentity> observedSourceIdentity() {
+            return delegate.observedSourceIdentity();
+        }
+
+        @Override
         public Optional<String> sourceSha256() {
             return delegate.sourceSha256();
         }

@@ -86,6 +86,26 @@ class LocalConversionWorkspaceTest {
     }
 
     @Test
+    void workspaceIdentityIsTheCapturedSourceObservationNotALaterPathLookup() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("new.mkv");
+        var localFiles = new LocalBatchFiles();
+        var approved = localFiles.sourceIdentity(source).orElseThrow();
+        try (var staging = workspace.open(source, destination)) {
+            assertEquals(approved, staging.observedSourceIdentity().orElseThrow());
+            Path original = Files.move(source, files.resolve("held-source.mkv"));
+            Files.writeString(source, "external replacement");
+            assertFalse(localFiles.sourceIdentity(source).equals(staging.observedSourceIdentity()));
+            assertEquals(approved, staging.observedSourceIdentity().orElseThrow());
+            assertEquals(Reason.SOURCE_CHANGED,
+                    assertThrows(ConversionPreflightException.class, staging::checkSourceIdentity).reason());
+            assertEquals("source", Files.readString(original));
+        }
+        assertEquals("external replacement", Files.readString(source));
+        assertFalse(Files.exists(destination));
+    }
+
+    @Test
     void completionOfReadDoesNotCertifyAChangedSource() throws Exception {
         Path source = Files.writeString(files.resolve("source.mkv"), "source");
         Path destination = files.resolve("new.mkv");

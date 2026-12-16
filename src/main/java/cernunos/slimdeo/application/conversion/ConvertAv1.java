@@ -22,7 +22,9 @@ import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reas
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
+import cernunos.slimdeo.domain.batch.FileIdentity;
 import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.BatchRecipe;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
@@ -114,7 +116,7 @@ public final class ConvertAv1 {
     public Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
                                        VideoTreatment treatment, Consumer<ConversionStage> progress)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, audioMode, treatment, stagesOnly(progress), null, NO_OBSERVER, true);
+        return convert(source, destination, targetVmaf, audioMode, treatment, stagesOnly(progress), null, NO_OBSERVER, true, Optional.empty());
     }
 
     Av1ConversionResult convertAfterToolCheck(Path source, Path destination, int targetVmaf, Consumer<ConversionStage> progress)
@@ -144,13 +146,21 @@ public final class ConvertAv1 {
                                                     VideoTreatment treatment, Consumer<Progress> progress,
                                              Observer observer, EncodingToolStatus status)
             throws IOException, InterruptedException {
-        return convert(source, destination, targetVmaf, audioMode, treatment, progress, status, observer, false);
+        return convert(source, destination, targetVmaf, audioMode, treatment, progress, status, observer, false, Optional.empty());
+    }
+
+    /** A frozen batch must bind its approved source to the workspace's actual observation. */
+    public Av1ConversionResult convertApprovedAfterToolCheck(FileIdentity approved, Path destination, BatchRecipe recipe,
+                                                            Consumer<Progress> progress, Observer observer,
+                                                            EncodingToolStatus status) throws IOException, InterruptedException {
+        return convert(approved.canonicalPath(), destination, recipe.targetVmaf(), recipe.audioMode(), recipe.videoTreatment(),
+                progress, status, observer, false, Optional.of(approved));
     }
 
     private Av1ConversionResult convert(Path source, Path destination, int targetVmaf, AudioMode audioMode,
                                         VideoTreatment treatment, Consumer<Progress> progress,
                                         EncodingToolStatus status, Observer observer,
-                                        boolean checkTools)
+                                        boolean checkTools, Optional<FileIdentity> approved)
             throws IOException, InterruptedException {
         QualityTarget target = QualityTarget.forPoints(targetVmaf);
         Path input = source.toAbsolutePath();
@@ -169,6 +179,9 @@ public final class ConvertAv1 {
                     Progress.fingerprint(ConversionStage.VALIDATING, OptionalInt.empty(), read)))) {
                 report(progress, Progress.stage(ConversionStage.VALIDATING));
                 costs.attach(staging);
+                if (approved.isPresent() && !approved.equals(staging.observedSourceIdentity())) {
+                    throw new ConversionPreflightException(Reason.SOURCE_CHANGED);
+                }
                 observer.sourceIdentified(staging.sourceSha256());
                 staging.checkSourceIdentity();
                 boolean reuse = canReuse(staging, activeTools);

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
@@ -75,6 +76,33 @@ class ConvertAv1BatchTest {
         var failure = assertInstanceOf(ConversionPreflightException.class,
                 fixture.terminalUpdates().getFirst().error().orElseThrow());
         assertEquals(Reason.SOURCE_CHANGED, failure.reason());
+    }
+
+    @Test
+    void anUnobservableWorkspaceIdentityFailsClosed() {
+        var fixture = new Fixture();
+        fixture.observeIdentity = ignored -> Optional.empty();
+        var entry = fixture.entry("unknown");
+        fixture.runner().run(new BatchPlan(List.of(entry)), 95, fixture.updates::add);
+        assertEquals(List.of(State.FAILED), fixture.terminalStates());
+        assertEquals(Reason.SOURCE_CHANGED, assertInstanceOf(ConversionPreflightException.class,
+                fixture.terminalUpdates().getFirst().error().orElseThrow()).reason());
+        assertTrue(fixture.published.isEmpty());
+        assertEquals(List.of(entry.source()), fixture.closed);
+    }
+
+    @Test
+    void replacementWithIdenticalSizeAndTimesButDifferentFileKeyFailsClosed() {
+        var fixture = new Fixture();
+        fixture.observeIdentity = identity -> Optional.of(new FileIdentity(identity.canonicalPath(),
+                Optional.of("different-file-key"), identity.sizeBytes(), identity.lastModifiedAt(), identity.createdAt()));
+        var entry = fixture.entry("replaced");
+        fixture.runner().run(new BatchPlan(List.of(entry)), 95, fixture.updates::add);
+        assertEquals(List.of(State.FAILED), fixture.terminalStates());
+        assertEquals(Reason.SOURCE_CHANGED, assertInstanceOf(ConversionPreflightException.class,
+                fixture.terminalUpdates().getFirst().error().orElseThrow()).reason());
+        assertTrue(fixture.published.isEmpty());
+        assertEquals(List.of(entry.source()), fixture.closed);
     }
 
     @Test
@@ -174,6 +202,7 @@ class ConvertAv1BatchTest {
         private boolean toolsAvailable = true;
         private boolean interruptAfterPublication;
         private boolean reportHashes;
+        private Function<FileIdentity, Optional<FileIdentity>> observeIdentity = Optional::of;
         private Path currentSource;
 
         Entry entry(String name) {
@@ -281,6 +310,11 @@ class ConvertAv1BatchTest {
             var chroma = new ChromaMeasurement(50, BigDecimal.valueOf(42), BigDecimal.valueOf(42));
             return new PublicationEvidence(1_000, 800, Optional.of(measurement), checks, Optional.empty(),
                     OptionalLong.of(50), Optional.of(chroma));
+        }
+
+        @Override
+        public Optional<FileIdentity> observedSourceIdentity() {
+            return observeIdentity.apply(identities.get(currentSource));
         }
 
         @Override

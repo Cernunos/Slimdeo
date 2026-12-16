@@ -244,9 +244,9 @@ public final class ConvertAv1Batch {
         }
         var destination = entry.destination().orElseThrow();
         files.prepareOutput(entry.outputRoot().orElseThrow(), destination);
-        var source = entry.sourceIdentity().orElseThrow().canonicalPath();
-        return converter.convertAfterToolCheck(source, destination, recipe.targetVmaf(), recipe.audioMode(),
-                recipe.videoTreatment(), progress::report, recording.observe(progress.index, source, tools), tools);
+        var approved = entry.sourceIdentity().orElseThrow();
+        return converter.convertApprovedAfterToolCheck(approved, destination, recipe, progress::report,
+                recording.observe(progress.index, approved.canonicalPath(), tools), tools);
     }
 
     private static final class RowProgress {
