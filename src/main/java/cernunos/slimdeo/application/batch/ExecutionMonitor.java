@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import cernunos.slimdeo.application.files.ReadProgress;
+import cernunos.slimdeo.application.execution.WorkerWait;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
@@ -25,6 +26,7 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
     private final LongSupplier clock;
     private final long batchStart;
     private final ProgressEstimate estimate = new ProgressEstimate();
+    private final WorkerWait wait;
     private Update latest;
     private RunPreparation preparation;
     private long rowStart;
@@ -46,7 +48,16 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         this.sink = sink;
         this.preparationSink = preparationSink;
         this.clock = clock;
+        wait = new WorkerWait(clock);
         batchStart = clock.getAsLong();
+    }
+
+    WorkerWait.Binding bindWorker() {
+        return wait.bind();
+    }
+
+    <T, E extends Exception> T observeWork(WorkerWait.Operation<T, E> work) throws E {
+        return wait.work(work);
     }
 
     @Override
@@ -187,7 +198,8 @@ public final class ExecutionMonitor implements Consumer<Update>, AutoCloseable {
         lastDelivery = now;
         return new ExecutionTiming(Duration.ofNanos(now - batchStart),
                 row ? Duration.ofNanos(now - rowStart) : Duration.ZERO,
-                Duration.ofNanos(now - stageStart), Duration.ofNanos(now - lastChange), activity, eta, heartbeat);
+                Duration.ofNanos(now - stageStart), Duration.ofNanos(now - lastChange), activity, eta, heartbeat,
+                heartbeat && activity == Activity.NO_RECENT_PROGRESS ? wait.pending(now) : Optional.empty());
     }
 
     @Override

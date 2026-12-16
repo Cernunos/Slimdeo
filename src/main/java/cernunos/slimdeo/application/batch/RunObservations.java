@@ -5,6 +5,7 @@ package cernunos.slimdeo.application.batch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.execution.WorkerWait.Binding;
 
 /** Connects one timing projection to presentation and worker-owned diagnostics throughout a run. */
 final class RunObservations implements AutoCloseable {
@@ -29,6 +30,10 @@ final class RunObservations implements AutoCloseable {
             control.showPreparation(preparation);
         }, System::nanoTime);
         control.connect(monitor);
+    }
+
+    Binding bindWorker() {
+        return monitor.bindWorker();
     }
 
     void preparing(RunPreparation preparation) {

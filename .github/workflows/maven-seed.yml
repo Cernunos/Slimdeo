@@ -29,9 +29,16 @@ jobs:
             .github/maven-packaging-settings.xml
             .github/scripts/prepare-maven-package.py
             .github/workflows/maven-seed.yml
+            .github/scripts/prepare-maven-distribution.py
 
       - name: Test the Maven packaging preflight policy
         run: python -m unittest discover -s .github/scripts -p test_prepare_maven_package.py
+
+      - name: Test pinned Maven distribution transfer
+        run: python -m unittest discover -s .github/scripts -p test_prepare_maven_distribution.py
+
+      - name: Retrieve and install the pinned Maven distribution
+        run: python .github/scripts/prepare-maven-distribution.py --fetch --archive target/maven-distribution/maven.zip --home target/maven-wrapper-home
 
       - name: Resolve the Windows packaging profile
         timeout-minutes: 8
@@ -61,5 +68,13 @@ jobs:
         with:
           name: maven-repository
           path: target/maven-repository/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Transfer the verified Maven distribution to the consumer jobs in this run
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: maven-distribution
+          path: target/maven-distribution/maven.zip
           if-no-files-found: error
           retention-days: 1

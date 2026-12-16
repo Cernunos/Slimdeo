@@ -110,6 +110,19 @@ class ProgressStreamTest(unittest.TestCase):
             mirror_progress(BytesIO(record + invalid + self.RECORD))
         self.assertEqual((record + self.RECORD).decode(), captured.getvalue())
 
+    def test_pending_operation_fields_are_allowlisted_and_read_purpose_is_unchanged(self):
+        from compare_batches import read_purpose
+        record = self.RECORD.rstrip(b"\n") + b" batch_ms=12000 row_ms=12000 stage_ms=12000 since_change_ms=11000 activity=NO_RECENT_PROGRESS eta_ms=- heartbeat=1 read_purpose=SOURCE pending_operation=FILE_READ pending_ms=10000\n"
+        invalid = record.replace(b"FILE_READ", b"C:\\private")
+        missing_duration = record.replace(b" pending_ms=10000", b"")
+        captured = StringIO()
+        with redirect_stdout(captured):
+            measured = record.replace(b"NO_RECENT_PROGRESS", b"MEASURED")
+            terminal = record.replace(b"state=RUNNING", b"state=FAILED")
+            mirror_progress(BytesIO(record + invalid + missing_duration + measured + terminal + self.RECORD))
+        self.assertEqual((record + self.RECORD).decode(), captured.getvalue())
+        self.assertEqual("SOURCE", read_purpose(record.decode().strip()))
+
     def test_wait_mirrors_records_written_by_a_real_process(self):
         with TemporaryDirectory() as work:
             path = Path(work) / "run.log"

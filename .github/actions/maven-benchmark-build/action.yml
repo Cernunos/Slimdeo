@@ -1,0 +1,27 @@
+name: Prepare the offline benchmark build
+description: Compile the current source with the dependency repository produced by the Maven seed job
+runs:
+  using: composite
+  steps:
+    - name: Prepare offline Maven inputs
+      uses: ./.github/actions/maven-offline-inputs
+
+    - name: Preflight the Maven packaging profile offline
+      shell: pwsh
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: python .github/scripts/prepare-maven-package.py --offline-only
+
+    - name: Compile the benchmark application on Ubuntu
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: ./mvnw --batch-mode --no-transfer-progress -DskipTests compile
+
+    - name: Compile the benchmark application on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile

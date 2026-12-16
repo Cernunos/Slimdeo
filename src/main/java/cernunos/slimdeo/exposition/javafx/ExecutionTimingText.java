@@ -35,7 +35,13 @@ final class ExecutionTimingText {
         };
         String eta = timing.operationEta().map(value -> messages.format("batch.progress.estimatedOperation", clock(value)))
                 .orElseGet(() -> messages.text("batch.progress.etaUnknown"));
-        return phase + "\n" + times + " · " + activity + " · " + eta;
+        String pending = timing.pendingOperation().map(value -> " · " + messages.text(switch (value.kind()) {
+            case FILE_METADATA -> "batch.progress.pendingMetadata";
+            case FILE_OPEN -> "batch.progress.pendingOpen";
+            case FILE_READ -> "batch.progress.pendingRead";
+            case NATIVE_PROCESS -> "batch.progress.pendingNative";
+        })).orElse("");
+        return phase + "\n" + times + " · " + activity + pending + " · " + eta;
     }
 
     private static String clock(Duration duration) {

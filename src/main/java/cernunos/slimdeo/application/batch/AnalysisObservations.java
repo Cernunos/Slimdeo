@@ -4,6 +4,7 @@ package cernunos.slimdeo.application.batch;
 
 import java.util.Optional;
 import java.util.function.Consumer;
+import cernunos.slimdeo.application.execution.WorkerWait.Operation;
 import java.util.function.LongSupplier;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.conversion.ConversionStage;
@@ -48,6 +49,10 @@ public final class AnalysisObservations implements AnalyzeAv1Batch.Events, AutoC
     public void rowFinished() {
         monitor.endRow();
         completed++;
+    }
+
+    public <T, E extends Exception> T observeWork(Operation<T, E> work) throws E {
+        return monitor.observeWork(work);
     }
 
     public void heartbeat() {

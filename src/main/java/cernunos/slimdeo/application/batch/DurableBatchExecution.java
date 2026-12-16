@@ -43,7 +43,8 @@ final class DurableBatchExecution {
     <E extends Exception> void execute(BatchStore.Locked locked, Consumer<Update> updates, BatchRunControl control,
                                        Preparation<E> preparation) throws IOException, E {
         var checkpoint = new ExecutionCheckpoint(locked);
-        try (var observations = new RunObservations(control, checkpoint, updates)) {
+        try (var observations = new RunObservations(control, checkpoint, updates);
+             var binding = observations.bindWorker()) {
             observations.preparing(new RunPreparation(RunPreparation.Phase.APPROVING));
             var batch = preparation.prepare(observations::preparing);
             observations.prepared();

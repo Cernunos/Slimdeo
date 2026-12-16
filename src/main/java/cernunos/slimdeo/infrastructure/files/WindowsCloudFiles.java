@@ -11,6 +11,8 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
@@ -39,7 +41,8 @@ public final class WindowsCloudFiles {
     }
 
     public static Status status(Path path) {
-        return API == null ? Status.OTHER : API.status(extendedPath(path.toAbsolutePath().normalize().toString()));
+        return API == null ? Status.OTHER : WorkerWait.during(Kind.FILE_METADATA,
+                () -> API.status(extendedPath(path.toAbsolutePath().normalize().toString())));
     }
 
     static Status requireLocal(Path source) throws ConversionPreflightException {

@@ -34,6 +34,8 @@ import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTextSubtitles;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.files.LocalPaths;
 import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 
 /** Probes a bounded sample without exposing the source path or other files to ffprobe. */
 public final class FfprobeDiscovery implements VideoContentProbe {
@@ -73,9 +75,10 @@ public final class FfprobeDiscovery implements VideoContentProbe {
             if (!LocalPaths.resolvesDirectly(path, realPath)) {
                 return new Observation(Result.UNREADABLE, false);
             }
-            try (var channel = Files.newByteChannel(realPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            try (var channel = WorkerWait.during(Kind.FILE_OPEN,
+                    () -> Files.newByteChannel(realPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
                 InputStream input = Channels.newInputStream(channel);
-                byte[] header = input.readNBytes(HEADER_BYTES);
+                byte[] header = WorkerWait.during(Kind.FILE_READ, () -> input.readNBytes(HEADER_BYTES));
                 if (!recognizesHeader(header)) {
                     return new Observation(Result.UNRECOGNIZED, false);
                 }
@@ -142,7 +145,8 @@ public final class FfprobeDiscovery implements VideoContentProbe {
         Thread.ofVirtual().name("slimdeo-discovery-report").start(reportReader);
         try {
             byte[] report = reportReader.get(remaining(deadline), TimeUnit.NANOSECONDS);
-            if (report.length > MAX_REPORT_BYTES || !process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS)) {
+            if (report.length > MAX_REPORT_BYTES || !WorkerWait.during(Kind.NATIVE_PROCESS,
+                    () -> process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS))) {
                 return Result.INCONCLUSIVE;
             }
             if (process.exitValue() != 0) {
@@ -165,7 +169,8 @@ public final class FfprobeDiscovery implements VideoContentProbe {
         int remaining = MAX_SAMPLE_BYTES - header.length;
         while (remaining > 0) {
             checkBudget(deadline);
-            int count = input.read(buffer, 0, Math.min(buffer.length, remaining));
+            int requested = Math.min(buffer.length, remaining);
+            int count = WorkerWait.during(Kind.FILE_READ, () -> input.read(buffer, 0, requested));
             if (count < 0) {
                 return;
             }

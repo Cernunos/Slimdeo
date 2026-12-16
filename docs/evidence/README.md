@@ -19,6 +19,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — discovery and inspection observability](lot-a-discovery-observability-2026-12-16.md) — shared preparation phases, real counters, proof reads and large-tree regression.
 - [December 16 delivery hardening](ci-delivery-hardening-2026-12-16.md) — recurrence of Maven Central rate limiting, preventive preflight and delivery gate.
 - [Lot A — launch and preparation diagnostics](lot-a-launch-diagnostics-2026-12-16.md) — bounded receipts before toolkit startup and during restore/discovery, independent storage and acceptance limits.
+- [Lot A — evidenced worker wait](lot-a-evidenced-wait-2026-12-16.md) — PR #76 final qualification and maintainer feedback, actual call boundaries, unknown cause preservation and measured fingerprint overhead.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

@@ -107,7 +107,8 @@ final class DraftPreview {
         }
         editDelay.setOnFinished(null);
         var observations = pulse.start();
-        var task = BackgroundTask.background(() -> planner.planObserved(ticket.request(), ticket.inventory(), observations));
+        var task = BackgroundTask.background(() -> observations.observeWork(
+                () -> planner.planObserved(ticket.request(), ticket.inventory(), observations)));
         task.setOnSucceeded(event -> {
             var result = task.getValue();
             if (state.complete(ticket, result)) {

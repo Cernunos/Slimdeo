@@ -356,11 +356,20 @@ PROGRESS_RECORD = re.compile(rb"SLIMDEO_PROGRESS row=[0-9]+ state=(?:RUNNING|PUB
                              rb"(?: max_attempts=(?:[0-9]+|-) encoder=(?:libsvtav1|libaom-av1|av1_amf|-) "
                              rb"setting_kind=(?:CRF|Q_INDEX|-) setting=(?:[0-9]+|-))?"
                              rb"(?: batch_ms=[0-9]+ row_ms=[0-9]+ stage_ms=[0-9]+ since_change_ms=[0-9]+ "
-                             rb"activity=(?:MEASURED|UNMEASURED|NO_RECENT_PROGRESS|ENDED) eta_ms=(?:[0-9]+|-) heartbeat=[01])?(?: read_purpose=(?:SOURCE|CANDIDATE|OUTPUT))?\r?\n")
+                             rb"activity=(?:MEASURED|UNMEASURED|NO_RECENT_PROGRESS|ENDED) eta_ms=(?:[0-9]+|-) heartbeat=[01])?(?: read_purpose=(?:SOURCE|CANDIDATE|OUTPUT))?"
+                             rb"(?: pending_operation=(?:FILE_METADATA|FILE_OPEN|FILE_READ|NATIVE_PROCESS) pending_ms=[0-9]+)?\r?\n")
+
+
+def valid_progress_record(line):
+    if not PROGRESS_RECORD.fullmatch(line):
+        return False
+    # A pending call is a sampled inactivity observation, not a measured advance or a terminal result.
+    return (b" pending_operation=" not in line
+            or b"activity=NO_RECENT_PROGRESS eta_ms=- heartbeat=1" in line and b" state=RUNNING " in line)
 
 
 def read_purpose(record):
-    return record.rpartition(" read_purpose=")[2] if " read_purpose=" in record else None
+    return record.partition(" read_purpose=")[2].split(" ", 1)[0] if " read_purpose=" in record else None
 
 
 def mirror_progress(log, observe=None):
@@ -370,7 +379,7 @@ def mirror_progress(log, observe=None):
         if not line.endswith(b"\n") and len(line) < 4096:
             log.seek(start)
             return
-        if PROGRESS_RECORD.fullmatch(line):
+        if valid_progress_record(line):
             record = line.decode("ascii").strip()
             print(record, flush=True)
             if observe is not None:
@@ -516,7 +525,7 @@ class CampaignCheckpoint:
             line = record.encode("ascii") + b"\n"
         except UnicodeEncodeError:
             return
-        if len(line) > 4096 or not PROGRESS_RECORD.fullmatch(line):
+        if len(line) > 4096 or not valid_progress_record(line):
             return
         previous = self.snapshot["last_progress"]
         self.snapshot["last_progress"] = record
