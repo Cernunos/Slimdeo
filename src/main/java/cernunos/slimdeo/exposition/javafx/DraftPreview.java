@@ -8,6 +8,9 @@ import javafx.animation.PauseTransition;
 import javafx.concurrent.Task;
 import javafx.util.Duration;
 import cernunos.slimdeo.application.batch.BatchRequest;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Scope;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
 import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.PlanAv1Batch.ImportResult;
@@ -27,9 +30,9 @@ final class DraftPreview {
     private Task<ImportResult> runningTask;
 
     DraftPreview(PlanAv1Batch planner, Messages messages, Runnable onStarted, Consumer<BatchRun.Progress> onProgress,
-                 Consumer<ImportResult> onFinished, Runnable onFailed) {
+                 Consumer<ImportResult> onFinished, Runnable onFailed, PreparationDiagnostics diagnostics) {
         this.planner = planner;
-        this.pulse = new PreparationPulse(messages, onProgress);
+        this.pulse = new PreparationPulse(messages, onProgress, diagnostics, Scope.DISCOVERY);
         this.onStarted = onStarted;
         this.onFinished = onFinished;
         this.onFailed = onFailed;
@@ -37,7 +40,7 @@ final class DraftPreview {
 
     void schedule(BatchRequest request, boolean refreshInventory) {
         var ticket = state.request(request, refreshInventory);
-        stopDiscovery();
+        stopDiscovery(Status.SUPERSEDED);
         editDelay.setOnFinished(event -> start(ticket));
         editDelay.playFromStart();
     }
@@ -48,7 +51,7 @@ final class DraftPreview {
 
     void discard() {
         state.discard();
-        stopDiscovery();
+        stopDiscovery(Status.CANCELLED);
     }
 
     Optional<ImportResult> current() {
@@ -87,8 +90,8 @@ final class DraftPreview {
         return state.finishAnalysis(ticket, report);
     }
 
-    private void stopDiscovery() {
-        pulse.finish();
+    private void stopDiscovery(Status status) {
+        pulse.finish(status);
         editDelay.stop();
         editDelay.setOnFinished(null);
         var superseded = runningTask;
@@ -108,14 +111,14 @@ final class DraftPreview {
         task.setOnSucceeded(event -> {
             var result = task.getValue();
             if (state.complete(ticket, result)) {
-                pulse.finish();
+                pulse.finish(Status.COMPLETE);
                 runningTask = null;
                 onFinished.accept(result);
             }
         });
         task.setOnFailed(event -> {
             if (state.fail(ticket)) {
-                pulse.finish();
+                pulse.finish(Status.FAILED);
                 runningTask = null;
                 onFailed.run();
             }

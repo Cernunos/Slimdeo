@@ -12,6 +12,8 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
 import javafx.stage.Stage;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
 import cernunos.slimdeo.exposition.javafx.DesktopLanguages;
 import cernunos.slimdeo.exposition.javafx.SlimdeoView;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
@@ -22,6 +24,8 @@ import cernunos.slimdeo.infrastructure.files.LocalSleepPreference;
 
 public final class SlimdeoApplication extends Application {
     private SlimdeoView view;
+    private static PreparationDiagnostics diagnostics;
+    private static PreparationDiagnostics.Capture launchReceipt;
 
     @Override
     public void start(Stage window) throws IOException {
@@ -40,9 +44,10 @@ public final class SlimdeoApplication extends Application {
         Locale locale = named.containsKey("language") ? options.locale() : configured.orElse(options.locale());
         view = new SlimdeoView(app.inspector(), app.tools(), app.planner(), app.batches(), app.preview(), app.analyzer(),
                 locale, MediaExecutables.usesBundledTools(), app.files(), languagePreferences, configured,
-                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections, app.originals());
+                power.keepAwake(), sleepPreference, readKeepAwake(sleepPreference), power.mayDeferLock(), collections, app.originals(), diagnostics);
         window.getIcons().setAll(windowIcon(16), windowIcon(32), windowIcon(256));
         view.show(window);
+        launchReceipt.finish(Status.COMPLETE);
         if (report != null) {
             checkWindow(window, report, DesktopLanguages.resolved(locale));
         }
@@ -99,7 +104,13 @@ public final class SlimdeoApplication extends Application {
         }
     }
 
+    static void launchDesktop(String[] args, PreparationDiagnostics receipts, PreparationDiagnostics.Capture launch) {
+        diagnostics = receipts;
+        launchReceipt = launch;
+        Application.launch(SlimdeoApplication.class, args);
+    }
+
     public static void main(String[] args) {
-        launch(args);
+        SlimdeoLauncher.main(args);
     }
 }

@@ -18,6 +18,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [December 16 Pixel 6 Windows pilot](pixel-6-windows-pilot-2026-12-16.md) — physical results UI and visual acceptance of nine published outputs, recorded quality and stage costs.
 - [Lot A — discovery and inspection observability](lot-a-discovery-observability-2026-12-16.md) — shared preparation phases, real counters, proof reads and large-tree regression.
 - [December 16 delivery hardening](ci-delivery-hardening-2026-12-16.md) — recurrence of Maven Central rate limiting, preventive preflight and delivery gate.
+- [Lot A — launch and preparation diagnostics](lot-a-launch-diagnostics-2026-12-16.md) — bounded receipts before toolkit startup and during restore/discovery, independent storage and acceptance limits.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

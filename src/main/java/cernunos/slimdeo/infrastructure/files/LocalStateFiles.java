@@ -39,6 +39,7 @@ import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
 /** Resolves Slimdeo's state directory and confines state I/O to it under an exclusive lock. */
 final class LocalStateFiles implements AutoCloseable {
     private static final String TEMPORARY = ".state-write.tmp";
+    private static final String DIAGNOSTIC_TEMPORARY = ".diagnostic-write.tmp";
     private static final ConcurrentMap<Path, Object> JVM_LOCKS = new ConcurrentHashMap<>();
 
     private final Path directory;
@@ -47,15 +48,19 @@ final class LocalStateFiles implements AutoCloseable {
     private final FileChannel lockChannel;
     private final FileLock lock;
     private final Object lockOwner;
+    private final Path lockPath;
+    private final String temporaryName;
 
     private LocalStateFiles(Path directory, BasicFileAttributes attributes, FileChannel lockChannel, FileLock lock,
-                            Object lockOwner) {
+                            Object lockOwner, Path lockPath, String temporaryName) {
         this.directory = directory;
         directoryKey = attributes.fileKey();
         directoryCreatedAt = attributes.creationTime();
         this.lockChannel = lockChannel;
         this.lock = lock;
         this.lockOwner = lockOwner;
+        this.lockPath = lockPath;
+        this.temporaryName = temporaryName;
     }
 
     static Path defaultDirectory() {
@@ -77,6 +82,14 @@ final class LocalStateFiles implements AutoCloseable {
     }
 
     static LocalStateFiles open(Path path) throws IOException {
+        return open(path, "state.lock", TEMPORARY);
+    }
+
+    static LocalStateFiles openDiagnostics(Path path) throws IOException {
+        return open(path, "diagnostic.lock", DIAGNOSTIC_TEMPORARY);
+    }
+
+    private static LocalStateFiles open(Path path, String lockName, String temporaryName) throws IOException {
         Path requested = path.toAbsolutePath().normalize();
         if (requested.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.createDirectories(requested, PosixFilePermissions.asFileAttribute(
@@ -90,31 +103,47 @@ final class LocalStateFiles implements AutoCloseable {
         }
         // Opening and closing a second channel can release the first channel's lock on some systems.
         var owner = new Object();
-        if (JVM_LOCKS.putIfAbsent(directory, owner) != null) {
+        Path lockPath = directory.resolve(lockName);
+        if (JVM_LOCKS.putIfAbsent(lockPath, owner) != null) {
             throw new BatchStoreException(Reason.IN_USE);
         }
         FileChannel channel = null;
         try {
-            channel = FileChannel.open(directory.resolve("state.lock"), StandardOpenOption.CREATE,
+            channel = FileChannel.open(lockPath, StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             FileLock lock = channel.tryLock();
             if (lock == null) {
                 throw new BatchStoreException(Reason.IN_USE);
             }
-            return new LocalStateFiles(directory, attributes(directory), channel, lock, owner);
+            return new LocalStateFiles(directory, attributes(directory), channel, lock, owner, lockPath, temporaryName);
         } catch (OverlappingFileLockException secondSession) {
             var failure = new BatchStoreException(Reason.IN_USE, secondSession);
             closeAfterFailure(channel, failure);
-            JVM_LOCKS.remove(directory, owner);
+            JVM_LOCKS.remove(lockPath, owner);
             throw failure;
         } catch (IOException | RuntimeException failure) {
             closeAfterFailure(channel, failure);
-            JVM_LOCKS.remove(directory, owner);
+            JVM_LOCKS.remove(lockPath, owner);
             throw failure;
         }
     }
 
     Optional<Properties> read(String name, int maximumBytes) throws IOException {
+        var content = readBytes(name, maximumBytes);
+        if (content.isEmpty()) {
+            return Optional.empty();
+        }
+        byte[] bytes = content.orElseThrow();
+        var properties = new Properties();
+        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8.newDecoder())) {
+            properties.load(reader);
+            return Optional.of(properties);
+        } catch (IllegalArgumentException | CharacterCodingException malformed) {
+            throw new MalformedStateFile("Malformed state file: " + name, malformed);
+        }
+    }
+
+    Optional<byte[]> readBytes(String name, int maximumBytes) throws IOException {
         Path file = local(name);
         byte[] bytes;
         try {
@@ -130,13 +159,7 @@ final class LocalStateFiles implements AutoCloseable {
         if (bytes.length > maximumBytes) {
             throw new MalformedStateFile("State file exceeds the supported size: " + name, null);
         }
-        var properties = new Properties();
-        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8.newDecoder())) {
-            properties.load(reader);
-            return Optional.of(properties);
-        } catch (IllegalArgumentException | CharacterCodingException malformed) {
-            throw new MalformedStateFile("Malformed state file: " + name, malformed);
-        }
+        return Optional.of(bytes);
     }
 
     static final class MalformedStateFile extends IOException {
@@ -161,7 +184,7 @@ final class LocalStateFiles implements AutoCloseable {
 
         Path file = local(name);
         requireRegularIfPresent(file);
-        Path temporary = local(TEMPORARY);
+        Path temporary = local(temporaryName);
         requireRegularIfPresent(temporary);
         Files.deleteIfExists(temporary);
         try {
@@ -200,7 +223,7 @@ final class LocalStateFiles implements AutoCloseable {
     }
 
     void clearTemporary() throws IOException {
-        delete(TEMPORARY);
+        delete(temporaryName);
     }
 
     @FunctionalInterface
@@ -291,7 +314,7 @@ final class LocalStateFiles implements AutoCloseable {
         try {
             lockChannel.close();
         } finally {
-            JVM_LOCKS.remove(directory, lockOwner);
+            JVM_LOCKS.remove(lockPath, lockOwner);
         }
     }
 }

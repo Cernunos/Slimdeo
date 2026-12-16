@@ -380,11 +380,45 @@ def prepare_media(work, ffmpeg):
 
 
 def smoke(desktop, launcher, state, report, language, *, use_saved_language=False):
+    state_directory = state.state if isinstance(state, IsolatedProfile) else state
+    conversion = state_directory / "execution-checkpoint.json"
+    previous_conversion = conversion.read_bytes() if conversion.exists() else None
     language_options = [] if use_saved_language else [f"--language={language}"]
     desktop.launch(launcher, *language_options, f"--smoke-window={report}", state=state, graphical=True)
     receipt = desktop.app_receipt(launcher, report, "ready")
     check(receipt["languageTag"] == language, f"The packaged window did not use locale {language}")
+    launch = preparation_receipt(state_directory / "launch-checkpoint.json", "LAUNCH")
+    check(launch["status"] == "COMPLETE", "The packaged startup diagnostic did not complete")
+    restore = preparation_receipt(state_directory / "restore-checkpoint.json", "RESTORE")
+    check(restore["status"] in ("COMPLETE", "CANCELLED"), "The packaged restore diagnostic was not resolved")
+    current_conversion = conversion.read_bytes() if conversion.exists() else None
+    check(current_conversion == previous_conversion, "Opening the window altered the conversion diagnostic")
     return receipt
+
+
+def preparation_receipt(path, scope):
+    check(path.is_file() and 0 < path.stat().st_size <= 16 * 1024,
+          "Missing or oversized preparation diagnostic")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    check(data["format"] == "slimdeo-preparation-checkpoint" and data["schema"] == 1
+          and data["scope"] == scope, "Unexpected preparation diagnostic schema or scope")
+    permitted = {"format", "schema", "scope", "receipt", "status", "elapsed_ms", "phase",
+                 "read_purpose", "bytes", "total_bytes", "read_elapsed_ms", "average_bps",
+                 "batch_ms", "stage_ms", "since_change_ms", "activity", "operation_eta_ms",
+                 "directories", "files", "candidates", "completed", "total"}
+    check(set(data) <= permitted, "Unexpected field in anonymous preparation diagnostic")
+    return data
+
+
+def verify_failed_startup(desktop, launcher, state, report):
+    report.write_text("occupied report\n", encoding="utf-8")
+    before = report.read_bytes()
+    result = desktop.launch(launcher, f"--smoke-window={report}", state=state,
+                            graphical=True, require_success=False, capture_output=True, text=True)
+    check(result.returncode != 0 and report.read_bytes() == before,
+          "The packaged startup accepted an occupied report path")
+    launch = preparation_receipt(state / "launch-checkpoint.json", "LAUNCH")
+    check(launch["status"] == "FAILED", "Early startup failure was not recorded anonymously")
 
 
 def convert(desktop, launcher, state, source, output, report, previous,
@@ -769,6 +803,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines = record_environment(desktop)
     image_receipt = smoke(desktop, image_launcher, work / "image-state", work / "image.txt", "en")
     revision = build_revision(image_receipt)
+    verify_failed_startup(desktop, image_launcher, work / "failed-startup-state", work / "occupied-report.txt")
     lines.append(f"App image launched in English with embedded Java {image_receipt['javaVersion']}")
     lines.append(f"App image identity: Slimdeo {image_receipt['version']}, Git {revision}.")
     lines.append(signature_status(desktop, installer))
@@ -902,6 +937,7 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     check(read_receipt(purge)["status"] == "purged", "The app did not confirm local data purge")
     check(not list(state.glob("*.properties")), "The local state still contains Slimdeo records")
     check(not list(state.glob("workspaces/*.properties")), "The local state still contains workspace records")
+    check(not list(state.glob("*-checkpoint.json")), "The local state still contains anonymous diagnostics")
     # Journal files were checked up to explicit purging. External evidence and unrelated data must survive it.
     preserved = {path: hash_value for path, hash_value in preserved.items()
                  if path == foreign or not path.is_relative_to(state)}

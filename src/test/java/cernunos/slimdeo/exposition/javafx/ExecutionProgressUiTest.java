@@ -34,6 +34,9 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.ExecutionTiming;
 import cernunos.slimdeo.application.batch.RunPreparation;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics;
+import cernunos.slimdeo.application.batch.PreparationDiagnostics.Status;
+import cernunos.slimdeo.infrastructure.files.LocalPreparationDiagnostics;
 import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.conversion.AttemptDetails;
 import cernunos.slimdeo.application.conversion.ConversionStage;
@@ -69,8 +72,9 @@ class ExecutionProgressUiTest {
     }
 
     @Test
-    void startupReadProgressIsAccessibleAndStopsOnFailureInFrenchAndGerman() throws Exception {
+    void startupReadProgressIsAccessibleAndStopsOnFailureInFrenchAndGerman(@TempDir Path state) throws Exception {
         for (Locale locale : List.of(Locale.FRENCH, Locale.GERMAN)) {
+            var diagnostics = new PreparationDiagnostics(new LocalPreparationDiagnostics(Optional.of(state.resolve(locale.getLanguage()))));
             var rendered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             var finished = new java.util.concurrent.CompletableFuture<Void>();
@@ -85,7 +89,7 @@ class ExecutionProgressUiTest {
                 window.setScene(new Scene(content, 720, 180));
                 window.show();
                 var label = (Label) content.lookup("#batch-feedback");
-                var run = new RestoreRun(messages, feedback, progress);
+                var run = new RestoreRun(messages, feedback, progress, diagnostics);
                 var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE,
                         Optional.of(new ReadProgress(25, 100, Duration.ofSeconds(1), ReadProgress.Purpose.OUTPUT)),
                         Optional.empty());
@@ -118,7 +122,7 @@ class ExecutionProgressUiTest {
                 progress.setAccessibleText(run.accessibleText(false));
                 assertTrue(run.visibleWhile(false));
                 task.setOnFailed(event -> {
-                    run.finish();
+                    run.finish(Status.FAILED);
                     progress.setVisible(run.visibleWhile(false));
                     progress.setManaged(progress.isVisible());
                     try {
@@ -132,7 +136,7 @@ class ExecutionProgressUiTest {
                     }
                 });
                 task.setOnSucceeded(event -> {
-                    run.finish();
+                    run.finish(Status.COMPLETE);
                     window.close();
                     finished.completeExceptionally(new AssertionError("Expected failed restore"));
                 });
@@ -148,6 +152,8 @@ class ExecutionProgressUiTest {
                 release.countDown();
             }
             finished.get(10, TimeUnit.SECONDS);
+            diagnostics.close();
+            assertTrue(Files.readString(state.resolve(locale.getLanguage()).resolve("restore-checkpoint.json")).contains("FAILED"));
         }
     }
 
@@ -157,6 +163,7 @@ class ExecutionProgressUiTest {
         for (Locale locale : List.of(Locale.FRENCH, Locale.GERMAN)) {
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
+            var diagnostics = new PreparationDiagnostics(new LocalPreparationDiagnostics(Optional.of(input.getParent().resolve("state-" + locale.getLanguage()))));
             var interrupted = new CountDownLatch(1);
             var rendered = new java.util.concurrent.CompletableFuture<Void>();
             var completed = new java.util.concurrent.CompletableFuture<Void>();
@@ -194,7 +201,7 @@ class ExecutionProgressUiTest {
                             } finally {
                                 window.close();
                             }
-                        }, () -> completed.completeExceptionally(new AssertionError("Unexpected failed draft")));
+                        }, () -> completed.completeExceptionally(new AssertionError("Unexpected failed draft")), diagnostics);
                 cancel.setOnAction(event -> {
                     preview.discard();
                     feedback.setText(messages.text("batch.import.cancelled"));
@@ -218,7 +225,7 @@ class ExecutionProgressUiTest {
                                 cancel.fireEvent(new KeyEvent(KeyEvent.KEY_RELEASED, " ", " ", KeyCode.SPACE, false, false, false, false));
                                 assertFalse(preview.isRunning());
                                 assertFalse(preview.canApprove());
-                                assertEquals(messages.text("batch.import.cancelled"), feedback.getText());
+                                assertEquals(messages.text("batch.import.cancelled"), label.getText());
                                 preview.schedule(request, true);
                                 rendered.complete(null);
                             } catch (Throwable failure) {
@@ -238,6 +245,8 @@ class ExecutionProgressUiTest {
                 rendered.get(10, TimeUnit.SECONDS);
                 assertTrue(interrupted.await(10, TimeUnit.SECONDS), "Cancelled probe must be interrupted");
                 completed.get(10, TimeUnit.SECONDS);
+                diagnostics.close();
+                assertTrue(Files.readString(input.getParent().resolve("state-" + locale.getLanguage()).resolve("discovery-checkpoint.json")).contains("COMPLETE"));
             } finally {
                 release.countDown();
             }

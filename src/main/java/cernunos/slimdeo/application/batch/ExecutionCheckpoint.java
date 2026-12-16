@@ -12,6 +12,9 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.files.ReadProgress;
 
+import static cernunos.slimdeo.application.batch.DiagnosticObservationFields.readFields;
+import static cernunos.slimdeo.application.batch.DiagnosticObservationFields.timingFields;
+
 /** Latest anonymous observation of one run, separate from the durable publication journal. */
 public final class ExecutionCheckpoint {
     public static final String FILE_NAME = "execution-checkpoint.json";
@@ -185,24 +188,4 @@ public final class ExecutionCheckpoint {
         return Map.copyOf(fields);
     }
 
-    private static void readFields(Map<String, Object> fields, ReadProgress read) {
-        fields.put("read_purpose", read.purpose().name());
-        fields.put("bytes", read.bytesRead());
-        fields.put("total_bytes", read.expectedBytes());
-        fields.put("read_elapsed_ms", read.elapsed().toMillis());
-        if (read.bytesPerSecond().isPresent()) {
-            fields.put("average_bps", Math.round(read.bytesPerSecond().getAsDouble()));
-        }
-    }
-
-    private static void timingFields(Map<String, Object> fields, ExecutionTiming timing, boolean row) {
-        fields.put("batch_ms", timing.batchElapsed().toMillis());
-        if (row) {
-            fields.put("row_ms", timing.rowElapsed().toMillis());
-        }
-        fields.put("stage_ms", timing.stageElapsed().toMillis());
-        fields.put("since_change_ms", timing.sinceChange().toMillis());
-        fields.put("activity", timing.activity().name());
-        timing.operationEta().ifPresent(eta -> fields.put("operation_eta_ms", eta.toMillis()));
-    }
 }
