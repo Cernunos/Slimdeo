@@ -1,9 +1,11 @@
-# Next increment — 0.2.0 Lot B (required merge checks)
+# Next increment — 0.2.0 Lot B (recovery coverage)
 
-Repository `Cernunos/Slimdeo`. The installer UI gate increment starts from merged main `d19e310dae8e6cfaa3e66ab163ccbeec78b6f45e` ([PR #80](https://github.com/Cernunos/Slimdeo/pull/80)). Begin after the maintainer merges the gate PR and its exact head passes CI and Installable beta. Verify main and inspect any delivery failure before starting. Physical release acceptance remains in Lot C.
+Repository `Cernunos/Slimdeo`. The required merge checks increment starts from merged main `58b7c96ea1dd7b50759f89187eec5026da5daa80` ([PR #81](https://github.com/Cernunos/Slimdeo/pull/81)). Begin after the maintainer merges the merge checks PR and its exact head passes both workflows. Verify main, the current PRs and any delivery failure. Physical release acceptance remains in Lot C.
 
-Read [AGENTS.md](../AGENTS.md), the [Lot B release plan](release-0.2.0.md#lot-b--safe-and-maintainable-delivery-p0), the [delivery quality gate](qualification.md#delivery-quality-gate) and the [installer UI gate evidence](evidence/lot-b-installer-ui-gate-2026-12-16.md).
+Read [AGENTS.md](../AGENTS.md), the [Lot B release plan](release-0.2.0.md#lot-b--safe-and-maintainable-delivery-p0), the [delivery quality gate](qualification.md#delivery-quality-gate) and the [required merge checks evidence](evidence/lot-b-required-merge-checks-2026-12-16.md).
 
-**Outcome.** GitHub requires successful CI and installer qualification before a developer can merge a Slimdeo PR into `main`. GitHub reported `main` as unprotected and returned an empty repository ruleset list on the baseline. Read both again before acting.
+First verify the active ruleset and effective rules for `main`. If protection still needs activation, finish the import and verification before opening another development PR. [Ruleset activation](qualification.md#required-merge-checks)
 
-Identify the stable check contexts from an exact-head PR. Choose protection compatible with a solo maintainer that requires a PR, requires the relevant checks and protects `main` from force pushes. Verify that every supported PR path can produce the required checks and that the maintainer retains a practical review path. Record the actual configured settings and their readback. If the necessary administration action is unavailable, state the precise blocker and the settings the maintainer must apply. Keep coverage and the physical RC campaign in their owned release-plan scope.
+**Outcome.** An interrupted batch can be resumed with a reliable decision and clear outcome while preserving the original and any occupied destination.
+
+Audit the automated tests for cancellation and recovery of a previously approved batch. Map the critical decisions from cancellation before publication through interrupted publication and retry. Reproduce the most consequential uncovered decision in a deterministic test using existing fixtures and the normal application entry points. Fix a defect if one is reproduced, or add the missing focused regression. Preserve source identity, the publication proof boundary and the durable state format. Record decision coverage and keep the physical Windows and Ubuntu campaign in Lot C.

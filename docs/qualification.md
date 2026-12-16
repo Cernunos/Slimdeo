@@ -37,6 +37,14 @@ Use the real delivery lifecycle as an early check, not only the Java test lifecy
 
 Local preflight: `python .github/scripts/prepare-maven-package.py`; policy tests: `python -m unittest discover -s .github/scripts -p "test_prepare_maven*.py"`. A preflight is not a native installer qualification.
 
+### Required merge checks
+
+CI and Installable beta subscribe to pull requests without path filters. Their final jobs, `Slimdeo CI required` and `Slimdeo installers required`, run after all declared dependencies, including when a dependency fails or is skipped. Each job requires a nonempty result set in which every value is `success`. Add any new required job to the final job's dependencies. [CI](../.github/workflows/ci.yml) · [Installable beta](../.github/workflows/packaging.yml)
+
+The versioned ruleset targets `main` and requires an up-to-date pull request with both checks from GitHub Actions. It blocks branch deletion and force pushes, uses zero mandatory approvals for a solo maintainer and grants no bypasses. [Ruleset definition](../.github/rulesets/main.json)
+
+Once both check names have succeeded on a pull request, a repository administrator can import the JSON in **Settings → Rules → Rulesets → New ruleset → Import a ruleset** and save it with active enforcement. Read back the live ruleset and effective rules for `main`, then confirm the current PR shows both checks as required. The repository file specifies the intended policy. GitHub enforces the active server-side ruleset. [Repository settings](https://github.com/Cernunos/Slimdeo/settings/rules) · [GitHub ruleset instructions](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset)
+
 ## Regression matrix
 
 | Journey | Required evidence |

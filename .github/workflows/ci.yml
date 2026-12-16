@@ -87,3 +87,18 @@ jobs:
         env:
           MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
         run: .\mvnw.cmd --batch-mode --no-transfer-progress "-Dmedia.integration=true" "-Dav1.integration=true" verify
+
+  required-ci:
+    name: Slimdeo CI required
+    if: ${{ always() }}
+    needs: [maven-seed, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Require each CI job to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          printf 'CI job results: %s\n' "$JOB_RESULTS"
+          jq -e 'length > 0 and all(.[]; . == "success")' <<< "$JOB_RESULTS"
