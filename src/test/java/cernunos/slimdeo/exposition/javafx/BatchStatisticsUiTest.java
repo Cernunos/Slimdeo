@@ -82,6 +82,7 @@ class BatchStatisticsUiTest {
             assertEquals(text.recordedRange(report.overall().quality()), ((Label) main.lookup("#batch-quality-vmaf")).getText());
             assertTrue(main.lookup("#batch-savings-profiles").isVisible());
             assertTrue(main.lookup("#batch-quality-proof-coverage").isVisible());
+            assertTrue(((Label) main.lookup("#batch-quality-proof-coverage")).getText().contains("9/9"));
             assertTrue(main.lookup("#batch-wall-time").isVisible());
             assertTrue(main.lookup("#batch-quality-target-met").getAccessibleText().contains("9/9"));
             writeScreenshot(main, locale.getLanguage() + "-main.png");
@@ -99,6 +100,7 @@ class BatchStatisticsUiTest {
             var table = (BatchStatisticsTable) detail.lookup("#batch-statistics-table");
             assertEquals(4, table.getItems().size());
             assertEquals(messages.text("batch.savings.total"), table.getItems().getFirst().name());
+            assertEquals("9/9", table.getColumns().getLast().getCellObservableValue(0).getValue());
             assertTrue(table.isFocusTraversable());
             table.requestFocus();
             table.getSelectionModel().select(1);
@@ -167,7 +169,7 @@ class BatchStatisticsUiTest {
         var summary = new Summary(Map.of(Outcome.SAVED, 9, Outcome.REPLACED, 1, Outcome.BLOCKED, 1, Outcome.INCOMPLETE, 1),
                 new BatchSavings.Summary(12, 9, 9, original.savings().sourceBytes(), original.savings().mkvBytes(),
                         original.savings().vmaf()),
-                new BatchQuality(10, List.of(95, 97), 9, 0, 1, 10, 9, original.quality().vmaf(),
+                new BatchQuality(10, List.of(95, 97), 9, 0, 1, 4, 9, original.quality().vmaf(),
                         9, 8, Optional.of(new BigDecimal("19.5")), 9,
                         Optional.of(new BigDecimal("91.2")), Optional.of(new BigDecimal("89.31"))),
                 BigInteger.valueOf(40_000_000), 2);
@@ -181,7 +183,9 @@ class BatchStatisticsUiTest {
         main.getRoot().applyCss();
         main.getRoot().layout();
         assertEquals("9/10", ((Label) main.lookup("#batch-quality-target-met")).getText());
-        assertTrue(((Label) main.lookup("#batch-quality-proof-coverage")).getText().contains("10/10"));
+        var proofCoverage = (Label) main.lookup("#batch-quality-proof-coverage");
+        assertEquals(new BatchQualityMessages(messages).proofCoverage(summary.quality()), proofCoverage.getText());
+        assertTrue(proofCoverage.getText().contains("6/10"));
         assertTrue(main.getRoot().lookupAll(".batch-outcome-replaced").size() >= 1);
         assertTrue(main.getRoot().lookupAll(".batch-outcome-blocked").size() >= 1);
         assertTrue(view.control().prefHeight(720) <= 300, "Mixed results must remain compact");
@@ -221,7 +225,7 @@ class BatchStatisticsUiTest {
         var range = Optional.of(new ScoreRange(new BigDecimal(min), new BigDecimal(max)));
         return new Summary(Map.of(Outcome.SAVED, count), new BatchSavings.Summary(count, count, count,
                 BigInteger.valueOf(source), BigInteger.valueOf(output), range),
-                new BatchQuality(count, List.of(95), count, 0, 0, count, count, range, 0, 0, Optional.empty(),
+                new BatchQuality(count, List.of(95), count, 0, 0, 0, count, range, 0, 0, Optional.empty(),
                         0, Optional.empty(), Optional.empty()), BigInteger.ZERO, 0);
     }
 }

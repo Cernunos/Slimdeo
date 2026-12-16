@@ -265,6 +265,7 @@ final class BatchStateCodec {
             putOptional(data, prefix + "result.audioCodec", result.outputAudioCodec());
             result.passage().ifPresent(passage -> writePassage(data, prefix + "result.passage.", passage));
             result.chroma().ifPresent(chroma -> writeChroma(data, prefix + "result.chroma.", chroma));
+            result.publicationReceipt().ifPresent(receipt -> PublicationReceiptCodec.write(data, prefix + "result.receipt.", receipt));
             for (StageCost cost : result.costs()) {
                 String key = prefix + "result.cost." + cost.step().name();
                 put(data, key + ".elapsed", cost.elapsed());
@@ -283,7 +284,8 @@ final class BatchStateCodec {
                         readPassage(data, prefix + "result.passage."),
                         optional(data, prefix + "result.audioCodec", Function.identity()),
                         readCosts(data, prefix + "result.cost."),
-                        readChroma(data, prefix + "result.chroma.")));
+                        readChroma(data, prefix + "result.chroma."),
+                        PublicationReceiptCodec.read(data, prefix + "result.receipt.")));
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
@@ -365,7 +367,7 @@ final class BatchStateCodec {
         value.ifPresent(item -> put(data, name, item));
     }
 
-    private static String required(Properties data, String name) {
+    static String required(Properties data, String name) {
         String value = data.getProperty(name);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("Missing state field: " + name);
@@ -373,7 +375,7 @@ final class BatchStateCodec {
         return value;
     }
 
-    private static <T> Optional<T> optional(Properties data, String name, Function<String, T> convert) {
+    static <T> Optional<T> optional(Properties data, String name, Function<String, T> convert) {
         return Optional.ofNullable(data.getProperty(name)).map(convert);
     }
 
@@ -381,11 +383,11 @@ final class BatchStateCodec {
         return Integer.parseInt(required(data, name));
     }
 
-    private static long longValue(Properties data, String name) {
+    static long longValue(Properties data, String name) {
         return Long.parseLong(required(data, name));
     }
 
-    private static boolean booleanValue(Properties data, String name) {
+    static boolean booleanValue(Properties data, String name) {
         return switch (required(data, name)) {
             case "true" -> true;
             case "false" -> false;

@@ -6,15 +6,36 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import cernunos.slimdeo.domain.quality.QualityTarget;
 
 /** Presents the final full-file assessment and the outcome of publication. */
 public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
                                   long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
                                   boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec,
-                                  List<StageCost> costs, Optional<ChromaReport> chroma) {
+                                  List<StageCost> costs, Optional<ChromaReport> chroma,
+                                  Optional<PublicationReceipt> publicationReceipt) {
     public Av1ConversionResult {
         costs = List.copyOf(costs);
+        Objects.requireNonNull(publicationReceipt);
+        publicationReceipt.ifPresent(proof -> {
+            BigDecimal minimum = QualityTarget.forPoints(targetVmaf).minimumScore();
+            if (rejectionCode.isPresent() || crf <= 0 || crf > 63 || candidateBytes <= 0 || candidateBytes >= sourceBytes
+                    || vmafScore.filter(score -> score.compareTo(minimum) >= 0
+                            && score.compareTo(BigDecimal.valueOf(100)) <= 0).isEmpty()
+                    || chroma.filter(proof::matchesChroma).isEmpty()) {
+                throw new IllegalArgumentException("The result does not support a complete publication receipt");
+            }
+        });
+    }
+
+    public Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
+                               long sourceBytes, long candidateBytes, Optional<String> rejectionCode,
+                               boolean cleanupWarning, Optional<PassageReport> passage, Optional<String> outputAudioCodec,
+                               List<StageCost> costs, Optional<ChromaReport> chroma) {
+        this(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes, rejectionCode, cleanupWarning,
+                passage, outputAudioCodec, costs, chroma, Optional.empty());
     }
 
     public Av1ConversionResult(Path destination, int targetVmaf, int crf, Optional<BigDecimal> vmafScore,
@@ -50,11 +71,11 @@ public record Av1ConversionResult(Path destination, int targetVmaf, int crf, Opt
 
     Av1ConversionResult withCleanupWarning() {
         return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
-                rejectionCode, true, passage, outputAudioCodec, costs, chroma);
+                rejectionCode, true, passage, outputAudioCodec, costs, chroma, publicationReceipt);
     }
 
     Av1ConversionResult withCosts(List<StageCost> measuredCosts) {
         return new Av1ConversionResult(destination, targetVmaf, crf, vmafScore, sourceBytes, candidateBytes,
-                rejectionCode, cleanupWarning, passage, outputAudioCodec, measuredCosts, chroma);
+                rejectionCode, cleanupWarning, passage, outputAudioCodec, measuredCosts, chroma, publicationReceipt);
     }
 }

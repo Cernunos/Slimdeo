@@ -79,6 +79,7 @@ class LocalBatchCrashTest {
         var recovered = application.restore().orElseThrow();
 
         assertEquals(State.INTERRUPTED, recovered.updates().getFirst().state());
+        assertEquals(0, recovered.outcome().overall().quality().proofComplete());
         assertTrue(recovered.resumable());
         assertEquals(TARGET, recovered.targetVmaf());
         assertPreserved(crashedWorkspace);
@@ -89,6 +90,7 @@ class LocalBatchCrashTest {
         assertEquals(State.PUBLISHED, finished.updates().getFirst().state());
         var report = finished.updates().getFirst().result().orElseThrow();
         assertEquals(SCORE, report.vmafScore().orElseThrow());
+        assertTrue(report.publicationReceipt().isPresent());
         assertTrue(report.candidateBytes() < report.sourceBytes());
         assertEquals("verified candidate", Files.readString(fixture.output()));
         assertEquals(2, Files.readAllLines(fixture.encodes()).size());
@@ -104,6 +106,7 @@ class LocalBatchCrashTest {
         var recovered = application.restore().orElseThrow();
 
         assertEquals(State.PUBLISHED, recovered.updates().getFirst().state());
+        assertEquals(1, recovered.outcome().overall().quality().proofComplete());
         assertFalse(recovered.resumable());
         application.resume(recovered.id(), update -> { });
         assertEquals(outputHash, files.sha256(fixture.output()));

@@ -31,7 +31,6 @@ import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 import cernunos.slimdeo.domain.quality.PublicationPolicy;
 import cernunos.slimdeo.domain.quality.QualityTarget;
-import cernunos.slimdeo.domain.quality.VmafMeasurement;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFailure;
@@ -310,16 +309,8 @@ public final class ConvertAv1 {
             PublicationEvidence evidence = verified.evidence();
             PublicationDecision decision = PublicationPolicy.assess(target, evidence);
             boolean eligible = decision == PublicationDecision.ELIGIBLE;
-            var score = evidence.measurement().map(VmafMeasurement::score);
-            var rejection = eligible
-                    ? Optional.<String>empty() : Optional.of(decision.name());
-            var chroma = evidence.chroma()
-                    .filter(measured -> evidence.expectedFrameCount().orElse(0) == measured.frameCount())
-                    .map(ChromaReport::from);
-            var result = new Av1ConversionResult(destination, target.points(), crf, score,
-                    evidence.sourceBytes(), evidence.candidateBytes(), rejection, false,
-                    evidence.measurement().flatMap(VmafMeasurement::passages).map(PassageReport::from),
-                    evidence.outputAudioCodec(), List.of(), chroma);
+            var result = verified.assessment(destination, target, crf, decision, recipe.encoding(),
+                    recipe.audio(), recipe.treatment().lut().isPresent());
             if (eligible) {
                 reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
             }
@@ -331,7 +322,7 @@ public final class ConvertAv1 {
             }
             recheckMeasuredSource(staging, recipe, evidence, eligible, attempt, progress);
             observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
-                    rejection.isEmpty() ? Outcome.PASSED : Outcome.REJECTED, rejection, score, evidence.measurement(),
+                    eligible ? Outcome.PASSED : Outcome.REJECTED, result.rejectionCode(), result.vmafScore(), evidence.measurement(),
                     OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
                     evidence.mediaChecks(), recipe.encoding().id(), evidence.expectedFrameCount(), evidence.chroma()));
 

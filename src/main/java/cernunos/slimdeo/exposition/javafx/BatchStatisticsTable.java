@@ -62,7 +62,7 @@ final class BatchStatisticsTable extends TableView<BatchStatisticsRow> {
         add(messages, "batch.statistics.sizeMeasured", 100, row -> quality.ratio(row.summary().savings().measured(), row.summary().savings().available()));
         add(messages, "batch.statistics.retainedSize", 175, row -> storage.retainedCoverage(row.summary()));
         add(messages, "batch.statistics.proofColumn", 120,
-                row -> quality.ratio(row.summary().quality().proofUnknown(), row.summary().quality().published()));
+                row -> quality.ratio(row.summary().quality().proofComplete(), row.summary().quality().published()));
     }
 
     private void add(Messages messages, String key, double width, Function<BatchStatisticsRow, String> value) {

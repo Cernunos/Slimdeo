@@ -27,7 +27,7 @@ METHOD_LINES	65	cernunos.slimdeo.infrastructure.ffmpeg.CubeLut#canonicalize(byte
 METHOD_LINES	68	cernunos.slimdeo.infrastructure.ffmpeg.FfmpegAv1Verifier#verify(Path,Path,Path,AudioMode,VideoTreatment,Optional<SourceInspection>,LongConsumer)
 METHOD_LINES	63	cernunos.slimdeo.infrastructure.files.LocalAttemptJournal#record(StoredAttempt)
 TYPE_LINES	424	cernunos.slimdeo.exposition.javafx.BatchTable
-TYPE_LINES	566	cernunos.slimdeo.exposition.javafx.Messages
+TYPE_LINES	542	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_LINES	1238	cernunos.slimdeo.exposition.javafx.SlimdeoView
 TYPE_METHODS	65	cernunos.slimdeo.exposition.javafx.Messages
 TYPE_METHODS	76	cernunos.slimdeo.exposition.javafx.SlimdeoView

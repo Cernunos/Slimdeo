@@ -76,8 +76,10 @@ public record StoredBatch(UUID id, int targetVmaf, BatchPlan plan, List<StoredRo
         if ((row.phase() == Phase.BLOCKED) == entry.ready()) {
             throw new IllegalArgumentException("The state does not match the row's eligibility");
         }
-        if (row.result().filter(result -> result.targetVmaf() != entry.recipeOr(defaults).targetVmaf()
-                || entry.destination().filter(result.destination()::equals).isEmpty()).isPresent()) {
+        var recipe = entry.recipeOr(defaults);
+        if (row.result().filter(result -> result.targetVmaf() != recipe.targetVmaf()
+                || entry.destination().filter(result.destination()::equals).isEmpty()
+                || result.publicationReceipt().filter(receipt -> !receipt.recipe().matches(recipe)).isPresent()).isPresent()) {
             throw new IllegalArgumentException("The result does not match the approved plan");
         }
     }

@@ -36,6 +36,7 @@ import cernunos.slimdeo.application.conversion.EncodingAttempt;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.PassageReport;
+import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.history.AttemptHistory.ProofPolicy;
 import cernunos.slimdeo.application.history.StoredAttempt;
 import cernunos.slimdeo.application.inspection.VideoInfo;
@@ -118,6 +119,69 @@ class LocalBatchStoreTest {
         assertEquals(Phase.FAILED, legacy.rows().getFirst().phase());
         assertEquals(Optional.of("SOURCE_CHANGED"), legacy.rows().getFirst().issue());
         assertEquals(legacy.rows().getFirst(), BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+    }
+
+    @Test
+    void persistsTheVersionedPublicationReceiptInSnapshotsAndRowOverlays() throws IOException {
+        var pending = batch();
+        var result = new Av1ConversionResult(pending.plan().entries().getFirst().destination().orElseThrow(),
+                pending.targetVmaf(), 38, Optional.of(new BigDecimal("98.51")), 5000, 3400, Optional.empty(), false,
+                Optional.empty(), Optional.of("aac"), List.of(),
+                Optional.of(new ChromaReport(80, BigDecimal.valueOf(33), BigDecimal.valueOf(37), BigDecimal.valueOf(20))),
+                Optional.of(receipt()));
+        var row = new StoredRow(Phase.PREPARED, Optional.of(result), Optional.of(SOURCE_HASH), Optional.of(OUTPUT_HASH),
+                Optional.empty());
+        var batch = pending.withRows(List.of(row, pending.rows().getLast()));
+        var snapshot = new BatchStateCodec.Snapshot(UUID.randomUUID(), batch);
+        var properties = BatchStateCodec.encodeSnapshot(snapshot);
+        var rowId = batch.rowIds().getFirst();
+        var overlay = BatchStateCodec.encodeRow(batch.id(), 0, rowId, row);
+        String prefix = "row.result.receipt.";
+
+        assertEquals(snapshot, BatchStateCodec.decodeSnapshot(properties));
+        assertEquals(row, BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+        assertEquals("1", overlay.getProperty(prefix + "version"));
+        assertEquals("full-file-vmaf-chroma-v1", overlay.getProperty(prefix + "policy"));
+
+        overlay.setProperty(prefix + "version", "2");
+        var unknown = BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId);
+        assertEquals(row.outputSha256(), unknown.outputSha256());
+        assertTrue(unknown.result().orElseThrow().publicationReceipt().isEmpty());
+        overlay.keySet().removeIf(key -> key.toString().startsWith(prefix));
+        assertEquals(unknown, BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+        assertEquals(result.chroma(), unknown.result().orElseThrow().chroma());
+        assertEquals(result.vmafScore(), unknown.result().orElseThrow().vmafScore());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"measuredFrames", "media.TRACKS", "policy", "encoderRecipe"})
+    void refusesToReadAnInconsistentKnownPublicationReceipt(String field) throws IOException {
+        var batch = batch();
+        var previous = verifiedRow(batch, Phase.PUBLISHED);
+        var prior = previous.result().orElseThrow();
+        var published = new Av1ConversionResult(prior.destination(), prior.targetVmaf(), prior.crf(), prior.vmafScore(),
+                prior.sourceBytes(), prior.candidateBytes(), prior.rejectionCode(), false, Optional.empty(), Optional.empty(),
+                List.of(), Optional.of(new ChromaReport(80, BigDecimal.valueOf(33), BigDecimal.valueOf(37), BigDecimal.valueOf(20))),
+                Optional.of(receipt()));
+        var row = new StoredRow(Phase.PUBLISHED, Optional.of(published), previous.sourceSha256(), previous.outputSha256(),
+                Optional.empty());
+        var rowId = batch.rowIds().getFirst();
+        var overlay = BatchStateCodec.encodeRow(batch.id(), 0, rowId, row);
+        overlay.setProperty("row.result.receipt." + field, switch (field) {
+            case "measuredFrames" -> "79";
+            case "media.TRACKS" -> "NOT_VERIFIED";
+            case "policy" -> "unrecognized-policy";
+            default -> "my-private-video";
+        });
+        assertThrows(IOException.class, () -> BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
+    }
+
+    private static PublicationReceipt receipt() {
+        return new PublicationReceipt("vmaf", "vmaf_v0.6.1", Coverage.FULL_FILE, 80, 80,
+                Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
+                        MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
+                        MediaCheck.TRACKS, CheckResult.PASSED),
+                new PublicationReceipt.Recipe(AudioMode.COPY, false, Optional.of("svt-av1-420-lp4-v1"), OptionalInt.of(8)));
     }
 
     @ParameterizedTest

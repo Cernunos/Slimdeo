@@ -18,6 +18,7 @@ import cernunos.slimdeo.application.batch.BatchSavings;
 import cernunos.slimdeo.application.batch.BatchSavings.ScoreRange;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BatchStatisticsPresentationTest {
@@ -45,11 +46,24 @@ class BatchStatisticsPresentationTest {
                 Optional.of(new BigDecimal("89.25")));
         assertEquals("96.99–98.96", text.recordedRange(quality));
         assertEquals("1/3", text.compliance(quality));
-        assertTrue(text.proofCoverage(quality).contains("3/3"));
+        assertTrue(text.proofCoverage(quality).contains("0/3"));
+        assertTrue(text.proofCoverage(quality).contains("unknown 3"));
         assertTrue(text.scoreCoverage(quality).contains("95 / 97"));
         assertTrue(text.targetExceptions(quality).contains("unknown 1"));
         assertTrue(text.chroma(quality).contains("19.75 dB"));
         assertTrue(text.passages(quality).contains("89.25"));
+    }
+
+    @Test
+    void showsTheUnknownCountOnlyWhenSomePublishedReceiptsAreMissing() {
+        for (var locale : DesktopLanguages.available()) {
+            var messages = new Messages(locale);
+            var full = messages.format("batch.statistics.proofCoverage", 9, 9, 0);
+            var partial = messages.format("batch.statistics.proofCoverage", 5, 9, 4);
+            assertFalse(full.contains(" · "), locale::toLanguageTag);
+            assertTrue(partial.contains(" · "), locale::toLanguageTag);
+            assertFalse(partial.contains("{"), locale::toLanguageTag);
+        }
     }
 
     @Test

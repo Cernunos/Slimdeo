@@ -11,8 +11,7 @@ import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ChromaReport;
 import cernunos.slimdeo.application.conversion.PassageReport;
 
-/** Historical measurements of published rows, independent of present output availability.
- * A recorded score is not a versioned full-media proof receipt. */
+/** Historical measurements and complete receipts for published rows, independent of current availability. */
 public record BatchQuality(int published, List<Integer> targets, int targetMet, int belowTarget,
                            int targetUnknown, int proofUnknown, int vmafMeasured, Optional<ScoreRange> vmaf,
                            int chromaMeasured, int chromaMet, Optional<BigDecimal> minimumChromaPsnr,
@@ -20,6 +19,10 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
                            Optional<BigDecimal> minimumWorstPassage) {
     public BatchQuality {
         targets = List.copyOf(targets);
+    }
+
+    public int proofComplete() {
+        return published - proofUnknown;
     }
 
     static boolean validVmaf(BigDecimal score) {
@@ -31,6 +34,7 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
         private int published;
         private int met;
         private int below;
+        private int proofComplete;
         private int vmafMeasured;
         private int chromaMeasured;
         private int chromaMet;
@@ -49,6 +53,9 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
         }
 
         private void measure(int target, Av1ConversionResult result) {
+            if (result.targetVmaf() == target && result.publicationReceipt().isPresent()) {
+                proofComplete++;
+            }
             result.vmafScore().filter(BatchQuality::validVmaf).ifPresent(score -> measureScore(target, result.targetVmaf(), score));
             result.chroma().ifPresent(this::measureChroma);
             result.passage().ifPresent(this::measurePassage);
@@ -87,7 +94,8 @@ public record BatchQuality(int published, List<Integer> targets, int targetMet, 
 
         BatchQuality summary() {
             return new BatchQuality(published, List.copyOf(targets), met, below, published - met - below,
-                    published, vmafMeasured, vmaf, chromaMeasured, chromaMet, chroma, passageMeasured, percentile5, worst);
+                    published - proofComplete, vmafMeasured, vmaf, chromaMeasured, chromaMet, chroma,
+                    passageMeasured, percentile5, worst);
         }
     }
 }
