@@ -3,6 +3,7 @@
 package cernunos.slimdeo.application.conversion;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -484,6 +485,33 @@ class ConvertAv1Test {
                 () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
 
         assertSame(storageFailure, failure);
+        assertNull(fixture.publishedCandidate);
+        assertTrue(fixture.closed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void distinguishesAnInterruptedWriteFromAnIoFailureUsingTheInterruptFlag(boolean interrupted) {
+        var fixture = new Fixture();
+        fixture.evidence.add(evidence("96", 800, Coverage.FULL_FILE));
+        var writeFailure = new InterruptedIOException("Candidate write stopped");
+        var observer = new ConvertAv1.Observer() {
+            @Override
+            public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult) throws IOException {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                throw writeFailure;
+            }
+        };
+        Class<? extends Exception> expected = interrupted ? InterruptedException.class : InterruptedIOException.class;
+        try {
+            var failure = assertThrows(expected,
+                    () -> fixture.converter().convertAfterToolCheck(SOURCE, DESTINATION, 95, step -> { }, observer));
+            assertSame(writeFailure, interrupted ? failure.getCause() : failure);
+        } finally {
+            Thread.interrupted();
+        }
         assertNull(fixture.publishedCandidate);
         assertTrue(fixture.closed);
     }

@@ -14,7 +14,6 @@ import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Cut;
 import cernunos.slimdeo.infrastructure.files.BatchCrashWorker.Fixture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -41,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class LocalBatchCrashTest {
     @TempDir
@@ -133,10 +133,11 @@ class LocalBatchCrashTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    @EnabledIfSystemProperty(named = "slimdeo.disk.testRoot", matches = ".+")
     void preservesTheSameQueueAndPublishedOutputsWhenResumingAcrossVolumes(boolean separateVolumes) throws Exception {
-        Path disks = Path.of(System.getProperty("slimdeo.disk.testRoot"));
-        Path secondFolder = Files.createTempDirectory(separateVolumes ? disks.resolve("a") : fixture.root(), "suite-");
+        String diskRoot = System.getProperty("slimdeo.disk.testRoot", "");
+        assumeTrue(!separateVolumes || !diskRoot.isBlank(), "A second test volume must be configured");
+        Path root = separateVolumes ? Path.of(diskRoot).resolve("a") : fixture.root();
+        Path secondFolder = Files.createTempDirectory(root, "suite-");
         Path removedFolder = Files.createDirectory(secondFolder.resolve("volume devenu inaccessible"));
         assertEquals(separateVolumes,
                 !Files.getFileStore(fixture.outputDirectory()).equals(Files.getFileStore(secondFolder)));
@@ -156,11 +157,11 @@ class LocalBatchCrashTest {
         var order = List.of(0, 1, 2, 3, 4);
         assertEquals(5, plan.readyCount());
         var application = fixture.controller(Optional.empty());
-        var attempted = new ArrayList<Integer>();
+        var processed = new ArrayList<Integer>();
         try {
             application.start(plan, TARGET, update -> {
-                if (update.step().orElse(null) == ConversionStage.VALIDATING) {
-                    attempted.add(update.index());
+                if (update.state() != State.RUNNING && update.state() != State.NOT_RUN) {
+                    processed.add(update.index());
                 }
                 if (update.index() == 1 && update.step().orElse(null) == ConversionStage.VERIFYING) {
                     Thread.currentThread().interrupt();
@@ -169,7 +170,7 @@ class LocalBatchCrashTest {
         } finally {
             Thread.interrupted();
         }
-        assertEquals(List.of(0, 1), attempted);
+        assertEquals(List.of(0, 1), processed);
         var restart = fixture.controller(Optional.empty());
         var paused = restart.restore().orElseThrow();
         assertEquals(order, paused.executionOrder());
@@ -182,15 +183,15 @@ class LocalBatchCrashTest {
         Path occupied = Files.writeString(outputs.get(2), "unrelated destination", CREATE_NEW);
         String occupiedHash = files.sha256(occupied);
         Files.move(removedFolder, removedFolder.resolveSibling("volume retiré"));
-        attempted.clear();
+        processed.clear();
         restart.resume(paused.id(), update -> {
-            if (update.step().orElse(null) == ConversionStage.VALIDATING) {
-                attempted.add(update.index());
+            if (update.state() != State.RUNNING && update.state() != State.NOT_RUN) {
+                processed.add(update.index());
             }
         });
 
         var finished = restart.restore().orElseThrow();
-        assertEquals(List.of(1, 2, 3, 4), attempted);
+        assertEquals(List.of(1, 2, 3, 4), processed);
         assertEquals(order, finished.executionOrder());
         assertEquals(paused.rowIds(), finished.rowIds());
         assertEquals(List.of(State.PUBLISHED, State.PUBLISHED, State.CONFLICT, State.FAILED, State.PUBLISHED),
@@ -211,7 +212,7 @@ class LocalBatchCrashTest {
         }
         assertEquals(List.of("encoded", "encoded", "encoded", "encoded"), Files.readAllLines(fixture.encodes()));
         assertNoWorkspace(secondFolder);
-        System.out.printf("Interrupted queue on %d volume(s): %s, resumed %s%n", separateVolumes ? 2 : 1, order, attempted);
+        System.out.printf("Interrupted queue on %d volume(s): %s, resumed %s%n", separateVolumes ? 2 : 1, order, processed);
     }
 
     private List<String> hashes(List<Path> paths) throws IOException, InterruptedException {

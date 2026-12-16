@@ -6,6 +6,7 @@ import cernunos.slimdeo.application.files.ReadProgress;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -196,7 +197,8 @@ public final class ConvertAv1 {
             if (result != null) {
                 return result.withCleanupWarning();
             }
-            if (failure instanceof InterruptedIOException && Thread.interrupted()) {
+            if ((failure instanceof InterruptedIOException || failure instanceof ClosedByInterruptException)
+                    && Thread.interrupted()) {
                 var cancellation = new InterruptedException("Conversion cancelled");
                 cancellation.initCause(failure);
                 throw cancellation;
