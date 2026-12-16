@@ -1021,12 +1021,15 @@ def main():
 
     check(digest(installer) == package_hash, "The installer bytes changed during qualification")
     artifacts.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(installer, artifacts / installer.name)
+    staged_installer = artifacts / installer.name
+    shutil.copyfile(installer, staged_installer)
+    check(digest(staged_installer) == package_hash, "The staged installer differs from the tested installer")
     archive = Path(shutil.make_archive(str(artifacts / f"Slimdeo-{desktop.architecture}-app-image"),
                                      "zip" if desktop.windows else "gztar", image.parent, image.name))
     sources = artifacts / "sources.tar.xz"
     shutil.copyfile(args.media_sources, sources)
-    checksums = [f"{digest(path)}  {path.name}" for path in (artifacts / installer.name, archive, sources)]
+    checksums = [f"{package_hash}  {installer.name}"]
+    checksums.extend(f"{digest(path)}  {path.name}" for path in (archive, sources))
     (artifacts / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
     (artifacts / "qualification.txt").write_text("\n".join(evidence) + "\n", encoding="utf-8")
     for line in evidence:
