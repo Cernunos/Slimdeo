@@ -22,6 +22,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot A — evidenced worker wait](lot-a-evidenced-wait-2026-12-16.md) — PR #76 final qualification and maintainer feedback, actual call boundaries, unknown cause preservation and measured fingerprint overhead.
 - [Lot A — delivery and physical handoff](lot-a-delivery-and-physical-handoff-2026-12-16.md) — PR #77 exact-head success, maintainer acceptance of normal conversions, physical gates consolidated for RC.
 - [Lot B — approved source identity](lot-b-approved-source-identity-2026-12-16.md) — deterministic replacement reproduction and workspace binding.
+- [Lot B — candidate proof](lot-b-candidate-proof-2026-12-16.md) — candidate bytes bound to native verification, the durable checkpoint and publication.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

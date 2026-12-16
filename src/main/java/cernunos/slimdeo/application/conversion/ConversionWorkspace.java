@@ -7,6 +7,7 @@ import cernunos.slimdeo.domain.batch.FileIdentity;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
@@ -61,8 +62,22 @@ public interface ConversionWorkspace {
             return Optional.empty();
         }
 
-        void publish(Path candidate) throws IOException;
+        CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress)
+                throws IOException, InterruptedException;
+
+        /** Creates the destination without replacing it, after the caller has revalidated the candidate bytes. */
+        void publish(CandidateFingerprint expected) throws IOException, InterruptedException;
 
         void discard(Path candidate) throws IOException;
+    }
+
+    /** A stable observation of an owned candidate and the SHA-256 of its full contents. */
+    record CandidateFingerprint(FileIdentity identity, String sha256) {
+        public CandidateFingerprint {
+            Objects.requireNonNull(identity);
+            if (!sha256.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("Expected a SHA-256 candidate fingerprint");
+            }
+        }
     }
 }

@@ -55,7 +55,7 @@ class LocalConversionWorkspaceTest {
             assertFalse(Files.exists(destination));
 
             staging.checkSource();
-            staging.publish(candidate);
+            staging.publish(staging.fingerprintCandidate(candidate, ignored -> { }));
 
             assertTrue(Files.isSameFile(candidate, destination));
         }
@@ -73,7 +73,7 @@ class LocalConversionWorkspaceTest {
         var initial = new ArrayList<ReadProgress>();
         var recheck = new ArrayList<ReadProgress>();
         try (var staging = workspace.open(source, destination, initial::add)) {
-            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            assertEquals(WorkspaceSource.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
             staging.checkSource(recheck::add);
             assertEquals(0, initial.getFirst().bytesRead());
             assertEquals(content.length, initial.getLast().bytesRead());
@@ -203,7 +203,7 @@ class LocalConversionWorkspaceTest {
         var modificationTime = Files.getLastModifiedTime(source);
 
         try (var staging = workspace.open(source, destination)) {
-            assertEquals(LocalConversionWorkspace.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
+            assertEquals(WorkspaceSource.sha256OfRegularFile(source), staging.sourceSha256().orElseThrow());
             Files.writeString(source, "modified");
             Files.setLastModifiedTime(source, modificationTime);
             staging.checkSourceIdentity();
@@ -269,10 +269,11 @@ class LocalConversionWorkspaceTest {
 
         try (var staging = workspace.open(source, destination)) {
             Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "result");
+            var proof = staging.fingerprintCandidate(candidate, ignored -> { });
             Files.move(approved, elsewhere);
             Files.createSymbolicLink(approved, elsewhere);
             try {
-                var failure = assertThrows(ConversionPreflightException.class, () -> staging.publish(candidate));
+                var failure = assertThrows(ConversionPreflightException.class, () -> staging.publish(proof));
                 assertEquals(Reason.DESTINATION_UNAVAILABLE, failure.reason());
                 assertFalse(Files.exists(elsewhere.resolve(destination.getFileName())));
             } finally {
@@ -329,13 +330,34 @@ class LocalConversionWorkspaceTest {
         try (var staging = workspace.open(source, destination)) {
             stage = staging.directory();
             Path candidate = Files.writeString(stage.resolve("candidate.mkv"), "result");
+            var proof = staging.fingerprintCandidate(candidate, ignored -> { });
             Files.writeString(destination, "concurrent output");
-            assertThrows(FileAlreadyExistsException.class, () -> staging.publish(candidate));
+            assertThrows(FileAlreadyExistsException.class, () -> staging.publish(proof));
         }
 
         assertEquals("concurrent output", Files.readString(destination));
         assertEquals("source", Files.readString(source));
         assertFalse(Files.exists(stage));
+    }
+
+    @Test
+    void refusesToLinkAReplacementOfTheFingerprintedCandidate() throws Exception {
+        Path source = Files.writeString(files.resolve("source.mkv"), "source");
+        Path destination = files.resolve("destination.mkv");
+
+        try (var staging = workspace.open(source, destination)) {
+            Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "result");
+            var proof = staging.fingerprintCandidate(candidate, ignored -> { });
+            Path held = Files.move(candidate, staging.directory().resolve("held.mkv"));
+            Files.writeString(candidate, "different output");
+
+            assertThrows(IOException.class, () -> staging.publish(proof));
+            assertEquals("result", Files.readString(held));
+            assertEquals("different output", Files.readString(candidate));
+        }
+
+        assertEquals("source", Files.readString(source));
+        assertFalse(Files.exists(destination));
     }
 
     @Test
@@ -362,8 +384,8 @@ class LocalConversionWorkspaceTest {
 
         try (var staging = workspace.open(source, destination)) {
             Path alias = Files.createLink(staging.directory().resolve("alias.mkv"), source);
-            assertThrows(IOException.class, () -> staging.publish(unrelated));
-            assertThrows(IOException.class, () -> staging.publish(alias));
+            assertThrows(IOException.class, () -> staging.fingerprintCandidate(unrelated, ignored -> { }));
+            assertThrows(IOException.class, () -> staging.fingerprintCandidate(alias, ignored -> { }));
             assertThrows(IOException.class, () -> staging.discard(unrelated));
             assertThrows(IOException.class, () -> staging.discard(alias));
         }
@@ -386,7 +408,7 @@ class LocalConversionWorkspaceTest {
 
             Files.writeString(candidate, "next attempt");
             staging.checkSource();
-            staging.publish(candidate);
+            staging.publish(staging.fingerprintCandidate(candidate, ignored -> { }));
         }
 
         assertEquals("next attempt", Files.readString(destination));
@@ -407,7 +429,7 @@ class LocalConversionWorkspaceTest {
         Path destination = files.resolve("destination.mkv");
         try (var staging = workspace.open(source, destination)) {
             Path candidate = Files.createSymbolicLink(staging.directory().resolve("candidate.mkv"), source);
-            assertThrows(IOException.class, () -> staging.publish(candidate));
+            assertThrows(IOException.class, () -> staging.fingerprintCandidate(candidate, ignored -> { }));
         }
 
         assertTrue(Files.exists(dangling, LinkOption.NOFOLLOW_LINKS));
@@ -441,9 +463,10 @@ class LocalConversionWorkspaceTest {
         try (var staging = workspace.open(source, destination)) {
             Path candidate = Files.writeString(staging.directory().resolve("candidate.mkv"), "result");
             staging.checkSource();
+            var proof = staging.fingerprintCandidate(candidate, ignored -> { });
             Thread.currentThread().interrupt();
             try {
-                assertThrows(InterruptedIOException.class, () -> staging.publish(candidate));
+                assertThrows(InterruptedIOException.class, () -> staging.publish(proof));
             } finally {
                 Thread.interrupted();
             }

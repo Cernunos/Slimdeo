@@ -9,6 +9,7 @@ import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import cernunos.slimdeo.application.conversion.ConvertAv1.Progress;
+import cernunos.slimdeo.application.files.ReadProgress;
 
 /** Keeps the observed launch attached to subsequent frame observations of the same attempt. */
 final class AttemptProgress {
@@ -21,6 +22,11 @@ final class AttemptProgress {
         this.number = number;
         this.maximum = maximum;
         this.listener = listener;
+    }
+
+    Consumer<ReadProgress> candidateRead(ConversionStage stage) {
+        return read -> listener.accept(Progress.fingerprint(stage, OptionalInt.of(number),
+                read.withPurpose(ReadProgress.Purpose.CANDIDATE)));
     }
 
     Progress snapshot(ConversionStage stage) {

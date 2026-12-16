@@ -5,9 +5,11 @@ import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.conversion.Av1Analysis;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.MkvSizeEstimate;
 import cernunos.slimdeo.application.conversion.StageCost;
+import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.WorkspaceForecast;
 import cernunos.slimdeo.domain.conversion.WorkspaceForecastModel;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /** Executes one unmodified analysis and conversion while notifying the external filesystem observer. */
@@ -175,10 +178,17 @@ public final class MeasureWorkspacePeak {
         }
 
         @Override
-        public void publish(Path candidate) throws IOException {
-            observe("BEFORE_LINK\t" + candidate);
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress)
+                throws IOException, InterruptedException {
+            return delegate.fingerprintCandidate(candidate, progress);
+        }
+
+        @Override
+        public void publish(CandidateFingerprint candidate) throws IOException, InterruptedException {
+            Path path = candidate.identity().canonicalPath();
+            observe("BEFORE_LINK\t" + path);
             delegate.publish(candidate);
-            observe("AFTER_LINK\t" + candidate);
+            observe("AFTER_LINK\t" + path);
         }
 
         @Override

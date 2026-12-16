@@ -327,7 +327,12 @@ class ConvertAv1BatchTest {
         }
 
         @Override
-        public void publish(Path candidate) {
+        public CandidateFingerprint fingerprintCandidate(Path candidate, Consumer<ReadProgress> progress) {
+            return new CandidateFingerprint(identity(candidate, 800), "12".repeat(32));
+        }
+
+        @Override
+        public void publish(CandidateFingerprint candidate) {
             published.add(currentSource);
             if (interruptAfterPublication) {
                 Thread.currentThread().interrupt();
