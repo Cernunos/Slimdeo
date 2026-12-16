@@ -252,3 +252,18 @@ jobs:
           name: internal-store-msix-qualification
           path: target/store-validation/qualification-msix.txt
           if-no-files-found: error
+
+  required-installers:
+    name: Slimdeo installers required
+    if: ${{ always() }}
+    needs: [maven-seed, media, ubuntu, windows, windows-11]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Require each installer qualification job to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          printf 'Installer qualification job results: %s\n' "$JOB_RESULTS"
+          jq -e 'length > 0 and all(.[]; . == "success")' <<< "$JOB_RESULTS"
