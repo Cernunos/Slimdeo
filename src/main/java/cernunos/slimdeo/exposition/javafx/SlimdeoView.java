@@ -829,7 +829,7 @@ public final class SlimdeoView {
             }
         });
         var observations = run.start();
-        var task = background(() -> duringVideoWork(stayAwake, () -> analyzer.analyzeObserved(plan, recipe, observations)));
+        var task = background(() -> duringVideoWork(stayAwake, () -> observations.observeWork(() -> analyzer.analyzeObserved(plan, recipe, observations))));
         startOperation(task, report -> {
             run.finish();
             if (acceptAnalysis(analysis, Optional.of(report.workspace()))) {

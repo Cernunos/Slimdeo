@@ -585,6 +585,24 @@ class MessagesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
+    void describesPendingOperationWithoutClaimingItsCause(String language) {
+        var messages = new Messages(Locale.forLanguageTag(language));
+        var elapsed = Duration.ofSeconds(12);
+        var kinds = cernunos.slimdeo.application.execution.WorkerWait.Kind.values();
+        var keys = List.of("pendingMetadata", "pendingOpen", "pendingRead", "pendingNative");
+        for (int index = 0; index < kinds.length; index++) {
+            var pending = new cernunos.slimdeo.application.execution.WorkerWait.Pending(kinds[index], elapsed);
+            var timing = new ExecutionTiming(elapsed, elapsed, elapsed, elapsed,
+                    ExecutionTiming.Activity.NO_RECENT_PROGRESS, Optional.empty(), true, Optional.of(pending));
+            String status = ExecutionTimingText.describe(messages, "phase", Optional.of(timing));
+            assertTrue(status.contains(messages.text("batch.progress." + keys.get(index))), status);
+            assertTrue(status.contains(messages.format("batch.progress.noRecent", "0:00:12")), status);
+            assertTrue(status.contains(messages.text("batch.progress.etaUnknown")), status);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "de", "fr", "it", "es", "pl", "nl", "ro", "hu", "cs", "zh-CN", "hi"})
     void displaysMeasuredFingerprintProgressInEveryLanguage(String language) {
         var messages = new Messages(Locale.forLanguageTag(language));
         var read = new ReadProgress(1024, 2048, Duration.ofSeconds(1));

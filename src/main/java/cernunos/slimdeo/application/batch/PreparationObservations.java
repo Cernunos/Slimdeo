@@ -3,6 +3,7 @@
 package cernunos.slimdeo.application.batch;
 
 import java.util.function.Consumer;
+import cernunos.slimdeo.application.execution.WorkerWait.Operation;
 import java.util.function.LongSupplier;
 
 /** Non-durable, run-level observation lifecycle for preparation outside a conversion. */
@@ -20,6 +21,10 @@ public final class PreparationObservations implements Consumer<RunPreparation>, 
     @Override
     public void accept(RunPreparation preparation) {
         monitor.prepare(preparation);
+    }
+
+    public <T, E extends Exception> T observeWork(Operation<T, E> work) throws E {
+        return monitor.observeWork(work);
     }
 
     public void heartbeat() {

@@ -12,6 +12,11 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.files.ReadProgress;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -156,6 +161,78 @@ class ExecutionMonitorTest {
         monitor.accept(new Update(0, State.RUNNING, Optional.of(ConversionStage.VALIDATING), Optional.empty(),
                 Optional.empty(), next.fraction(), OptionalInt.empty(), Optional.empty(), Optional.of(next)));
         assertTrue(timing().operationEta().isEmpty());
+    }
+
+    @Test
+    void distinguishesBlockedReadFromUnknownAndResumesWithoutLosingMeasuredBytes() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var task = new FutureTask<Void>(() -> {
+            try (var binding = monitor.bindWorker()) {
+                monitor.accept(reading(0, 100, 1, 1000));
+                WorkerWait.during(Kind.FILE_READ, () -> {
+                    waiting.countDown();
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Read barrier not released");
+                    }
+                    return null;
+                });
+                monitor.accept(reading(0, 200, 12, 1000));
+            }
+            return null;
+        });
+        var thread = Thread.ofPlatform().daemon().start(task);
+        try {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS));
+            advance(2);
+            monitor.heartbeat();
+            assertEquals(ExecutionTiming.Activity.MEASURED, timing().activity());
+            assertTrue(timing().pendingOperation().isEmpty());
+            advance(10);
+            monitor.heartbeat();
+            assertEquals(ExecutionTiming.Activity.NO_RECENT_PROGRESS, timing().activity());
+            var pending = timing().pendingOperation().orElseThrow();
+            assertEquals(Kind.FILE_READ, pending.kind());
+            assertEquals(Duration.ofSeconds(12), pending.elapsed());
+            assertEquals(100L, updates.getLast().fingerprint().orElseThrow().bytesRead());
+            assertTrue(timing().operationEta().isEmpty());
+        } finally {
+            release.countDown();
+            thread.join(5000);
+        }
+        task.get(5, TimeUnit.SECONDS);
+        assertEquals(ExecutionTiming.Activity.MEASURED, timing().activity());
+        assertTrue(timing().pendingOperation().isEmpty());
+        advance(10);
+        monitor.heartbeat();
+        assertEquals(ExecutionTiming.Activity.NO_RECENT_PROGRESS, timing().activity());
+        assertTrue(timing().pendingOperation().isEmpty(), "A completed read cannot identify the next wait");
+    }
+
+    @Test
+    void workerCancellationClearsThePendingOperationAndDoesNotContaminateTheNextRun() throws Exception {
+        var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE);
+        var preparations = new ArrayList<RunPreparation>();
+        var monitor = new ExecutionMonitor(updates::add, preparations::add, clock::get);
+        try (var binding = monitor.bindWorker()) {
+            monitor.prepare(phase);
+            assertThrows(InterruptedException.class, () -> WorkerWait.during(Kind.FILE_METADATA, () -> {
+                advance(10);
+                monitor.heartbeat();
+                assertEquals(Kind.FILE_METADATA, preparations.getLast().timing().orElseThrow()
+                        .pendingOperation().orElseThrow().kind());
+                throw new InterruptedException();
+            }));
+            advance(2);
+            monitor.heartbeat();
+            assertTrue(preparations.getLast().timing().orElseThrow().pendingOperation().isEmpty());
+        }
+        monitor.close();
+        var next = new ExecutionMonitor(updates::add, clock::get);
+        next.accept(running(0, ConversionStage.ENCODING, 1, OptionalDouble.empty()));
+        advance(10);
+        next.heartbeat();
+        assertTrue(timing().pendingOperation().isEmpty());
     }
 
     private ExecutionTiming timing() {

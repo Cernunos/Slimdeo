@@ -10,6 +10,11 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -72,6 +77,28 @@ class MediaCommandsTest {
         assertTrue(processFailure.getMessage().contains("exited with code 19\nfixture diagnostic"));
     }
 
+    @Test
+    void observesWaitingForTheActualNativeProcessAndClearsOnExit() throws Exception {
+        var command = new ArrayList<>(outputCommand(0));
+        Path release = directory.resolve("release");
+        command.addAll(List.of("--await-file", release.toString()));
+        var wait = new WorkerWait(System::nanoTime);
+        var task = new FutureTask<>(() -> wait.work(() -> MediaCommands.run(directory, command, Duration.ofSeconds(20))));
+        var worker = Thread.ofPlatform().daemon().start(task);
+        try {
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (wait.pending(System.nanoTime()).isEmpty() && !task.isDone() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(Kind.NATIVE_PROCESS, wait.pending(System.nanoTime()).orElseThrow().kind());
+        } finally {
+            Files.createFile(release);
+            worker.join(10000);
+        }
+        assertEquals("", task.get(5, TimeUnit.SECONDS));
+        assertTrue(wait.pending(System.nanoTime()).isEmpty());
+    }
+
     private static List<String> outputCommand(int size) throws Exception {
         String program = File.separatorChar == '\\' ? "java.exe" : "java";
         var executable = Path.of(System.getProperty("java.home"), "bin", program);
@@ -80,7 +107,12 @@ class MediaCommandsTest {
     }
 
     public static final class BinaryOutput {
-        public static void main(String[] args) {
+        public static void main(String[] args) throws Exception {
+            if (args.length > 2 && "--await-file".equals(args[1])) {
+                while (!Files.exists(Path.of(args[2]))) {
+                    Thread.sleep(10);
+                }
+            }
             byte[] block = new byte[4096];
             int remaining = Integer.parseInt(args[0]);
             while (remaining > 0) {

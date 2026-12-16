@@ -3,6 +3,8 @@
 package cernunos.slimdeo.application.batch;
 
 import java.io.IOException;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
@@ -67,6 +69,34 @@ class PreparationDiagnosticsTest {
         diagnostics.close();
         assertEquals("FAILED", current(Scope.RESTORE).get("status"));
         assertEquals(25L, current(Scope.RESTORE).get("bytes"));
+    }
+
+    @Test
+    void exportsOnlyAnonymousPendingOperationEvidenceAndClearsItAfterResume() throws Exception {
+        var capture = diagnostics.start(Scope.RESTORE);
+        try (var observations = new PreparationObservations(capture::observe, clock::get)) {
+            observations.observeWork(() -> {
+                var phase = new RunPreparation(RunPreparation.Phase.RECOVER_QUEUE);
+                observations.accept(phase);
+                WorkerWait.during(Kind.FILE_OPEN, () -> {
+                    advance(12);
+                    observations.heartbeat();
+                    diagnostics.flush();
+                    assertEquals("FILE_OPEN", current(Scope.RESTORE).get("pending_operation"));
+                    assertEquals(12000L, current(Scope.RESTORE).get("pending_ms"));
+                    assertFalse(current(Scope.RESTORE).containsKey("reason"));
+                    assertFalse(current(Scope.RESTORE).containsKey("operation_eta_ms"));
+                    return null;
+                });
+                observations.accept(phase.reading(new ReadProgress(25, 100, Duration.ofSeconds(1))));
+                diagnostics.flush();
+                assertEquals("MEASURED", current(Scope.RESTORE).get("activity"));
+                assertFalse(current(Scope.RESTORE).containsKey("pending_operation"));
+                return null;
+            });
+            capture.finish(Status.COMPLETE);
+        }
+        diagnostics.close();
     }
 
     @Test

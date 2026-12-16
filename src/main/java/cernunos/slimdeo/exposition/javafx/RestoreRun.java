@@ -37,7 +37,7 @@ final class RestoreRun {
         feedback.setText(messages.text("batch.restoring"));
         progress.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         var run = pulse.start();
-        return background(() -> work.restore(run));
+        return background(() -> run.observeWork(() -> work.restore(run)));
     }
 
     void finish(Status status) {

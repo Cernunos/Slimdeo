@@ -275,6 +275,7 @@ class ExecutionProgressUiTest {
             content.layout();
             assertTrue(label.getText().contains("libsvtav1"));
             assertTrue(label.getText().contains(messages.format("batch.progress.noRecent", "0:00:12")));
+            assertTrue(label.getText().contains(messages.text("batch.progress.pendingNative")));
             assertEquals(label.getText(), label.queryAccessibleAttribute(AccessibleAttribute.TEXT));
             assertEquals(ProgressBar.INDETERMINATE_PROGRESS, progress.getProgress());
             assertTrue(label.getWidth() <= 720 && cancel.getBoundsInParent().getMaxY() <= 180,
@@ -292,7 +293,9 @@ class ExecutionProgressUiTest {
     private static Snapshot snapshot() {
         var details = new AttemptDetails(5, Optional.of(new EncoderInvocation(Encoder.SVT_AV1, OptionalInt.of(32))));
         var timing = new ExecutionTiming(Duration.ofSeconds(18), Duration.ofSeconds(15), Duration.ofSeconds(12),
-                Duration.ofSeconds(12), ExecutionTiming.Activity.NO_RECENT_PROGRESS, Optional.empty(), true);
+                Duration.ofSeconds(12), ExecutionTiming.Activity.NO_RECENT_PROGRESS, Optional.empty(), true,
+                Optional.of(new cernunos.slimdeo.application.execution.WorkerWait.Pending(
+                        cernunos.slimdeo.application.execution.WorkerWait.Kind.NATIVE_PROCESS, Duration.ofSeconds(12))));
         var row = new Update(0, State.RUNNING, Optional.of(ConversionStage.SAMPLING), Optional.empty(), Optional.empty(),
                 OptionalDouble.empty(), OptionalInt.of(2), Optional.empty(), Optional.empty(), Optional.of(details), Optional.of(timing));
         return new Snapshot(0, 1, Optional.of(row), Optional.empty());

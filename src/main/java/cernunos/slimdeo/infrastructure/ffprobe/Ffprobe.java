@@ -36,6 +36,8 @@ import cernunos.slimdeo.application.inspection.VideoInspector;
 import cernunos.slimdeo.infrastructure.ffmpeg.MediaExecutables;
 import cernunos.slimdeo.infrastructure.ffmpeg.Mp4HevcTransferInspector;
 import cernunos.slimdeo.infrastructure.files.WindowsCloudFiles;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 
 /** Lit les caractéristiques d'une vidéo locale en utilisant ffprobe. */
 public final class Ffprobe implements VideoInspector {
@@ -64,7 +66,7 @@ public final class Ffprobe implements VideoInspector {
             Process process = startProbe(source, report);
             try {
                 process.getOutputStream().close();
-                if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                if (!WorkerWait.during(Kind.NATIVE_PROCESS, () -> process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS))) {
                     throw new VideoInspectionException(Reason.PROBE_TIMEOUT);
                 }
                 if (process.exitValue() != 0) {

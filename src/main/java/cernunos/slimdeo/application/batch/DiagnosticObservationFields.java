@@ -27,6 +27,10 @@ final class DiagnosticObservationFields {
         fields.put("stage_ms", timing.stageElapsed().toMillis());
         fields.put("since_change_ms", timing.sinceChange().toMillis());
         fields.put("activity", timing.activity().name());
+        timing.pendingOperation().ifPresent(pending -> {
+            fields.put("pending_operation", pending.kind().name());
+            fields.put("pending_ms", pending.elapsed().toMillis());
+        });
         timing.operationEta().ifPresent(eta -> fields.put("operation_eta_ms", eta.toMillis()));
     }
 }

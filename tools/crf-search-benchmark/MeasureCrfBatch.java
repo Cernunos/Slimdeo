@@ -173,7 +173,7 @@ public final class MeasureCrfBatch {
             }
             System.out.printf("SLIMDEO_PROGRESS row=0 state=RUNNING stage=%s attempt=- fraction=%s %s%s%s%n",
                     stage, fraction(preparation.fraction()), readFields(read), timingFields(preparation.timing()),
-                    purposeField(read));
+                    purposeField(read) + pendingField(preparation.timing()));
             System.out.flush();
         }
 
@@ -197,7 +197,7 @@ public final class MeasureCrfBatch {
                     .map(value -> Integer.toString(value.qualitySetting().orElseThrow())).orElse("-");
             System.out.printf("SLIMDEO_PROGRESS row=%d state=%s stage=%s attempt=%s fraction=%s %s max_attempts=%s encoder=%s setting_kind=%s setting=%s%s%s%n",
                     update.index() + 1, update.state(), stage, attempt, fraction, readFields(read), maximum, encoder, kind, setting,
-                    timingFields(update.timing()), purposeField(read));
+                    timingFields(update.timing()), purposeField(read) + pendingField(update.timing()));
             System.out.flush();
         }
 
@@ -227,6 +227,12 @@ public final class MeasureCrfBatch {
 
         private static String purposeField(Optional<ReadProgress> read) {
             return read.map(value -> " read_purpose=" + value.purpose()).orElse("");
+        }
+
+        private static String pendingField(Optional<ExecutionTiming> observation) {
+            return observation.flatMap(ExecutionTiming::pendingOperation)
+                    .map(pending -> " pending_operation=" + pending.kind() + " pending_ms=" + pending.elapsed().toMillis())
+                    .orElse("");
         }
 
         private static String timingFields(Optional<ExecutionTiming> observation) {

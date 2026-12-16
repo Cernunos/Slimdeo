@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
+import cernunos.slimdeo.application.execution.WorkerWait;
+import cernunos.slimdeo.application.execution.WorkerWait.Kind;
 import cernunos.slimdeo.infrastructure.files.WorkspaceMediaCommand;
 
 /** Runs the native media tools directly, with cancellation and bounded diagnostics. */
@@ -189,17 +191,21 @@ final class MediaCommands {
     private static void waitFor(Process process, long deadline, FrameUpdates updates)
             throws InterruptedException, TimeoutException {
         if (updates == null) {
-            if (!process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS)) {
+            if (!awaitExit(process, remaining(deadline))) {
                 throw new TimeoutException();
             }
             return;
         }
-        while (!process.waitFor(Math.min(remaining(deadline), PROGRESS_POLL_NANOS), TimeUnit.NANOSECONDS)) {
+        while (!awaitExit(process, Math.min(remaining(deadline), PROGRESS_POLL_NANOS))) {
             if (remaining(deadline) == 0) {
                 throw new TimeoutException();
             }
             updates.publishLatest();
         }
+    }
+
+    private static boolean awaitExit(Process process, long nanos) throws InterruptedException {
+        return WorkerWait.during(Kind.NATIVE_PROCESS, () -> process.waitFor(nanos, TimeUnit.NANOSECONDS));
     }
 
     /** The pipe reader coalesces updates. Only the job thread calls the observer. */
