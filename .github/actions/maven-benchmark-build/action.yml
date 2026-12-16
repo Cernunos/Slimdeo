@@ -1,0 +1,37 @@
+name: Prepare the offline benchmark build
+description: Compile the current source with the dependency repository produced by the Maven seed job
+runs:
+  using: composite
+  steps:
+    - name: Set up Java 25
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '25'
+
+    - name: Download the resolved Maven repository
+      uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+      with:
+        name: maven-repository
+        path: target/maven-repository
+        digest-mismatch: error
+
+    - name: Preflight the Maven packaging profile offline
+      shell: pwsh
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: python .github/scripts/prepare-maven-package.py --offline-only
+
+    - name: Compile the benchmark application on Ubuntu
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: ./mvnw --batch-mode --no-transfer-progress -DskipTests compile
+
+    - name: Compile the benchmark application on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        MAVEN_ARGS: --offline --strict-checksums -Dmaven.repo.local=target/maven-repository
+      run: .\mvnw.cmd --batch-mode --no-transfer-progress "-DskipTests" compile
