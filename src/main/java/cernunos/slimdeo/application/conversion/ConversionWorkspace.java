@@ -3,6 +3,7 @@
 package cernunos.slimdeo.application.conversion;
 
 import cernunos.slimdeo.application.files.ReadProgress;
+import cernunos.slimdeo.domain.batch.FileIdentity;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -55,6 +56,11 @@ public interface ConversionWorkspace {
     }
 
     interface Staging extends SourceStaging {
+        /** The identity captured by the same source observation that produced sourceSha256, never a later path lookup. */
+        default Optional<FileIdentity> observedSourceIdentity() {
+            return Optional.empty();
+        }
+
         void publish(Path candidate) throws IOException;
 
         void discard(Path candidate) throws IOException;

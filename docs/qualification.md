@@ -41,7 +41,7 @@ Local preflight: `python .github/scripts/prepare-maven-package.py`; policy tests
 | Journey | Required evidence |
 | --- | --- |
 | Import/draft | Direct files, recursively mixed, inaccessible branch, no extension/renamed media, links/collisions, blocked destination, per-row overrides, stale task cancellation, inventory refresh; large 10,240-file benchmark when touched |
-| Plan/start | No outputs created before approval; portable collisions, duplicate files, per-row recipe/naming, approved identity/order, queue edits; source replacement race |
+| Plan/start | No outputs created before approval; portable collisions, duplicate files, per-row recipe/naming, approved identity/order, queue edits; deterministically replace the source after the initial approved identity check and before workspace open; refuse before encoding or recording a source digest, leave both files and destination untouched; reject missing captured identity or a changed file key even if size/timestamps agree |
 | Convert | Qualified SDR and camera variants, orientations/timing/metadata/audio, targets 95/97/99, close-to-threshold unrounded decision, strict byte gain, occupied output, unsupported profile, color/geometry change, absent/incomplete proof; recheck source hashes |
 | Read/space | Local, unavailable/cloud, injected slow/stalled read, large media/workspace, unknown estimates, full disk, unsupported hard links, no unnecessary reads or walks; measure cost and coverage |
 | Cancel/recover | Stop after row, stop now in each stage, terminate owned native children, abrupt process stop before/after PREPARED and link, resume changed/missing/occupied states, preserved outputs and history, schema migrations; physical power-loss guarantees only after independent qualification |

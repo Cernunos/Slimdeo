@@ -298,8 +298,7 @@ public final class LocalBatchFiles implements BatchFiles {
     }
 
     private static FileIdentity fileIdentity(Path path, BasicFileAttributes info) throws IOException {
-        return new FileIdentity(path.toRealPath(), Optional.ofNullable(info.fileKey()).map(Object::toString),
-                info.size(), info.lastModifiedTime().toInstant(), info.creationTime().toInstant());
+        return WorkspaceSource.FileIdentity.fromAttributes(info, info.fileKey()).asObserved(path.toRealPath());
     }
 
     private record DirectoryIdentity(Object key, FileTime createdAt) {

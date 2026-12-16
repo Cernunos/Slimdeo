@@ -365,6 +365,11 @@ public final class LocalConversionWorkspace implements ConversionWorkspace {
         }
 
         @Override
+        public Optional<cernunos.slimdeo.domain.batch.FileIdentity> observedSourceIdentity() {
+            return Optional.of(source.identity().asObserved(source.realPath()));
+        }
+
+        @Override
         public void publish(Path candidate) throws IOException {
             Path file = requireOwnedCandidate(candidate);
             FileIdentity before = FileIdentity.read(file);
