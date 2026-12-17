@@ -31,7 +31,7 @@ public final class Mp4HevcTransferInspector {
             if (container.isEmpty()) {
                 return Optional.empty();
             }
-            return conflict(container.orElseThrow(), readBitstream(source, directory));
+            return conflict(container.orElseThrow(), readBitstream(source, directory, sampleEntry));
         } catch (IOException unavailable) {
             // This supplementary observation leaves the existing source verification responsible for unreadable signals.
             return Optional.empty();
@@ -41,7 +41,7 @@ public final class Mp4HevcTransferInspector {
     static void requireLimitedSrgb(Path source, Path directory, String sampleEntry)
             throws IOException, InterruptedException {
         var container = QuickTimeDisplayBoxes.readMp4Color(source, sampleEntry);
-        var bitstream = readBitstream(source, directory);
+        var bitstream = readBitstream(source, directory, sampleEntry);
         if (container.flatMap(color -> conflict(color, bitstream)).isPresent()) {
             throw transferConflict();
         }
@@ -56,7 +56,46 @@ public final class Mp4HevcTransferInspector {
                 "The MP4 sample entry and HEVC parameters declare different BT.709 and sRGB transfers.");
     }
 
-    private static Optional<Mp4ColorSignal> readBitstream(Path source, Path directory)
+    private static Optional<Mp4ColorSignal> readBitstream(Path source, Path directory, String sampleEntry)
+            throws IOException, InterruptedException {
+        return readBitstream(source, sampleEntry, () -> traceBitstream(source, directory));
+    }
+
+    @FunctionalInterface
+    interface NativeTrace {
+        Optional<Mp4ColorSignal> read() throws IOException, InterruptedException;
+    }
+
+    static Optional<Mp4ColorSignal> readBitstream(Path source, String sampleEntry, NativeTrace trace)
+            throws IOException, InterruptedException {
+        Optional<Mp4ColorSignal> signal;
+        try {
+            signal = trace.read();
+        } catch (IOException unavailable) {
+            return readAfterNativeFailure(source, sampleEntry, unavailable);
+        }
+        return signal.isPresent() ? signal : readPortableSignal(source, sampleEntry);
+    }
+
+    private static Optional<Mp4ColorSignal> readAfterNativeFailure(Path source, String sampleEntry, IOException nativeFailure)
+            throws IOException, InterruptedException {
+        try {
+            var fallback = readPortableSignal(source, sampleEntry);
+            if (fallback.isPresent()) {
+                return fallback;
+            }
+        } catch (IOException fallbackFailure) {
+            nativeFailure.addSuppressed(fallbackFailure);
+        }
+        throw nativeFailure;
+    }
+
+    private static Optional<Mp4ColorSignal> readPortableSignal(Path source, String sampleEntry)
+            throws IOException, InterruptedException {
+        return QuickTimeDisplayBoxes.readHevcConfiguration(source, sampleEntry).flatMap(HevcSpsColor::read);
+    }
+
+    private static Optional<Mp4ColorSignal> traceBitstream(Path source, Path directory)
             throws IOException, InterruptedException {
         var command = List.of("ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "repeat+level+info", "-xerror",
                 "-probesize", "2097152", "-analyzeduration", "1500000", "-max_probe_packets", "64",

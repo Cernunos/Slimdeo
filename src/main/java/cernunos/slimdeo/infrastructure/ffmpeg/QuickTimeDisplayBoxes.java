@@ -19,6 +19,7 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 final class QuickTimeDisplayBoxes {
     private static final int MAX_BOXES = 4096;
     private static final int VISUAL_SAMPLE_FIELDS = 78;
+    private static final int MAX_HEVC_CONFIGURATION_BYTES = 64 * 1024;
     private static final Mp4ColorSignal FULL_RANGE_BT709 = new Mp4ColorSignal(1, 1, 1, true);
     private static final List<Integer> IDENTITY_MATRIX = List.of(1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30);
 
@@ -82,13 +83,33 @@ final class QuickTimeDisplayBoxes {
 
     static Optional<Mp4ColorSignal> readMp4Color(Path source, String sampleEntry) throws IOException, InterruptedException {
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
-            var movie = required(boxes(file, 0, file.length()), "moov");
-            var sample = visualSample(file, videoTrack(file, movie), sampleEntry);
-            return sample.payloadLength() < VISUAL_SAMPLE_FIELDS ? Optional.empty()
-                    : readNclx(file, boxes(file, sample.payload() + VISUAL_SAMPLE_FIELDS, sample.end()));
+            return readNclx(file, visualExtensions(file, sampleEntry));
         } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException invalid) {
             return Optional.empty();
         }
+    }
+
+    static Optional<byte[]> readHevcConfiguration(Path source, String sampleEntry) throws IOException, InterruptedException {
+        try (var file = new RandomAccessFile(source.toFile(), "r")) {
+            var matches = ofType(visualExtensions(file, sampleEntry), "hvcC");
+            if (matches.size() != 1 || matches.getFirst().payloadLength() > MAX_HEVC_CONFIGURATION_BYTES) {
+                return Optional.empty();
+            }
+            var configuration = matches.getFirst();
+            byte[] data = new byte[(int) configuration.payloadLength()];
+            file.seek(configuration.payload());
+            file.readFully(data);
+            return Optional.of(data);
+        } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException invalid) {
+            return Optional.empty();
+        }
+    }
+
+    private static List<Box> visualExtensions(RandomAccessFile file, String sampleEntry) throws IOException, InterruptedException {
+        var movie = required(boxes(file, 0, file.length()), "moov");
+        var sample = visualSample(file, videoTrack(file, movie), sampleEntry);
+        return sample.payloadLength() < VISUAL_SAMPLE_FIELDS ? List.of()
+                : boxes(file, sample.payload() + VISUAL_SAMPLE_FIELDS, sample.end());
     }
 
     private static Optional<Mp4ColorSignal> readNclx(RandomAccessFile file, List<Box> extensions) throws IOException {
