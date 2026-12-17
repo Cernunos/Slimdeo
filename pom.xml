@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>cernunos</groupId>
     <artifactId>slimdeo</artifactId>
-  <version>0.1.7-SNAPSHOT</version>
+    <version>0.2.0</version>
     <name>Slimdeo</name>
     <description>Desktop video compression with quality verification for Windows and Linux.</description>
 
@@ -20,7 +20,7 @@
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <javafx.version>25.0.2</javafx.version>
+        <javafx.version>25.0.5.1</javafx.version>
         <junit.version>5.13.4</junit.version>
         <archunit.version>1.5.0</archunit.version>
         <app.args></app.args>

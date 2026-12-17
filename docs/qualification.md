@@ -39,6 +39,8 @@ Local preflight: `python .github/scripts/prepare-maven-package.py`; policy tests
 
 ### Required merge checks
 
+The package workflow builds and qualifies the pull request head that it records in the app launchers. CI checks the corresponding PR merge. For a frozen candidate, record the exact revision and packaging run in the PR and compare the qualified tree with the merge tree. Preserve the qualified bundles by artifact ID and verify their outer digests and internal SHA256SUMS before use. The installer, app image, corresponding media sources and CycloneDX component inventory are checksummed in each bundle.
+
 CI and Installable beta subscribe to pull requests without path filters. Their final jobs, `Slimdeo CI required` and `Slimdeo installers required`, run after all declared dependencies, including when a dependency fails or is skipped. Each job requires a nonempty result set in which every value is `success`. Add any new required job to the final job's dependencies. [CI](../.github/workflows/ci.yml) · [Installable beta](../.github/workflows/packaging.yml)
 
 The versioned ruleset targets `main` and requires an up-to-date pull request with both checks from GitHub Actions. It blocks branch deletion and force pushes, uses zero mandatory approvals for a solo maintainer and grants no bypasses. [Ruleset definition](../.github/rulesets/main.json)
@@ -87,6 +89,8 @@ Use the most recently qualified exact **Installable beta** artifacts, not the ex
 Execution feedback has its own display test: `xvfb-run -a -s '-screen 0 1600x1000x24' ./mvnw -Dtest=ExecutionProgressUiTest -Dslimdeo.ui.integration=true -Dprism.order=sw test`. Run in a separate JVM from `BatchStatisticsUiTest` because JavaFX cannot restart its toolkit in one JVM. It checks localized analysis feedback, accessible label and stop-button area at the reference usable width, plus real restoration pulse delivery, measured output-read progress and failure cleanup, and a blocked draft discovery cancelled by keyboard followed by a fresh draft, in French and German. `DiscoveryObservationsTest` verifies an actual 10,240-file tree (65 directories, 1,024 selected candidates), equivalent plans, coalesced counters, reused inventory and cancellation during probing. Those are synthetic filesystem and UI scenarios, not a physical media performance benchmark. The restore failure and fresh discovery also assert the actual persisted preparation terminal receipt. Installed-app smoke checks the launch and restore receipts, preservation of the conversion diagnostic, early occupied-report failure, and explicit purge. These are not physical cancellation or startup acceptance.
 
 ## Physical candidate instructions
+
+Use the [0.2.0-rc.1 physical recipe and receipt](qualification-020-rc1-physical.md) for the frozen candidate. Automated Ubuntu qualification also opens a fresh profile and converts with the exact installed DEB in a network namespace that has only loopback. The physical receipt records the independent offline session and mixed-batch behavior on each target desktop.
 
 Download the exact RC artifacts and record source revision, package version, artifact digest and engine/tool versions. Use a standard account, local nonsynchronized SSD and authorized copies. Exercise:
 
