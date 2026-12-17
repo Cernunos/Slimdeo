@@ -1,6 +1,6 @@
 # Slimdeo 0.2.0 — stable release plan
 
-**Status — Lot B qualification and preparation for Lot C.** The December 15 [audit](evidence/audit-2026-12-15.md) records the planning baseline at PR #62. The public GitHub beta is 0.1.6 and the development version is 0.1.7-SNAPSHOT. After the upgrade increment, the target is two iterations to a package ready for Microsoft Store submission. Reserve one additional iteration for a demonstrated release blocker.
+**Status — Lot C1 candidate qualification.** The December 15 [audit](evidence/audit-2026-12-15.md) records the planning baseline at PR #62. The public GitHub beta is 0.1.6. The candidate label is 0.2.0-rc.1 and the application and installer version is 0.2.0. The Store preparation iteration follows physical acceptance. Reserve one additional iteration for a demonstrated release blocker.
 
 ## Scope freeze
 
@@ -56,7 +56,7 @@ Produce a versioned candidate (for example tag `v0.2.0-rc.1`; installable numeri
 | C1 — Freeze and qualify 0.2.0 RC | One revision, a Windows 11 x64 EXE and app image, an Ubuntu 24.04 amd64 DEB, a qualification record and the component inventory | Both required workflows pass on the frozen revision. Physical acceptance uses those exact packages and records the checks below. Each artifact is identified by its digest and any channel-specific signing status. |
 | C2 — Prepare the Microsoft submission | Production-identity x64 MSIX from the qualified C1 image, SHA-256 and manifest, legal/privacy and release material, certification notes and a reusable synthetic test clip | Confirm the reserved identity and a strictly increasing Store version in Partner Center. Check the package contents and structure, then exercise the Windows x64 installation, upgrade and offline conversion with a test-signed copy. Record Windows App Certification Kit results and deliver the exact upload file for maintainer approval. |
 
-Keep the tested code and app image fixed between C1 and C2. If a P0 finding requires rebuilding either, document the affected gates and repeat them on the new exact revision. Track Windows signing and the post-certification Store installation and upgrade as channel acceptance. The maintainer controls submission and publication. [Microsoft Store readiness checklist](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist) · [MSIX package requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements)
+Keep the tested code and app image fixed between C1 and C2. The candidate PR records the exact source SHA, successful packaging run and qualified artifact digests. The [physical acceptance receipt](qualification-020-rc1-physical.md) records both target systems. If a P0 finding requires rebuilding, document the affected gates and repeat them on the new exact revision. Track Windows signing and the post-certification Store installation and upgrade as channel acceptance. The maintainer controls submission and publication. [Microsoft Store readiness checklist](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist) · [MSIX package requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements)
 
 Release only after every gate is evidenced:
 

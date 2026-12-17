@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  SLIMDEO_SOURCE_REVISION: ${{ github.sha }}
+  SLIMDEO_SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   maven-seed:
@@ -26,6 +26,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SLIMDEO_SOURCE_REVISION }}
           persist-credentials: false
 
       - name: Install toolchain
@@ -60,6 +61,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SLIMDEO_SOURCE_REVISION }}
           persist-credentials: false
 
       - name: Prepare offline Maven inputs
@@ -122,6 +124,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SLIMDEO_SOURCE_REVISION }}
           persist-credentials: false
 
       - name: Prepare offline Maven inputs
@@ -225,6 +228,7 @@ jobs:
       - name: Check out the qualification script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SLIMDEO_SOURCE_REVISION }}
           persist-credentials: false
 
       - name: Download the exact package already tested on Windows x64

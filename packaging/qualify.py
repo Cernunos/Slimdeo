@@ -25,11 +25,13 @@ from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from package import package_version, project_coordinates
+from qualification_bom import write_bom
 from qualification_verdicts import QUALITY_SOURCE, SIZE_SOURCE, prepare_refusal_sources
 from windows.process_job import WindowsProcessJob
 
 
-VERSION = "0.1.7"
+VERSION = package_version(project_coordinates()[1].removesuffix("-SNAPSHOT"))
 PREVIOUS_VERSION = "0.1.6"
 ROOT = Path(__file__).resolve().parent
 MEDIA_FIXTURES = ROOT.parent / "src" / "test" / "resources" / "media"
@@ -115,8 +117,9 @@ class IsolatedProfile:
 
 
 class Desktop:
-    def __init__(self):
+    def __init__(self, *, isolated_network=False):
         self.windows = os.name == "nt"
+        self.isolated_network = isolated_network
         self.extension = "exe" if self.windows else "deb"
         self.architecture = "windows-x64" if self.windows else "ubuntu-amd64"
 
@@ -282,10 +285,13 @@ class Desktop:
 
     def launch(self, launcher, *args, state=None, graphical=False, require_success=True, missing_media=None, **options):
         args, env = self.launch_arguments(launcher, args, state, missing_media)
+        command = (launcher, *args)
         if graphical and not self.windows:
-            return run("xvfb-run", "-a", "/usr/bin/env", f"PATH={env['PATH']}", launcher, *args,
-                       env=env | {"PATH": os.environ["PATH"]}, require_success=require_success, **options)
-        return run(launcher, *args, env=env, require_success=require_success, **options)
+            command = ("xvfb-run", "-a", "/usr/bin/env", f"PATH={env['PATH']}", *command)
+            env["PATH"] = os.environ["PATH"]
+        if self.isolated_network:
+            return launch_in_linux_network_namespace(command, env, require_success, **options)
+        return run(*command, env=env, require_success=require_success, **options)
 
     def media_directory(self, launcher):
         return launcher.parent / "app/media" if self.windows else launcher.parent.parent / "lib/app/media"
@@ -306,6 +312,24 @@ class Desktop:
             observed = Path(data["javaHome"])
             check(observed.samefile(self.runtime_path(launcher)), "The app did not run with the bundled Java")
         return data
+
+
+def launch_in_linux_network_namespace(command, env, require_success, **options):
+    check(sys.platform == "linux", "Isolated network qualification requires Linux")
+    # Keep the runner connected. Drop back to its unprivileged user before launching any app code.
+    verify_and_run = """
+import os
+import socket
+import sys
+
+if {name for _, name in socket.if_nameindex()} != {"lo"}:
+    sys.exit("The qualification network namespace has an external interface")
+os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
+"""
+    environment = [f"{key}={env[key]}" for key in ("HOME", "PATH", "LANG", "_JAVA_OPTIONS") if key in env]
+    return run("sudo", "--non-interactive", "unshare", "--net", f"--setgid={os.getgid()}",
+               f"--setuid={os.getuid()}", "--", "/usr/bin/env", "-i", *environment,
+               sys.executable, "-c", verify_and_run, *command, require_success=require_success, **options)
 
 
 def print_msi_failure(log):
@@ -948,11 +972,22 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append("Local data purged, package and shortcuts uninstalled, original media and exports preserved.")
 
     desktop.install(installer, VERSION, work / "install-fresh.log")
-    smoke(desktop, desktop.installed_launcher(), profile, work / "installed-fresh.txt", "en")
+    launcher = desktop.installed_launcher()
+    if not desktop.windows:
+        offline = Desktop(isolated_network=True)
+        offline_state = work / "fresh-offline-state"
+        offline_output = work / "offline-result.mkv"
+        build_revision(smoke(offline, launcher, offline_state, work / "offline-window.txt", "en"))
+        convert(offline, launcher, offline_state, source, offline_output,
+                work / "offline-conversion.txt", previous=False)
+        preserved[offline_output] = digest(offline_output)
+        lines.append("The installed DEB opened a fresh desktop profile and published a verified smaller output "
+                     "inside a network namespace with only loopback, using its bundled tools.")
+    smoke(desktop, launcher, profile, work / "installed-fresh.txt", "en")
     desktop.uninstall(work / "uninstall-fresh.log")
     verify_preserved(preserved)
     lines.append("The same candidate was installed with the purged profile, launched in English and uninstalled.")
-    return lines
+    return revision, lines
 
 
 def arm_cycle(desktop, installer, directory):
@@ -1011,7 +1046,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="slimdeo-qualification-") as tmp:
         work = Path(tmp)
         try:
-            evidence = upgrade_cycle(desktop, installer, previous, image, work)
+            revision, evidence = upgrade_cycle(desktop, installer, previous, image, work)
         except Exception as failure:
             try:
                 desktop.cleanup(work / "cleanup.log")
@@ -1028,8 +1063,10 @@ def main():
                                      "zip" if desktop.windows else "gztar", image.parent, image.name))
     sources = artifacts / "sources.tar.xz"
     shutil.copyfile(args.media_sources, sources)
+    bom = artifacts / "sbom.cdx.json"
+    write_bom(image, sources, revision, VERSION, bom, installer=staged_installer)
     checksums = [f"{package_hash}  {installer.name}"]
-    checksums.extend(f"{digest(path)}  {path.name}" for path in (archive, sources))
+    checksums.extend(f"{digest(path)}  {path.name}" for path in (archive, sources, bom))
     (artifacts / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
     (artifacts / "qualification.txt").write_text("\n".join(evidence) + "\n", encoding="utf-8")
     for line in evidence:
