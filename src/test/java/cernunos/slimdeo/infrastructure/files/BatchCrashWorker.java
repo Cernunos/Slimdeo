@@ -15,6 +15,7 @@ import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.files.ReadProgress;
 import cernunos.slimdeo.application.inspection.VideoInfo;
 import cernunos.slimdeo.domain.batch.BatchPlan;
+import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.quality.ChromaMeasurement;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
@@ -131,6 +132,11 @@ public final class BatchCrashWorker {
             if (stopAfterWritingCandidate) {
                 waitForTermination(fixture, candidate.getParent());
             }
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf, AudioMode audioMode) throws IOException {
+            encode(source, candidate, crf);
         }
     }
 

@@ -72,6 +72,8 @@ For candidate proof, use real temporary files and deterministic hooks during ver
 
 For versioned publication receipts, check the exact model, gate results, expected and measured frames, and effective row recipe after a qualified native conversion. Reopen current and archived state and compare the anonymous export with the same outcome projection. Cover missing and unrecognized receipts, malformed proof for a recognized version, independent output availability, and abrupt cuts before and after the link. A prepared result that has not been recovered must not increase published proof coverage. Keep the existing source and candidate read-count assertions and verify that displaying the stored result requires no media work.
 
+For upgrades, use the public beta to save a partially completed batch, then restore and resume on the candidate. Verify the approved recipe, stable identities, original digests and occupied destination. Reopen history and compare the anonymized report. A historical publication retains its measured result and the coverage actually recorded, while a later replacement changes its current availability. The dated replay records the released package and the portable regression fixture. [Upgrade compatibility evidence](evidence/lot-b-upgrade-compatibility-2026-12-17.md)
+
 ## Short physical pilot before RC
 
 Use the most recently qualified exact **Installable beta** artifacts, not the experimental CPU/AMF kit. The dated acceptance-readiness record identifies the current verified artifact; later PRs must supply their own identities. This pilot verifies product behavior before investing hours in long batches and does not replace full RC qualification.
