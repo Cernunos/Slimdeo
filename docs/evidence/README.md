@@ -26,6 +26,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot B — publication receipts](lot-b-publication-receipts-2026-12-16.md) — full-file proof coverage in live results, saved batches and anonymous reports.
 - [Lot B — installer UI gate](lot-b-installer-ui-gate-2026-12-16.md) — same-EXE language checks, wrong-language refusal and diagnostics for failed delivery.
 - [Lot B — required merge checks](lot-b-required-merge-checks-2026-12-16.md) — prerequisite failure detection, ruleset baseline and enforcement readback.
+- [Lot B — recovery coverage](lot-b-recovery-coverage-2026-12-16.md) — active branch protection, interrupted publication, and queue recovery on one and two volumes.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

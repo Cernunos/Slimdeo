@@ -5,9 +5,11 @@ package cernunos.slimdeo.application.batch;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -414,6 +416,50 @@ class DurableAv1BatchTest {
         for (var entry : plan.entries()) {
             assertEquals("original bytes", Files.readString(entry.source()));
             assertFalse(Files.exists(entry.destination().orElseThrow()));
+        }
+    }
+
+    @Test
+    void resumesTheBatchAfterAnInterruptedCandidateFlushWithoutReplacingAnOccupiedDestination() throws Exception {
+        var fixture = new Fixture();
+        var plan = fixture.threeVideos();
+        var firstRun = fixture.controller(Cut.INTERRUPT_FLUSH);
+        var updates = new ArrayList<Update>();
+        try {
+            firstRun.start(plan, 97, updates::add);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertEquals(List.of(State.INTERRUPTED, State.NOT_RUN, State.NOT_RUN), updates.stream()
+                .map(Update::state).filter(state -> state != State.RUNNING).toList());
+        assertFalse(Files.exists(fixture.output));
+        assertTrue(Files.readString(firstRun.executionCheckpointPath()).contains("\"status\": \"CANCELLED\""));
+        var restarted = fixture.controller(Cut.NONE);
+        var interrupted = restarted.restore().orElseThrow();
+        assertEquals(State.INTERRUPTED, interrupted.updates().getFirst().state());
+        assertTrue(interrupted.resumable());
+        assertEquals(0, interrupted.outcome().overall().quality().proofComplete());
+
+        Path occupied = plan.entries().get(1).destination().orElseThrow();
+        Files.writeString(occupied, "unrelated destination", StandardOpenOption.CREATE_NEW);
+        restarted.resume(interrupted.id(), update -> { });
+
+        var completed = restarted.restore().orElseThrow();
+        assertEquals(interrupted.id(), completed.id());
+        assertEquals(interrupted.rowIds(), completed.rowIds());
+        assertEquals(interrupted.executionOrder(), completed.executionOrder());
+        assertEquals(plan, completed.plan());
+        assertEquals(List.of(State.PUBLISHED, State.CONFLICT, State.PUBLISHED),
+                completed.updates().stream().map(Update::state).toList());
+        assertEquals(2, completed.outcome().overall().quality().proofComplete());
+        assertEquals(97, completed.updates().getFirst().result().orElseThrow().targetVmaf());
+        assertEquals(3, fixture.encoder.encodes);
+        assertFalse(completed.resumable());
+        assertEquals("unrelated destination", Files.readString(occupied));
+        for (var entry : plan.entries()) {
+            assertEquals("original bytes", Files.readString(entry.source()));
         }
     }
 
@@ -1015,7 +1061,7 @@ class DurableAv1BatchTest {
         assertEquals(0, fixture.encoder.encodes);
     }
 
-    private enum Cut { NONE, BEFORE_LINK, AFTER_LINK, REPLACE_BEFORE_LINK }
+    private enum Cut { NONE, BEFORE_LINK, AFTER_LINK, REPLACE_BEFORE_LINK, INTERRUPT_FLUSH }
 
     private static final class StopProcess extends Error {
         @java.io.Serial
@@ -1190,6 +1236,11 @@ class DurableAv1BatchTest {
 
         @Override
         public void publish(CandidateFingerprint expected) throws IOException, InterruptedException {
+            if (cut == Cut.INTERRUPT_FLUSH) {
+                // Simulate cancellation while the candidate's file channel is being forced, before the link.
+                Thread.currentThread().interrupt();
+                throw new ClosedByInterruptException();
+            }
             if (cut == Cut.BEFORE_LINK) {
                 throw new StopProcess();
             }
