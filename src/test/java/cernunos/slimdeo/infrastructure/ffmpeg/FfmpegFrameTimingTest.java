@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.FrameSpan;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.MatroskaDefaultDuration;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.PreviousFrame;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -70,6 +71,29 @@ class FfmpegFrameTimingTest {
         var shortFrame = span("0", "0.001");
 
         assertFalse(new PreviousFrame(shortFrame, shortFrame).joins(shortFrame, TOLERANCE));
+    }
+
+    @Test
+    void acceptsThePixelDefaultDurationOnlyWhenTheNextTimestampProvesTheSourceInterval() throws Exception {
+        var nominal = Optional.of(MatroskaDefaultDuration.fromAverageFrameRate("21917/368", TOLERANCE));
+        var source = span("40.429411111111", "0.017144444444");
+        var nextSource = span("40.446555555555", "0.016666666667");
+        var candidate = span("40.429", "0.016");
+        var next = Optional.of(span("40.447", "0.016"));
+        var previous = Optional.of(new PreviousFrame(candidate, source));
+
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true));
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true, nominal));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("40.448", "0.016")), nextSource,
+                previous, TOLERANCE, true, nominal));
+        assertFalse(new PreviousFrame(candidate, source).joins(candidate, TOLERANCE, nominal));
+
+        var unexpected = new PreviousFrame(span("40.429", "0.015"), source);
+        assertFalse(unexpected.joins(next.orElseThrow(), TOLERANCE, nominal));
+        var outsideDefault = new PreviousFrame(span("40.429", "0.016"), span(source.start().toString(), "0.019"));
+        assertFalse(outsideDefault.joins(next.orElseThrow(), TOLERANCE, nominal));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("40.447", "0.014")), nextSource,
+                previous, TOLERANCE, false, nominal));
     }
 
     private static FrameSpan span(String start, String duration) {

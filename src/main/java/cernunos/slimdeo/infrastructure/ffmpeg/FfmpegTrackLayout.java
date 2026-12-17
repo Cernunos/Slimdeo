@@ -22,7 +22,7 @@ import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 final class FfmpegTrackLayout {
     static final String PICTURE_FIELDS = "width,height,pix_fmt,sample_aspect_ratio,"
             + "color_range,color_space,color_transfer,color_primaries,chroma_location";
-    private static final String STREAM_FIELDS = "stream=index,id,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,field_order,"
+    private static final String STREAM_FIELDS = "stream=index,id,codec_type,codec_name,codec_tag_string,time_base,r_frame_rate,avg_frame_rate,field_order,"
             + "start_pts,duration_ts,nb_frames,profile,sample_rate,channels,channel_layout,bits_per_raw_sample,extradata_hash,"
             + PICTURE_FIELDS
             + ":stream_disposition:stream_tags:stream_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS

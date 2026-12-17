@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.BatchStoreException.Reason;
@@ -121,14 +122,15 @@ class LocalBatchStoreTest {
         assertEquals(legacy.rows().getFirst(), BatchStateCodec.decodeRow(overlay, batch.id(), 0, rowId));
     }
 
-    @Test
-    void persistsTheVersionedPublicationReceiptInSnapshotsAndRowOverlays() throws IOException {
+    @ParameterizedTest
+    @CsvSource({"svt-av1-420-lp4-v1, 8", "svt-av1-420-lp2-encoded-presentation-v2-pixel, 6"})
+    void persistsTheVersionedPublicationReceiptInSnapshotsAndRowOverlays(String recipeId, int preset) throws IOException {
         var pending = batch();
         var result = new Av1ConversionResult(pending.plan().entries().getFirst().destination().orElseThrow(),
                 pending.targetVmaf(), 38, Optional.of(new BigDecimal("98.51")), 5000, 3400, Optional.empty(), false,
                 Optional.empty(), Optional.of("aac"), List.of(),
                 Optional.of(new ChromaReport(80, BigDecimal.valueOf(33), BigDecimal.valueOf(37), BigDecimal.valueOf(20))),
-                Optional.of(receipt()));
+                Optional.of(receipt(recipeId, preset)));
         var row = new StoredRow(Phase.PREPARED, Optional.of(result), Optional.of(SOURCE_HASH), Optional.of(OUTPUT_HASH),
                 Optional.empty());
         var batch = pending.withRows(List.of(row, pending.rows().getLast()));
@@ -177,11 +179,15 @@ class LocalBatchStoreTest {
     }
 
     private static PublicationReceipt receipt() {
+        return receipt("svt-av1-420-lp4-v1", 8);
+    }
+
+    private static PublicationReceipt receipt(String recipeId, int preset) {
         return new PublicationReceipt("vmaf", "vmaf_v0.6.1", Coverage.FULL_FILE, 80, 80,
                 Map.of(MediaCheck.READABILITY, CheckResult.PASSED, MediaCheck.DIMENSIONS, CheckResult.PASSED,
                         MediaCheck.TIMELINE, CheckResult.PASSED, MediaCheck.COLOR, CheckResult.PASSED,
                         MediaCheck.TRACKS, CheckResult.PASSED),
-                new PublicationReceipt.Recipe(AudioMode.COPY, false, Optional.of("svt-av1-420-lp4-v1"), OptionalInt.of(8)));
+                new PublicationReceipt.Recipe(AudioMode.COPY, false, Optional.of(recipeId), OptionalInt.of(preset)));
     }
 
     @ParameterizedTest

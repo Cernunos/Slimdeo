@@ -34,6 +34,7 @@ final class FfmpegAudio {
     private static final Map<String, Integer> LAYOUTS = Map.of("mono", 1, "stereo", 2, "3.0", 3, "quad", 4,
             "5.0", 5, "5.1", 6, "6.1", 7, "7.1", 8);
     private static final String PEAK_KEY = "lavfi.astats.Overall.Peak_level=";
+    private static final List<String> COPY_OPTIONS = List.of("-c:a", "copy");
 
     private FfmpegAudio() {
     }
@@ -41,17 +42,20 @@ final class FfmpegAudio {
     static List<String> encodingArguments(Path source, Path directory, AudioMode requested, Duration timeout)
             throws IOException, InterruptedException {
         if (requested == AudioMode.COPY) {
-            return List.of("-c:a", "copy");
+            return COPY_OPTIONS;
         }
         Optional<Row> track = firstTrack(source, directory, timeout);
         if (track.isEmpty() || resolvedMode(requested, track.orElseThrow()) == AudioMode.COPY) {
-            return List.of("-c:a", "copy");
+            return COPY_OPTIONS;
         }
         Row audio = track.orElseThrow();
         AudioMode mode = resolvedMode(requested, audio);
         requireTranscodable(audio, mode);
         Signal signal = inspect(source, directory, audio, isAac(audio), timeout);
         if (signal == null) {
+            if (requested == AudioMode.AUTO && mayCopyIrregularAac(FfmpegTrackLayout.read(source, directory, false))) {
+                return COPY_OPTIONS;
+            }
             throw new UnsupportedSourceException(Reason.INVALID_AUDIO_TIMELINE,
                     "The audio start, end or sample sequence is inconsistent.");
         }
@@ -74,8 +78,8 @@ final class FfmpegAudio {
         return isAac(source) ? AudioMode.FLAC : AudioMode.COPY;
     }
 
-    static AudioMode resolveForSource(AudioMode requested, boolean qualifiedPixelCamera) {
-        return requested == AudioMode.AUTO && qualifiedPixelCamera ? AudioMode.COPY : requested;
+    static AudioMode resolveForSource(AudioMode requested, boolean packetClock) {
+        return requested == AudioMode.AUTO && packetClock ? AudioMode.COPY : requested;
     }
 
     static Optional<MediaCheck> failedVerification(Path source, Path candidate, Path directory,
@@ -87,24 +91,38 @@ final class FfmpegAudio {
         }
         Row audio = original.audio().orElseThrow();
         Row output = converted.audio().orElseThrow();
-        boolean pixelCamera = original.camera().requiresPixelTimingProof();
-        var mode = resolvedMode(resolveForSource(requested, pixelCamera), audio);
+        boolean packetClock = original.camera().requiresPixelTimingProof()
+                || (requested == AudioMode.AUTO && isAac(output) && mayCopyIrregularAac(original)
+                    && inspect(source, directory, audio, true, timeout) == null);
+        var mode = resolvedMode(resolveForSource(requested, packetClock), audio);
         if (mode != AudioMode.COPY) {
             return compareTranscoded(source, candidate, directory, audio, output, mode,
                     sourceVideoOrigin, candidateVideoOrigin, timeout) ? Optional.empty() : Optional.of(MediaCheck.TRACKS);
         }
-        var proof = copyProof(original, audio, pixelCamera);
+        var proof = copyProof(original, audio, packetClock);
         return FfmpegCopiedAudio.matches(source, candidate, directory, audio, output,
                 sourceVideoOrigin, candidateVideoOrigin, proof, timeout) ? Optional.empty()
                 : Optional.of(proof == Proof.STANDARD ? MediaCheck.TRACKS : MediaCheck.AUDIO_COPY);
     }
 
-    private static Proof copyProof(Tracks tracks, Row audio, boolean pixelCamera) {
+    private static boolean mayCopyIrregularAac(Tracks tracks) {
+        // The rotated MP4 presentation is independently verified. Preserve its irregular AAC clock
+        // in automatic mode only, and independently prove both original packets and decoded samples.
+        var video = tracks.video();
+        return tracks.mp4() && tracks.camera().tracks().isEmpty() && tracks.subtitle().isEmpty()
+                && "h264".equals(video.field("codec_name")) && "avc1".equals(video.field("codec_tag_string"))
+                && "yuv420p".equals(video.field("pix_fmt")) && QuickTimeDisplay.hasDisplayData(video)
+                && tracks.audio().filter(FfmpegCopiedAudio::isStereoAac)
+                        .filter(audio -> List.of("24000", "48000").contains(audio.field("sample_rate"))
+                                && ("1/" + audio.field("sample_rate")).equals(audio.field("time_base"))).isPresent();
+    }
+
+    private static Proof copyProof(Tracks tracks, Row audio, boolean packetClock) {
         if (!FfmpegCopiedAudio.isStereoAac(audio)) {
             return Proof.STANDARD;
         }
-        if (pixelCamera) {
-            return Proof.PIXEL_CAMERA;
+        if (packetClock) {
+            return Proof.AAC_PACKET_CLOCK;
         }
         return tracks.mp4() || tracks.matroska() ? Proof.AAC_MP4_OR_MATROSKA : Proof.STANDARD;
     }

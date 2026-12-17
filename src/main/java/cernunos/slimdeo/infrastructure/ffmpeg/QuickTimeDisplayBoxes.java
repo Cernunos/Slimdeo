@@ -20,6 +20,7 @@ final class QuickTimeDisplayBoxes {
     private static final int MAX_BOXES = 4096;
     private static final int VISUAL_SAMPLE_FIELDS = 78;
     private static final Mp4ColorSignal FULL_RANGE_BT709 = new Mp4ColorSignal(1, 1, 1, true);
+    private static final List<Integer> IDENTITY_MATRIX = List.of(1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30);
 
     private QuickTimeDisplayBoxes() { }
 
@@ -43,19 +44,29 @@ final class QuickTimeDisplayBoxes {
 
     static void verifyRotatedMp4(Path source, QuickTimeDisplay display, String sampleEntry, boolean requireBt709Color)
             throws IOException, InterruptedException {
+        verifyMp4(source, display.matrix(), display.rasterWidth(), display.rasterHeight(), sampleEntry, requireBt709Color);
+    }
+
+    static void verifyLandscapeMp4(Path source, int width, int height, String sampleEntry)
+            throws IOException, InterruptedException {
+        verifyMp4(source, IDENTITY_MATRIX, width, height, sampleEntry, false);
+    }
+
+    private static void verifyMp4(Path source, List<Integer> matrix, int width, int height, String sampleEntry,
+                                  boolean requireBt709Color) throws IOException, InterruptedException {
         boolean matchesColor;
         try (var file = new RandomAccessFile(source.toFile(), "r")) {
             var movie = required(boxes(file, 0, file.length()), "moov");
             var video = videoTrack(file, movie);
             var sample = visualSample(file, video, sampleEntry);
             if (sample.payloadLength() < VISUAL_SAMPLE_FIELDS) {
-                throw invalid("The rotated MP4 video sample description is truncated.");
+                throw invalid("The MP4 video sample description is truncated.");
             }
             var extensions = boxes(file, sample.payload() + VISUAL_SAMPLE_FIELDS, sample.end());
             if (!ofType(video, "tapt").isEmpty() || !ofType(extensions, "clap").isEmpty()) {
-                throw invalid("The rotated MP4 requires an uncropped video sample description and track.");
+                throw invalid("The MP4 requires an uncropped video sample description and track.");
             }
-            verifyTrackMatrix(file, required(video, "tkhd"), display);
+            verifyTrackMatrix(file, required(video, "tkhd"), matrix, width, height);
             verifyMovieMatrix(file, required(children(file, movie), "mvhd"));
             matchesColor = !requireBt709Color || readNclx(file, extensions).filter(FULL_RANGE_BT709::equals).isPresent();
         } catch (UnsupportedSourceException | IsoMediaBoxes.InvalidBox | EOFException failure) {
@@ -99,26 +110,24 @@ final class QuickTimeDisplayBoxes {
         };
     }
 
-    private static void verifyTrackMatrix(RandomAccessFile file, Box header, QuickTimeDisplay display) throws IOException {
+    private static void verifyTrackMatrix(RandomAccessFile file, Box header, List<Integer> matrix, int width, int height)
+            throws IOException {
         int matrixOffset = matrixOffset(file, header, 40, 52);
-        for (int index = 0; index < display.matrix().size(); index++) {
-            if (readInt(file, header, matrixOffset + index * 4) != display.matrix().get(index)) {
-                throw invalid("The rotated MP4 track matrix differs from the qualified rotation.");
+        for (int index = 0; index < matrix.size(); index++) {
+            if (readInt(file, header, matrixOffset + index * 4) != matrix.get(index)) {
+                throw invalid("The MP4 track matrix differs from the qualified presentation.");
             }
         }
-        int width = readInt(file, header, matrixOffset + 36);
-        int height = readInt(file, header, matrixOffset + 40);
-        if (width != display.rasterWidth() << 16 || height != display.rasterHeight() << 16) {
-            throw invalid("The rotated MP4 track dimensions disagree with the decoded raster.");
+        if (readInt(file, header, matrixOffset + 36) != width << 16 || readInt(file, header, matrixOffset + 40) != height << 16) {
+            throw invalid("The MP4 track dimensions disagree with the decoded raster.");
         }
     }
 
     private static void verifyMovieMatrix(RandomAccessFile file, Box header) throws IOException {
         int matrixOffset = matrixOffset(file, header, 36, 48);
-        var identity = List.of(1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30);
-        for (int index = 0; index < identity.size(); index++) {
-            if (readInt(file, header, matrixOffset + index * 4) != identity.get(index)) {
-                throw invalid("The rotated MP4 requires an identity movie matrix in addition to its track rotation.");
+        for (int index = 0; index < IDENTITY_MATRIX.size(); index++) {
+            if (readInt(file, header, matrixOffset + index * 4) != IDENTITY_MATRIX.get(index)) {
+                throw invalid("The MP4 requires an identity movie matrix.");
             }
         }
     }

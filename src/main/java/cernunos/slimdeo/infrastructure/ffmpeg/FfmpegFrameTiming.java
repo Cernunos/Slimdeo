@@ -196,11 +196,44 @@ final class FfmpegFrameTiming {
 
     record PreviousFrame(FrameSpan candidate, FrameSpan source) {
         boolean joins(FrameSpan next, BigDecimal tolerance) {
+            return joins(next, tolerance, Optional.empty());
+        }
+
+        boolean joins(FrameSpan next, BigDecimal tolerance, Optional<MatroskaDefaultDuration> defaultDuration) {
             // BlockDuration and two independently rounded timestamps can disagree by one tick.
             // Also compare adjacent timestamps with the original presentation interval.
             BigDecimal interval = next.start().subtract(candidate.start());
-            return interval.signum() > 0 && close(next.start(), candidate.end(), tolerance)
-                    && close(interval, source.duration(), tolerance);
+            return interval.signum() > 0 && close(interval, source.duration(), tolerance)
+                    && (close(next.start(), candidate.end(), tolerance)
+                        || defaultDuration.filter(value -> value.explains(candidate.duration(), source.duration())).isPresent());
+        }
+    }
+
+    record MatroskaDefaultDuration(BigDecimal lower, BigDecimal upper, BigDecimal clock) {
+        static Optional<MatroskaDefaultDuration> forPixel(Tracks source, Row converted, BigDecimal clock) {
+            if (clock.compareTo(BigDecimal.ONE.movePointLeft(3)) != 0 || !source.camera().requiresPixelTimingProof()
+                    || !TimedMetadataProfile.hasLimitedSrgbPixelColor(source.video().fields())) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(fromAverageFrameRate(converted.field("avg_frame_rate"), clock));
+            } catch (IOException unavailableDuration) {
+                return Optional.empty();
+            }
+        }
+
+        static MatroskaDefaultDuration fromAverageFrameRate(String rate, BigDecimal clock) throws IOException {
+            BigDecimal period = BigDecimal.ONE.divide(ratio(rate, "Matroska average frame rate"), MathContext.DECIMAL128);
+            return new MatroskaDefaultDuration(period.divide(clock, 0, RoundingMode.FLOOR),
+                    period.divide(clock, 0, RoundingMode.CEILING), clock);
+        }
+
+        boolean explains(BigDecimal observed, BigDecimal source) {
+            // FFmpeg omits BlockDuration for either adjacent rounded default tick value.
+            // FFprobe then reports the lower tick value even with a corroborated, later next PTS.
+            BigDecimal roundedTicks = source.divide(clock, 0, RoundingMode.HALF_UP);
+            return observed.compareTo(lower.multiply(clock)) == 0
+                    && (roundedTicks.compareTo(lower) == 0 || roundedTicks.compareTo(upper) == 0);
         }
     }
 
@@ -211,9 +244,16 @@ final class FfmpegFrameTiming {
 
     static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
                                        BigDecimal tolerance, boolean endVerifiedByNextFrame) {
+        return matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame, Optional.empty());
+    }
+
+    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
+                                       BigDecimal tolerance, boolean endVerifiedByNextFrame,
+                                       Optional<MatroskaDefaultDuration> defaultDuration) {
+        // A following PTS can prove a Pixel interior end. The terminal block still proves its own end.
         return actual.filter(span -> (endVerifiedByNextFrame ? close(span.start(), expected.start(), tolerance)
                     : span.matches(expected, tolerance))
-                && previous.map(frame -> frame.joins(span, tolerance)).orElse(true)).isPresent();
+                && previous.map(frame -> frame.joins(span, tolerance, defaultDuration)).orElse(true)).isPresent();
     }
 
     record Legacy(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {

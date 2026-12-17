@@ -60,7 +60,7 @@ final class FfmpegBoundedH264Analysis {
             throw new AnalysisBudgetExceededException("The MP4 probe could not determine the video or audio profile in its budget.");
         }
         return ("yuv420p".equals(pixels) || "yuvj420p".equals(pixels))
-                && tracks.audio().filter(audio -> !FfmpegCopiedAudio.isStereoAac(audio)).isEmpty();
+                && tracks.audio().filter(audio -> !FfmpegCopiedAudio.isStereoAacForAnalysis(audio)).isEmpty();
     }
 
     private static boolean incompleteAac(Row audio) {

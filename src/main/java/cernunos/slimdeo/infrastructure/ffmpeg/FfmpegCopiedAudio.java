@@ -20,10 +20,10 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
 final class FfmpegCopiedAudio {
     private static final String PACKET_FIELDS = "packet=pts,duration,data_hash,flags"
             + ":packet_side_data=side_data_type,skip_samples,discard_padding,skip_reason,discard_reason";
-    private static final Set<String> AAC_COPY_SAMPLE_RATES = Set.of("32000", "44100", "48000");
+    private static final Set<String> AAC_ANALYSIS_SAMPLE_RATES = Set.of("32000", "44100", "48000");
 
     enum Proof {
-        STANDARD, AAC_MP4_OR_MATROSKA, PIXEL_CAMERA
+        STANDARD, AAC_MP4_OR_MATROSKA, AAC_PACKET_CLOCK
     }
 
     private enum PacketEvidence {
@@ -48,10 +48,10 @@ final class FfmpegCopiedAudio {
         BigDecimal candidateTimeBase = timeBase(converted);
         BigDecimal tolerance = tolerance(originalTimeBase, candidateTimeBase);
         var clocks = new Clocks(originalTimeBase, candidateTimeBase, sourceVideoOrigin, candidateVideoOrigin, tolerance);
-        if (proof == Proof.PIXEL_CAMERA) {
+        if (proof == Proof.AAC_PACKET_CLOCK) {
             return isStereoAac(original) && isStereoAac(converted)
                     && original.field("extradata_hash").matches("SHA256:[0-9a-f]{64}")
-                    && matchesPixelPackets(originalReport, convertedReport, clocks)
+                    && matchesPacketClock(originalReport, convertedReport, clocks)
                     && AacDecodedProof.matches(source, candidate, directory, sourceVideoOrigin, candidateVideoOrigin,
                             originalTimeBase, candidateTimeBase, tolerance, Math.toIntExact(original.number("sample_rate")),
                             timeout, AacDecodedProof.SourceDuration.PACKET_BOUNDARIES);
@@ -127,7 +127,7 @@ final class FfmpegCopiedAudio {
         return before == null && after == null;
     }
 
-    private static boolean matchesPixelPackets(Path originalReport, Path convertedReport, Clocks clocks)
+    private static boolean matchesPacketClock(Path originalReport, Path convertedReport, Clocks clocks)
             throws IOException, InterruptedException {
         try (var originals = new ProbeRows(originalReport, "packet");
              var conversions = new ProbeRows(convertedReport, "packet")) {
@@ -139,8 +139,8 @@ final class FfmpegCopiedAudio {
             boolean first = true;
             while (before != null && after != null) {
                 Row next = originals.next();
-                if (!samePacket(before, after, clocks) || !coversPixelPacket(before, next, clocks.sourceBase())
-                        || !validPixelCandidateDuration(after, first && next != null)) {
+                if (!samePacket(before, after, clocks) || !coversSourceInterval(before, next, clocks.sourceBase())
+                        || !validCandidateDuration(after, first && next != null)) {
                     return false;
                 }
                 before = next;
@@ -151,11 +151,11 @@ final class FfmpegCopiedAudio {
         }
     }
 
-    private static boolean validPixelCandidateDuration(Row packet, boolean mayBeMissing) throws IOException {
+    private static boolean validCandidateDuration(Row packet, boolean mayBeMissing) throws IOException {
         return (mayBeMissing && durationMissing(packet)) || packet.number("duration") > 0;
     }
 
-    private static boolean coversPixelPacket(Row frame, Row next, BigDecimal base) throws IOException {
+    private static boolean coversSourceInterval(Row frame, Row next, BigDecimal base) throws IOException {
         var duration = time(positiveDuration(frame), base);
         if (next == null) {
             return true;
@@ -217,9 +217,17 @@ final class FfmpegCopiedAudio {
     }
 
     static boolean isStereoAac(Row audio) {
+        return hasStereoAacLayout(audio) && (AAC_ANALYSIS_SAMPLE_RATES.contains(audio.field("sample_rate"))
+                || "24000".equals(audio.field("sample_rate")));
+    }
+
+    static boolean isStereoAacForAnalysis(Row audio) {
+        return hasStereoAacLayout(audio) && AAC_ANALYSIS_SAMPLE_RATES.contains(audio.field("sample_rate"));
+    }
+
+    private static boolean hasStereoAacLayout(Row audio) {
         return "aac".equals(audio.field("codec_name")) && "LC".equals(audio.field("profile"))
-                && "2".equals(audio.field("channels")) && "stereo".equals(audio.field("channel_layout"))
-                && AAC_COPY_SAMPLE_RATES.contains(audio.field("sample_rate"));
+                && "2".equals(audio.field("channels")) && "stereo".equals(audio.field("channel_layout"));
     }
 
     private record Clocks(BigDecimal sourceBase, BigDecimal candidateBase, BigDecimal sourceVideoOrigin,

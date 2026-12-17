@@ -328,6 +328,7 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         BigDecimal candidateClock = timeBase(converted);
         BigDecimal tolerance = tolerance(sourceClock, candidateClock);
         boolean implicitLimitedRange = FfmpegPictureChecks.usesImplicitLimitedRange(source);
+        var pixelDefaultDuration = FfmpegFrameTiming.MatroskaDefaultDuration.forPixel(source, converted, candidateClock);
         try (var originals = new ProbeRows(originalReport, "frame"); var conversions = new ProbeRows(convertedReport, "frame")) {
             Row after = conversions.next();
             if (after == null) {
@@ -352,10 +353,9 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 }
                 var expected = FfmpegFrameTiming.expectedSpan(planned, sourceClock);
                 var actual = FfmpegFrameTiming.candidateSpan(after, candidateOrigin, candidateClock);
-                // Pixel presentation intervals end at the next PTS. The block duration and the
-                // neighboring PTS may round independently. The final block still proves its own end.
                 boolean endVerifiedByNextFrame = source.camera().requiresPixelTimingProof() && planned.pts() != terminalPts;
-                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame)) {
+                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame,
+                        pixelDefaultDuration)) {
                     return new FrameMismatch(MediaCheck.TIMELINE);
                 }
                 previous = Optional.of(new FfmpegFrameTiming.PreviousFrame(actual.orElseThrow(), expected));

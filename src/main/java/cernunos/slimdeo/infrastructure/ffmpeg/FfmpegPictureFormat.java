@@ -32,7 +32,8 @@ public record FfmpegPictureFormat(String pixels, String range, String chromaLoca
     static Source readSource(Path source, Path directory, Duration timeout) throws IOException, InterruptedException {
         String metadata = MediaCommands.run(directory, List.of(
                 "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-select_streams", "V:0", "-show_entries", "stream=codec_name,pix_fmt,color_range,chroma_location,width,height,time_base:format=format_name"
+                "-select_streams", "V:0", "-show_entries", "stream=codec_name,codec_tag_string,profile,time_base,"
+                        + FfmpegTrackLayout.PICTURE_FIELDS + ":format=format_name"
                         + ":stream_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS,
                 "-of", "xml", "-i", source.toAbsolutePath().toString()), timeout);
         try (var rows = new ProbeRows(metadata, "stream", "format")) {
@@ -55,8 +56,8 @@ public record FfmpegPictureFormat(String pixels, String range, String chromaLoca
     record Source(FfmpegPictureFormat picture, String container, Row video) {
         boolean canCarryPixelTimedVideo() {
             String codec = video.field("codec_name");
-            return container.contains("mp4") && "pc".equals(picture.declaredRange())
-                    && ("hevc".equals(codec) || "h264".equals(codec));
+            return container.contains("mp4") && (TimedMetadataProfile.hasLimitedSrgbPixelColor(video.fields())
+                    || ("pc".equals(picture.declaredRange()) && ("hevc".equals(codec) || "h264".equals(codec))));
         }
 
         boolean usesDemuxerClock() {

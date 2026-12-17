@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class Mp4PortraitIntegrationTest {
     private static final Duration TOOL_TIMEOUT = Duration.ofSeconds(30);
     private static final BigDecimal MAX_DIFFERENCE = new BigDecimal("0.001");
+    private static final String BT709 = "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
     @TempDir
     Path directory;
 
@@ -69,6 +70,46 @@ class Mp4PortraitIntegrationTest {
         var convertedAudioEnd = audioEnd(destination);
         assertWithinTolerance(expectedAudioEnd, convertedAudioEnd);
         assertTrue(convertedAudioEnd.compareTo(videoEnd) > 0);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = AudioMode.class, names = {"AUTO", "COPY"})
+    void publishesAnAudioFirstPortraitWithOffset24KilohertzStereo(AudioMode audioMode) throws Exception {
+        Path source = portraitWithOffsetAac();
+        byte[] sourceDigest = sha256(source);
+        var original = FfmpegTrackLayout.read(source, directory, false);
+        var audio = original.audio().orElseThrow();
+        assertEquals("24000", audio.field("sample_rate"));
+        assertEquals("0", audio.field("index"));
+        assertEquals("108", audio.field("start_pts"));
+        assertEquals("High", original.video().field("profile"));
+
+        Path destination = directory.resolve("portrait-24k-av1.mkv");
+        var converter = BoundedH264AnalysisIntegrationTest.converter();
+        var analysis = converter.analyze(source, Files.size(source), 97, audioMode, converter.validateTools());
+        assertTrue(analysis.reachesSampleTarget(), analysis::toString);
+        var result = converter.convert(source, destination, 97, audioMode, ignored -> { });
+
+        assertTrue(result.published(), result::toString);
+        assertEquals(48, result.publicationReceipt().orElseThrow().measuredFrames());
+        assertTrue(result.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) >= 0);
+        assertTrue(Files.size(destination) < Files.size(source));
+        var converted = FfmpegTrackLayout.read(destination, directory, true);
+        assertEquals("24000", converted.audio().orElseThrow().field("sample_rate"));
+        assertEquals(Optional.of(audioMode == AudioMode.COPY ? "aac" : "flac"), result.outputAudioCodec());
+        assertWithinTolerance(audioLead(original), audioLead(converted));
+        assertEquals(audioPcm(source, audioMode), audioPcm(destination, audioMode));
+        assertPresentation(source, destination, true);
+        assertTimeline(source, destination, 48);
+        assertArrayEquals(sourceDigest, sha256(source));
+    }
+
+    private static BigDecimal audioLead(FfmpegTrackLayout.Tracks tracks) throws IOException {
+        return start(tracks.audio().orElseThrow()).subtract(start(tracks.video()));
+    }
+
+    private static BigDecimal start(ProbeRows.Row track) throws IOException {
+        return FfmpegTimestamps.time(track.number("start_pts"), FfmpegTimestamps.timeBase(track));
     }
 
     private Path assertAnalyzesAndPublishes(Path source, AudioMode audioMode, int expectedFrames, boolean quarterTurn) throws Exception {
@@ -157,8 +198,33 @@ class Mp4PortraitIntegrationTest {
     }
 
     private Path portrait(Presentation presentation, int rotation, int extraHeaderTicks) throws Exception {
-        return portrait(presentation, rotation, extraHeaderTicks,
-                "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
+        return portrait(presentation, rotation, extraHeaderTicks, BT709);
+    }
+
+    private Path portraitWithOffsetAac() throws Exception {
+        Path raster = directory.resolve("raster-with-offset.mp4");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
+                "-f", "lavfi", "-i", "aevalsrc=0.25*sin(2*PI*440*t)|0.1*sin(2*PI*700*t):s=24000:d=1.621333333",
+                "-map", "1:a:0", "-map", "0:v:0", "-vf", Presentation.MANY_GAPS.schedule + "," + BT709,
+                "-c:v", "libx264", "-preset", "veryfast", "-qp", "1", "-profile:v", "high", "-threads:v", "2",
+                "-bf", "0", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "96k",
+                "-af", "asetpts=PTS+1132", "-movie_timescale", "24000", "-video_track_timescale", "90000",
+                raster.toString()), TOOL_TIMEOUT);
+        Path source = directory.resolve("portrait-offset.mp4");
+        MediaCommands.run(directory, List.of("ffmpeg", "-v", "error", "-nostdin", "-n",
+                "-display_rotation:v:0", "-90", "-i", raster.toString(), "-map", "0", "-c", "copy",
+                "-movie_timescale", "24000", "-video_track_timescale", "90000", source.toString()), TOOL_TIMEOUT);
+        try (var file = new RandomAccessFile(source.toFile(), "rw")) {
+            var movie = box(file, 0, file.length(), "moov");
+            var audio = box(file, movie.payload(), movie.end(), "trak");
+            var video = box(file, audio.end(), movie.end(), "trak");
+            var neutralEdit = box(file, video.payload(), video.end(), "edts");
+            // Keep the 108-sample audio offset in its own edit list while storing all video samples unedited.
+            file.seek(neutralEdit.offset() + Integer.BYTES);
+            file.writeInt(type("free"));
+        }
+        return source;
     }
 
     private Path portrait(Presentation presentation, int rotation, int extraHeaderTicks, String signaling) throws Exception {
