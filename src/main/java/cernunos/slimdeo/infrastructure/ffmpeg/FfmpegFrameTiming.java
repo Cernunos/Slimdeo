@@ -210,9 +210,8 @@ final class FfmpegFrameTiming {
     }
 
     record MatroskaDefaultDuration(BigDecimal lower, BigDecimal upper, BigDecimal clock) {
-        static Optional<MatroskaDefaultDuration> forPixel(Tracks source, Row converted, BigDecimal clock) {
-            if (clock.compareTo(BigDecimal.ONE.movePointLeft(3)) != 0 || !source.camera().requiresPixelTimingProof()
-                    || !TimedMetadataProfile.hasLimitedSrgbPixelColor(source.video().fields())) {
+        static Optional<MatroskaDefaultDuration> read(Row converted, BigDecimal clock) {
+            if (clock.compareTo(BigDecimal.ONE.movePointLeft(3)) != 0) {
                 return Optional.empty();
             }
             try {
@@ -237,23 +236,33 @@ final class FfmpegFrameTiming {
         }
     }
 
-    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
-                                       BigDecimal tolerance) {
-        return matchesCandidateSpan(actual, expected, previous, tolerance, false);
+    record PresentationDuration(boolean pixelTiming, Optional<MatroskaDefaultDuration> nominal) {
+        static PresentationDuration forSource(Tracks source, Row converted, BigDecimal clock,
+                                              Optional<QuickTimeDisplay> display, QuickTimeVideoTimeline timeline) {
+            boolean pixelTiming = source.camera().requiresPixelTimingProof();
+            boolean qualifiedPixelDefault = pixelTiming && TimedMetadataProfile.hasLimitedSrgbPixelColor(source.video().fields());
+            boolean rotatedH264 = timeline.timescale() == QuickTimeVideoTables.PORTRAIT_MP4_CLOCK
+                    && display.filter(QuickTimeDisplay::rotatedMp4).isPresent()
+                    && "h264".equals(source.video().field("codec_name")) && "avc1".equals(source.video().field("codec_tag_string"));
+            return new PresentationDuration(pixelTiming,
+                    qualifiedPixelDefault || rotatedH264 ? MatroskaDefaultDuration.read(converted, clock) : Optional.empty());
+        }
+
+        boolean matches(FrameSpan candidate, FrameSpan source, BigDecimal tolerance, boolean interior) {
+            if (candidate.matches(source, tolerance)) {
+                return true;
+            }
+            // The following, independently verified timestamp proves an interior interval.
+            // The final sample always has to prove its own end.
+            return interior && close(candidate.start(), source.start(), tolerance)
+                    && (pixelTiming || nominal.filter(value -> value.explains(candidate.duration(), source.duration())).isPresent());
+        }
     }
 
     static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
-                                       BigDecimal tolerance, boolean endVerifiedByNextFrame) {
-        return matchesCandidateSpan(actual, expected, previous, tolerance, endVerifiedByNextFrame, Optional.empty());
-    }
-
-    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
-                                       BigDecimal tolerance, boolean endVerifiedByNextFrame,
-                                       Optional<MatroskaDefaultDuration> defaultDuration) {
-        // A following PTS can prove a Pixel interior end. The terminal block still proves its own end.
-        return actual.filter(span -> (endVerifiedByNextFrame ? close(span.start(), expected.start(), tolerance)
-                    : span.matches(expected, tolerance))
-                && previous.map(frame -> frame.joins(span, tolerance, defaultDuration)).orElse(true)).isPresent();
+                                       BigDecimal tolerance, boolean interior, PresentationDuration presentation) {
+        return actual.filter(span -> presentation.matches(span, expected, tolerance, interior)
+                && previous.map(frame -> frame.joins(span, tolerance, presentation.nominal())).orElse(true)).isPresent();
     }
 
     record Legacy(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {

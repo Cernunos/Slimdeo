@@ -23,6 +23,7 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.IsoMediaBoxes.type;
 record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock, Optional<Edit> edit,
                             long[] durations, long[] offsets, Optional<Composition> composition,
                             Optional<QuickTimeFractionalCadence.Phase> fractionalPhase) {
+    static final long PORTRAIT_MP4_CLOCK = 90_000;
     private static final int MAX_BOXES = 4096;
     private static final int MAX_SAMPLES = 100_000;
     private static final long MAX_MOVIE_BYTES = 16L * 1024 * 1024;
@@ -41,7 +42,25 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         }
     }
 
-    private enum Timing { CONSTANT, VARIABLE, FRACTIONAL }
+    private enum Timing {
+        CONSTANT, ONE_TICK_VARIATION, VARIABLE, FRACTIONAL;
+
+        boolean requiresSampleProof(Profile profile) {
+            return switch (this) {
+                case CONSTANT -> profile.pixel();
+                case ONE_TICK_VARIATION -> profile.pixel() || profile == Profile.ROTATED_MP4;
+                case VARIABLE, FRACTIONAL -> true;
+            };
+        }
+
+        boolean supportsClock(Profile profile, long timescale) {
+            return switch (this) {
+                case FRACTIONAL -> timescale == QuickTimeFractionalCadence.CLOCK;
+                case ONE_TICK_VARIATION -> profile != Profile.ROTATED_MP4 || timescale == PORTRAIT_MP4_CLOCK;
+                default -> true;
+            };
+        }
+    }
 
     private record MediaClock(long timescale, long duration) { }
 
@@ -80,14 +99,14 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
         }
         var decoding = required(samples, "stts");
         var timing = timing(file, decoding);
-        if (timing == Timing.CONSTANT && !profile.pixel()) {
+        if (!timing.requiresSampleProof(profile)) {
             return Optional.empty();
         }
         if (profile.pixel()) {
             requireUneditedPresentation(track, samples);
         }
         var clock = clock(file, required(media, "mdhd"));
-        if (timing == Timing.FRACTIONAL && clock.timescale() != QuickTimeFractionalCadence.CLOCK) {
+        if (!timing.supportsClock(profile, clock.timescale())) {
             return Optional.empty();
         }
         int count = sampleCount(file, required(samples, "stsz"));
@@ -137,8 +156,10 @@ record QuickTimeVideoTables(long mediaClock, long mediaDuration, long movieClock
                 longIntervals += samples;
             }
         }
-        return minimum == QuickTimeFractionalCadence.SHORT_INTERVAL && longIntervals >= 2
-                ? Timing.FRACTIONAL : Timing.CONSTANT;
+        if (minimum == QuickTimeFractionalCadence.SHORT_INTERVAL && longIntervals >= 2) {
+            return Timing.FRACTIONAL;
+        }
+        return minimum == maximum ? Timing.CONSTANT : Timing.ONE_TICK_VARIATION;
     }
 
     private static List<Box> videoTrack(RandomAccessFile file, List<Box> movie)

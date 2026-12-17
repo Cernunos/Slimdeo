@@ -23,6 +23,7 @@ from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from struct import pack_into, unpack_from
+from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -620,18 +621,19 @@ def limited_srgb_fixture(full_range_fixture, portrait):
     return data
 
 
-def exercise_pixel_limited_srgb(desktop, launcher, work, portrait):
+def exercise_pixel_limited_srgb(desktop, launcher, work, portrait, target):
     label = "portrait" if portrait else "landscape"
+    test_name = f"pixel-limited-srgb-{label}-{target}"
     original = work / "pixel-single-mett-slow-motion.mp4"
-    source = work / f"pixel-limited-srgb-{label}.mp4"
+    source = work / f"{test_name}.mp4"
     source.write_bytes(limited_srgb_fixture(original.read_bytes(), portrait))
-    state = work / f"pixel-limited-srgb-{label}-state"
-    output = work / f"pixel-limited-srgb-{label}-AV1.mkv"
+    state = work / f"{test_name}-state"
+    output = work / f"{test_name}-AV1.mkv"
     width, height = (72, 96) if portrait else (96, 72)
     expected_video = dict(width=width, height=height, pix_fmt="yuv420p", color_range="tv",
                           color_space="bt709", color_primaries="bt709", color_transfer="iec61966-2-1")
-    receipt = convert(desktop, launcher, state, source, output, work / f"pixel-limited-srgb-{label}.txt",
-                      previous=False, expected_video=expected_video, require_passage_scores=False, target=97)
+    receipt = convert(desktop, launcher, state, source, output, work / f"{test_name}.txt",
+                      previous=False, expected_video=expected_video, require_passage_scores=False, target=target)
     verify_camera_data(desktop.media_executable(launcher, "ffmpeg"),
                        desktop.media_executable(launcher, "ffprobe"), source, output, packet_hashes=True)
     generation = uuid.UUID(read_receipt(state / "batch.properties")["batch.generation"])
@@ -640,7 +642,7 @@ def exercise_pixel_limited_srgb(desktop, launcher, work, portrait):
     check(row[proof + "coverage"] == "FULL_FILE" and row[proof + "expectedFrames"] == row[proof + "measuredFrames"] == "30",
           "The installed app did not retain the complete Pixel publication proof")
     return (f"The installed app published the limited sRGB single-mett {label} fixture at VMAF {receipt['vmaf']} "
-            "with preserved color, camera data and full-frame proof.")
+            f"(target {target}) with preserved color, camera data and full-frame proof under a colored host environment.")
 
 
 def verify_camera_timecode(ffmpeg, ffprobe, source, output):
@@ -922,8 +924,11 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append("The installed FFmpeg returned the complete native-rate F32LE stereo signal on stdout.")
     lines.extend(exercise_publication_refusals(desktop, launcher, work, work / "refusals-state"))
     lines.append(exercise_h264_camera_clock(desktop, launcher, work))
-    lines.append(exercise_pixel_slow_motion(desktop, launcher, work))
-    lines.extend(exercise_pixel_limited_srgb(desktop, launcher, work, portrait) for portrait in (False, True))
+    with patch.dict(os.environ, {"AV_LOG_FORCE_COLOR": "1"}):
+        os.environ.pop("AV_LOG_FORCE_NOCOLOR", None)
+        lines.append(exercise_pixel_slow_motion(desktop, launcher, work))
+        lines.extend(exercise_pixel_limited_srgb(desktop, launcher, work, portrait, target)
+                     for target in (95, 97) for portrait in (False, True))
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)

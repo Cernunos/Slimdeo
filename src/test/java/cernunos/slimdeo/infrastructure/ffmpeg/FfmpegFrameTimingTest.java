@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.FrameSpan;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.MatroskaDefaultDuration;
+import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.PresentationDuration;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.PreviousFrame;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FfmpegFrameTimingTest {
     private static final BigDecimal TOLERANCE = new BigDecimal("0.001");
+    private static final PresentationDuration ORDINARY = new PresentationDuration(false, Optional.empty());
+    private static final PresentationDuration PIXEL = new PresentationDuration(true, Optional.empty());
 
     @Test
     void acceptsIndependentStartDurationAndEndQuantization() {
@@ -58,12 +61,12 @@ class FfmpegFrameTimingTest {
         var nextSource = span("0.632144444445", "0.033333333333");
         var previous = Optional.of(new PreviousFrame(candidate, source));
 
-        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE, true));
-        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE));
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE, true, PIXEL));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(), TOLERANCE, true, ORDINARY));
         assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.632", "0.033")),
-                nextSource, previous, TOLERANCE, true));
+                nextSource, previous, TOLERANCE, true, PIXEL));
         assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.633", "0.033")),
-                nextSource, previous, TOLERANCE, true));
+                nextSource, previous, TOLERANCE, true, PIXEL));
     }
 
     @Test
@@ -81,11 +84,12 @@ class FfmpegFrameTimingTest {
         var candidate = span("40.429", "0.016");
         var next = Optional.of(span("40.447", "0.016"));
         var previous = Optional.of(new PreviousFrame(candidate, source));
+        var pixelNominal = new PresentationDuration(true, nominal);
 
-        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true));
-        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true, nominal));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true, PIXEL));
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(next, nextSource, previous, TOLERANCE, true, pixelNominal));
         assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("40.448", "0.016")), nextSource,
-                previous, TOLERANCE, true, nominal));
+                previous, TOLERANCE, true, pixelNominal));
         assertFalse(new PreviousFrame(candidate, source).joins(candidate, TOLERANCE, nominal));
 
         var unexpected = new PreviousFrame(span("40.429", "0.015"), source);
@@ -93,7 +97,28 @@ class FfmpegFrameTimingTest {
         var outsideDefault = new PreviousFrame(span("40.429", "0.016"), span(source.start().toString(), "0.019"));
         assertFalse(outsideDefault.joins(next.orElseThrow(), TOLERANCE, nominal));
         assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("40.447", "0.014")), nextSource,
-                previous, TOLERANCE, false, nominal));
+                previous, TOLERANCE, false, pixelNominal));
+    }
+
+    @Test
+    void acceptsOnlyAnInteriorPortraitDefaultProvenByTheNextTimestamp() throws Exception {
+        var nominal = Optional.of(MatroskaDefaultDuration.fromAverageFrameRate("3996/67", TOLERANCE));
+        var portrait = new PresentationDuration(false, nominal);
+        var source = span("0.050300000000", "0.016766666667");
+        var candidate = span("0.050", "0.016");
+        var nextSource = span("0.067066666667", "0.016766666667");
+        var previous = Optional.of(new PreviousFrame(candidate, source));
+
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(),
+                TOLERANCE, true, portrait));
+        assertTrue(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.067", "0.016")), nextSource, previous,
+                TOLERANCE, true, portrait));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.068", "0.016")), nextSource, previous,
+                TOLERANCE, true, portrait));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(span("0.050", "0.015")), source,
+                Optional.empty(), TOLERANCE, true, portrait));
+        assertFalse(FfmpegFrameTiming.matchesCandidateSpan(Optional.of(candidate), source, Optional.empty(),
+                TOLERANCE, false, portrait));
     }
 
     private static FrameSpan span(String start, String duration) {
