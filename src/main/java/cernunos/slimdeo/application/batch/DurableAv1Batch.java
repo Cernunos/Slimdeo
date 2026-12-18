@@ -325,6 +325,14 @@ public final class DurableAv1Batch {
         }
     }
 
+    /** Exports the output statuses already visible to the user without reading media again. */
+    public void exportDiagnosticReport(Snapshot displayed, Path destination) throws IOException, InterruptedException {
+        try (var locked = store.open()) {
+            var stored = report(locked, displayed.id());
+            locked.exportDiagnosticReport(destination, BatchDiagnosticReport.captureDisplayed(stored, displayed));
+        }
+    }
+
     public AttemptHistory.Snapshot observedSettings() throws IOException {
         AttemptHistory.Journal journal;
         try (var locked = store.open()) {

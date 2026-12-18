@@ -7,9 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +20,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.State;
+import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ChromaReport;
 import cernunos.slimdeo.application.conversion.PublicationReceipt;
@@ -26,6 +31,7 @@ import cernunos.slimdeo.application.inspection.ColorTransferConflict;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
 import cernunos.slimdeo.application.inspection.VideoInfo;
+import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.domain.batch.BatchPlan;
 import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
@@ -38,6 +44,7 @@ import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BatchDiagnosticReportTest {
@@ -172,6 +179,67 @@ class BatchDiagnosticReportTest {
         assertFalse(after.fields().toString().contains(row.sourceSha256().orElseThrow()));
         assertFalse(after.fields().toString().contains(row.outputSha256().orElseThrow()));
         assertEquals("original data to preserve", Files.readString(source));
+    }
+
+    @Test
+    void exportsTheDisplayedBatchWithItsRecordedProofsEvenWhenMediaAreOffline() throws Exception {
+        var entries = new ArrayList<Entry>();
+        var states = new ArrayList<StoredRow>();
+        var updates = new ArrayList<Update>();
+        for (int index = 0; index < 46; index++) {
+            var entry = entry("offline-source-" + index + ".mp4", "offline-output-" + index + ".mkv");
+            entries.add(entry);
+            if (index < 20) {
+                var result = publication(entry, "95.04");
+                states.add(published(result));
+                updates.add(new Update(index, State.PUBLISHED, Optional.empty(), Optional.of(result), Optional.empty(),
+                        OptionalDouble.empty(), OptionalInt.empty(), Optional.of(PublishedOutputStatus.MATCHES)));
+            } else {
+                states.add(StoredRow.in(Phase.REJECTED));
+                updates.add(new Update(index, State.REJECTED, Optional.empty(), Optional.empty(), Optional.empty()));
+            }
+        }
+        var batch = new StoredBatch(UUID.randomUUID(), 95, new BatchPlan(entries), states);
+        var displayed = new Snapshot(batch.id(), batch.plan(), 95, updates, false);
+
+        var exported = BatchDiagnosticReport.captureDisplayed(batch, displayed);
+
+        assertEquals("DISPLAYED_SNAPSHOT", exported.fields().get("output_status_basis"));
+        assertEquals(46, rows(exported).size());
+        assertEquals(BatchOutcomeJson.describe(displayed.outcome()), exported.fields().get("outcome"));
+        assertEquals("MATCHES", object(rows(exported).getFirst()).get("output_status"));
+        assertEquals("UNAVAILABLE", object(object(rows(exported).getFirst()).get("source")).get("metadata_status"));
+        assertFalse(exported.fields().toString().contains("offline-source"));
+    }
+
+    @Test
+    void doesNotCarryAnOutputStatusToADifferentPublicationOrBatch() throws Exception {
+        var entry = entry("source.mp4", "output.mkv");
+        var previous = publication(entry, "95.04");
+        var batch = new StoredBatch(UUID.randomUUID(), 95, new BatchPlan(List.of(entry)),
+                List.of(published(publication(entry, "96.05"))));
+        var proved = new Update(0, State.PUBLISHED, Optional.empty(), Optional.of(previous), Optional.empty(),
+                OptionalDouble.empty(), OptionalInt.empty(), Optional.of(PublishedOutputStatus.MATCHES));
+        var displayed = new Snapshot(batch.id(), batch.plan(), 95, List.of(proved), false);
+        var unrelated = new Snapshot(UUID.randomUUID(), batch.plan(), 95, List.of(proved), false);
+
+        var exported = BatchDiagnosticReport.captureDisplayed(batch, displayed);
+
+        var row = object(rows(exported).getFirst());
+        assertFalse(row.containsKey("output_status"));
+        assertEquals(new BigDecimal("96.05"), object(row.get("result")).get("vmaf"));
+        assertEquals(BatchStoreException.Reason.CHANGED, assertThrows(BatchStoreException.class,
+                () -> BatchDiagnosticReport.captureDisplayed(batch, unrelated)).reason());
+    }
+
+    private static StoredRow published(Av1ConversionResult result) {
+        return new StoredRow(Phase.PUBLISHED, Optional.of(result), Optional.of("a".repeat(64)),
+                Optional.of("b".repeat(64)), Optional.empty());
+    }
+
+    private static Av1ConversionResult publication(Entry entry, String score) {
+        return new Av1ConversionResult(entry.destination().orElseThrow(), 95, 30, Optional.of(new BigDecimal(score)),
+                300, 100, Optional.empty(), false, Optional.empty(), Optional.empty());
     }
 
     private static PublicationReceipt receipt() {

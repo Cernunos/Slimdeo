@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import cernunos.slimdeo.application.batch.BatchReportActions.Row;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
@@ -44,7 +45,22 @@ public final class BatchDiagnosticReport {
 
     static BatchDiagnosticReport capture(StoredBatch batch, BatchReportActions actions, VideoInspector inspector)
             throws InterruptedException {
-        var snapshot = BatchSnapshotProjection.from(batch, false, actions);
+        return capture(batch, BatchSnapshotProjection.from(batch, false, actions),
+                row -> inspectLegacy(row, actions, inspector), false);
+    }
+
+    static BatchDiagnosticReport captureDisplayed(StoredBatch batch, Snapshot displayed)
+            throws BatchStoreException, InterruptedException {
+        return capture(batch, BatchSnapshotProjection.fromDisplayed(batch, displayed), row -> Optional.empty(), true);
+    }
+
+    @FunctionalInterface
+    private interface LegacyMetadata {
+        Optional<MediaDiagnostic> inspect(Row row) throws InterruptedException;
+    }
+
+    private static BatchDiagnosticReport capture(StoredBatch batch, Snapshot snapshot, LegacyMetadata legacy,
+                                                 boolean reuseDisplayedProof) throws InterruptedException {
         var outputs = new HashMap<Integer, PublishedOutputStatus>();
         snapshot.updates().forEach(update -> update.outputStatus().ifPresent(status -> outputs.put(update.index(), status)));
         var rows = new ArrayList<Map<String, Object>>(batch.rows().size());
@@ -54,12 +70,15 @@ public final class BatchDiagnosticReport {
                 throw new InterruptedException("Batch diagnostic export interrupted");
             }
             var row = BatchReportActions.rowAt(batch, index);
-            rows.add(describeRow(batch, index, row, actions, inspector, Optional.ofNullable(outputs.get(index))));
+            rows.add(describeRow(batch, index, row, legacy, Optional.ofNullable(outputs.get(index))));
             totals.merge(row.state().phase().name(), 1L, Long::sum);
         }
         var report = new LinkedHashMap<String, Object>();
         report.put("format", "slimdeo-batch-diagnostic");
         report.put("schema_version", 1);
+        if (reuseDisplayedProof) {
+            report.put("output_status_basis", "DISPLAYED_SNAPSHOT");
+        }
         report.put("application", application());
         report.put("row_count", rows.size());
         report.put("state_counts", immutable(totals));
@@ -81,8 +100,8 @@ public final class BatchDiagnosticReport {
         return immutable(values);
     }
 
-    private static Map<String, Object> describeRow(StoredBatch batch, int index, Row row, BatchReportActions actions,
-                                                   VideoInspector inspector, Optional<PublishedOutputStatus> outputStatus) throws InterruptedException {
+    private static Map<String, Object> describeRow(StoredBatch batch, int index, Row row, LegacyMetadata legacy,
+                                                   Optional<PublishedOutputStatus> outputStatus) throws InterruptedException {
         var stored = row.state();
         var recipe = batch.recipeFor(index);
         var fields = new LinkedHashMap<String, Object>();
@@ -95,7 +114,7 @@ public final class BatchDiagnosticReport {
         settings.put("audio_mode", recipe.audioMode().name());
         settings.put("lut_applied", recipe.videoTreatment().lut().isPresent());
         fields.put("settings", immutable(settings));
-        fields.put("source", source(row, actions, inspector));
+        fields.put("source", source(row, legacy));
         stored.result().ifPresent(result -> fields.put("result", result(result)));
         return immutable(fields);
     }
@@ -129,11 +148,11 @@ public final class BatchDiagnosticReport {
         return "UNKNOWN_PUBLICATION_REASON";
     }
 
-    private static Map<String, Object> source(Row row, BatchReportActions actions, VideoInspector inspector)
+    private static Map<String, Object> source(Row row, LegacyMetadata legacy)
             throws InterruptedException {
         var fields = new LinkedHashMap<String, Object>();
         var captured = row.state().mediaDiagnostic();
-        var inspected = captured.isPresent() ? captured : inspectLegacy(row, actions, inspector);
+        var inspected = captured.isPresent() ? captured : legacy.inspect(row);
         fields.put("metadata_status", captured.isPresent() ? "CAPTURED_AT_PROCESSING"
                 : inspected.isPresent() ? "VERIFIED_REINSPECTION" : "UNAVAILABLE");
         row.entry().sourceIdentity().map(FileIdentity::sizeBytes).ifPresent(size -> fields.put("planned_size_bytes", size));

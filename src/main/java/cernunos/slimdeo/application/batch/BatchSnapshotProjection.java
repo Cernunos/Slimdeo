@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -33,11 +34,33 @@ final class BatchSnapshotProjection {
 
     static Snapshot from(StoredBatch batch, boolean active, BatchReportActions actions, Consumer<RunPreparation> observations)
             throws InterruptedException {
+        return project(batch, active, (index, row) -> Optional.of(actions.inspectRecoveryOutput(row, observations)));
+    }
+
+    static Snapshot fromDisplayed(StoredBatch batch, Snapshot displayed) throws BatchStoreException, InterruptedException {
+        if (!batch.id().equals(displayed.id()) || !batch.plan().equals(displayed.plan())
+                || !batch.rowIds().equals(displayed.rowIds())) {
+            throw new BatchStoreException(BatchStoreException.Reason.CHANGED);
+        }
+        var updates = new HashMap<Integer, Update>();
+        displayed.updates().forEach(update -> updates.put(update.index(), update));
+        return project(batch, false, (index, row) -> Optional.ofNullable(updates.get(index))
+                .filter(update -> update.state() == State.PUBLISHED && update.result().equals(row.state().result()))
+                .flatMap(Update::outputStatus));
+    }
+
+    @FunctionalInterface
+    private interface OutputObservation {
+        Optional<PublishedOutputStatus> observe(int index, BatchReportActions.Row row) throws InterruptedException;
+    }
+
+    private static Snapshot project(StoredBatch batch, boolean active, OutputObservation observed)
+            throws InterruptedException {
         var updates = new ArrayList<Update>();
         var rows = batch.rows();
         for (int index = 0; index < rows.size(); index++) {
             if (rows.get(index).phase() != Phase.BLOCKED) {
-                updates.add(update(index, BatchReportActions.rowAt(batch, index), actions, observations));
+                updates.add(update(index, BatchReportActions.rowAt(batch, index), observed));
             }
         }
         var outcome = BatchOutcome.from(batch.plan(), batch.defaultRecipe(),
@@ -46,15 +69,14 @@ final class BatchSnapshotProjection {
                 batch.audioMode(), batch.videoTreatment(), batch.rowIds(), batch.retryOf(), batch.executionOrder(), outcome);
     }
 
-    private static Update update(int index, BatchReportActions.Row row, BatchReportActions actions,
-                                 Consumer<RunPreparation> observations)
+    private static Update update(int index, BatchReportActions.Row row, OutputObservation observed)
             throws InterruptedException {
         var stored = row.state();
         Path destination = row.entry().destination().orElseThrow();
         Optional<IOException> error = stored.phase() == Phase.PREPARED
                 ? Optional.of(new ConversionPreflightException(ConversionPreflightException.Reason.DESTINATION_UNAVAILABLE))
                 : stored.issue().map(code -> restoredError(code, destination, stored));
-        var outputStatus = stored.phase() == Phase.PUBLISHED ? Optional.of(actions.inspectRecoveryOutput(row, observations))
+        var outputStatus = stored.phase() == Phase.PUBLISHED ? observed.observe(index, row)
                 : Optional.<PublishedOutputStatus>empty();
         return new Update(index, state(stored.phase()), Optional.empty(), stored.result().filter(ignored -> stored.phase() != Phase.PREPARED),
                 error, OptionalDouble.empty(), OptionalInt.empty(), outputStatus);

@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import javafx.collections.FXCollections;
 import javafx.event.ActionEvent;
@@ -25,6 +27,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
+import cernunos.slimdeo.application.batch.BatchStoreException;
+import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
 
 final class BatchDialogs {
@@ -51,16 +55,43 @@ final class BatchDialogs {
         void write(Path destination) throws IOException, InterruptedException;
     }
 
+    @FunctionalInterface
+    interface ReportWriter {
+        void write(Snapshot snapshot, Path destination) throws IOException, InterruptedException;
+    }
+
     Optional<Callable<String>> chooseJournalExport(ExportWriter writer) {
         var format = new FileChooser.ExtensionFilter(messages.text("batch.journal.csv"), "*.csv");
         return chooseExport("batch.journal.exportTitle", "slimdeo-attempts.csv", format, writer,
                 path -> messages.format("batch.journal.exported", path.getFileName()));
     }
 
-    Optional<Callable<String>> chooseBatchReportExport(ExportWriter writer) {
+    Optional<Callable<String>> chooseBatchReportExport(Snapshot displayed, UUID expectedId, ReportWriter writer) {
+        if (displayed == null || !expectedId.equals(displayed.id())) {
+            return Optional.empty();
+        }
         var format = new FileChooser.ExtensionFilter(messages.text("batch.report.json"), "*.json");
-        return chooseExport("batch.report.export", "slimdeo-rapport-lot.json", format, writer,
-                path -> messages.text("batch.report.exported"));
+        return chooseExport("batch.report.export", "slimdeo-rapport-lot.json", format, path -> writer.write(displayed, path),
+                path -> messages.format("batch.report.exported", path.getFileName()));
+    }
+
+    String reportExportError(Throwable failure) {
+        if (failure instanceof BatchStoreException error && error.reason() == BatchStoreException.Reason.WRITE_FAILED) {
+            return messages.text("batch.report.writeFailed");
+        }
+        return messages.queueError(failure);
+    }
+
+    void showExportFailure(boolean report, Throwable failure, Consumer<String> status, Consumer<String> error) {
+        if (report) {
+            status.accept("");
+            error.accept(reportExportError(failure));
+        } else if (failure instanceof BatchStoreException journalFailure
+                && journalFailure.reason() == BatchStoreException.Reason.NO_ATTEMPTS) {
+            status.accept(messages.queueError(failure));
+        } else {
+            error.accept(messages.queueError(failure));
+        }
     }
 
     private Optional<Callable<String>> chooseExport(String title, String fileName, FileChooser.ExtensionFilter format,
