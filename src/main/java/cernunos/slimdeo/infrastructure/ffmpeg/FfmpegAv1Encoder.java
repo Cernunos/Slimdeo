@@ -24,7 +24,6 @@ import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 
 /** Encodes Matroska candidates and checks settings on short excerpts. */
 public final class FfmpegAv1Encoder implements Av1Encoder {
-    private static final int SVT_PRESET = 8;
     private static final int AOM_CPU_USED = 6;
     private static final int UHD_AOM_CPU_USED = 8;
     private static final String AOM_ENCODER = "libaom-av1";
@@ -78,6 +77,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 : FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
         var presentation = FfmpegSourcePresentation.inspect(source, workDirectory, sourcePicture, treatment);
+        var svt = FfmpegSvtRecipe.forSource(sourcePicture, presentation.pixelAacPacketClock());
         var display = presentation.display();
         boolean preserveQuickTimeClock = presentation.timeline().isPresent();
         Optional<FfmpegLut> lut = FfmpegLut.prepare(treatment, workDirectory);
@@ -96,7 +96,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             }
             var referenceFormat = lut.isPresent() ? format.rendered() : format.normalized();
             return new PreparedReferences(directory, List.copyOf(references), sourceMillis, sampleMillis, referenceFormat,
-                    preserveQuickTimeClock, budget);
+                    svt, preserveQuickTimeClock, budget);
         } catch (IOException | InterruptedException | RuntimeException failure) {
             try {
                 directory.close();
@@ -109,7 +109,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
 
     @Override
     public OptionalInt preset() {
-        return OptionalInt.of(SVT_PRESET);
+        return OptionalInt.of(FfmpegSvtRecipe.STANDARD.preset());
     }
 
     @Override
@@ -135,24 +135,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             String id = format.isUhd422() ? "libaom-av1-422-uhd-v1" : "libaom-av1-422-v1";
             return new Recipe(OptionalInt.of(aomSpeed(format)), Optional.of(id));
         }
-        var video = sourcePicture.video();
-        boolean hasQuickTimeDisplay = QuickTimeDisplay.hasDisplayData(video);
-        String id = "svt-av1-420-lp" + format.encodingParallelism()
-                + (sourcePicture.usesDemuxerClock() ? "-demux-clock" : "")
-                + (hasQuickTimeDisplay ? "-encoded-presentation-v1" : "-v1");
-        if (sourcePicture.canCarryPixelTimedVideo()
-                && FfmpegTrackLayout.read(source, workDirectory, false).camera().hasZeroDurationPixelSamples()) {
-            return new Recipe(preset(), Optional.of(id + "-pixel"),
-                    List.of(54, 48, 46, 42, 38, 32, 26, 20, 14));
-        }
-        if (hasQuickTimeDisplay && "1/600".equals(video.field("time_base"))) {
-            var display = QuickTimeDisplay.inspectSource(source, workDirectory, video, VideoTreatment.PRESERVE);
-            if (QuickTimeVideoTimeline.inspect(source, display.orElse(null))
-                    .filter(QuickTimeVideoTimeline::fractionalCadence).isPresent()) {
-                return new Recipe(preset(), Optional.of(id + "-fractional")).withAdditionalCrf(12);
-            }
-        }
-        return new Recipe(preset(), Optional.of(id));
+        return FfmpegSvtRecipe.read(source, workDirectory, sourcePicture);
     }
 
     static void requireAvailable(FfmpegPictureFormat format, Path directory) throws IOException, InterruptedException {
@@ -198,7 +181,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private record PreparedReferences(SampleDirectory directory, List<Path> references, long sourceMillis,
-                                      long sampleMillis, FfmpegPictureFormat format,
+                                      long sampleMillis, FfmpegPictureFormat format, FfmpegSvtRecipe svt,
                                       boolean preserveQuickTimeClock,
                                       Optional<BoundedSampleBudget> budget) implements PreparedSamples {
         @Override
@@ -210,7 +193,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 BigDecimal weightedScore = BigDecimal.ZERO;
                 BigDecimal encodedBytes = BigDecimal.ZERO;
                 for (Path reference : references) {
-                    encode(reference, candidate, crf, AudioMode.COPY, timeout(), format, Optional.empty(), false,
+                    encode(reference, candidate, crf, AudioMode.COPY, timeout(), format, svt, Optional.empty(), false,
                             preserveQuickTimeClock, null);
                     var report = VmafScorer.measureExcerpts(reference, candidate, attempt.path(), timeout(), format);
                     frameCount += report.frameCount();
@@ -285,21 +268,23 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var sourcePicture = FfmpegPictureFormat.readSource(source, workDirectory);
         var format = sourcePicture.picture();
         var presentation = FfmpegSourcePresentation.inspect(source, workDirectory, sourcePicture, treatment);
+        var svt = FfmpegSvtRecipe.forSource(sourcePicture, presentation.pixelAacPacketClock());
         var display = presentation.display();
         var resolvedAudio = FfmpegAudio.resolveForSource(audioMode, presentation.pixelAacPacketClock());
         if (display.isPresent() || presentation.timeline().isPresent()) {
             var terminal = presentation.terminal();
             FfmpegQuickTimePresentationMux.encode(source, candidate.toAbsolutePath(), resolvedAudio, ENCODE_TIMEOUT, terminal,
-                    intermediate -> encodePresentation(source, intermediate, crf, format, display, encodedFrames));
+                    intermediate -> encodePresentation(source, intermediate, crf, format, svt, display, encodedFrames));
             return;
         }
         var lut = FfmpegLut.prepare(treatment, workDirectory);
         Duration timeout = format.isUhd422() ? UHD_422_ENCODE_TIMEOUT : ENCODE_TIMEOUT;
-        encode(source, candidate, crf, resolvedAudio, timeout, format, lut, true, sourcePicture.usesDemuxerClock(), encodedFrames);
+        encode(source, candidate, crf, resolvedAudio, timeout, format, svt, lut, true, sourcePicture.usesDemuxerClock(),
+                encodedFrames);
     }
 
     private static void encodePresentation(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
-                                           Optional<QuickTimeDisplay> display, LongConsumer encodedFrames)
+                                           FfmpegSvtRecipe svt, Optional<QuickTimeDisplay> display, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         requireCrf(crf);
         var command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
@@ -311,7 +296,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         command.addAll(List.of("-i", source.toAbsolutePath().toString(),
                 "-map", "0:V:0", "-an", "-map_chapters", "-1", "-map_metadata", "-1", "-fps_mode", "passthrough",
                 "-enc_time_base:v", "demux"));
-        addEncodingOptions(command, format, crf);
+        addEncodingOptions(command, format, crf, svt);
         if (display.isPresent()) {
             addPresentationPictureOptions(command, format, display.orElseThrow());
         } else {
@@ -333,7 +318,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     private static void encode(Path source, Path candidate, int crf, AudioMode audioMode, Duration timeout,
-                               FfmpegPictureFormat format, Optional<FfmpegLut> lut, boolean includeSupplementaryTracks,
+                               FfmpegPictureFormat format, FfmpegSvtRecipe svt, Optional<FfmpegLut> lut,
+                               boolean includeSupplementaryTracks,
                                boolean usesDemuxerClock, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         requireCrf(crf);
@@ -354,7 +340,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
             if (usesDemuxerClock) {
                 command.addAll(List.of("-enc_time_base:v", "demux"));
             }
-            addEncodingOptions(command, format, crf);
+            addEncodingOptions(command, format, crf, svt);
             addPictureOptions(command, format, lut);
             command.addAll(FfmpegAudio.encodingArguments(source, output.getParent(), audioMode, timeout));
             List<Path> cameraFiles = includeSupplementaryTracks
@@ -395,7 +381,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
     }
 
-    private static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf) {
+    private static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf, FfmpegSvtRecipe svt) {
         if (format.isTenBit422()) {
             command.addAll(List.of("-c:v", AOM_ENCODER, "-profile:v", "2", "-cpu-used", Integer.toString(aomSpeed(format)),
                     "-b:v", "0", "-row-mt", "1", "-threads:v", Integer.toString(format.encodingParallelism())));
@@ -404,8 +390,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 command.addAll(List.of("-usage", "realtime", "-lag-in-frames", "0", "-tiles", "2x1"));
             }
         } else {
-            command.addAll(List.of("-c:v", "libsvtav1", "-preset", Integer.toString(SVT_PRESET),
-                    "-svtav1-params", "lp=" + format.encodingParallelism()));
+            command.addAll(List.of("-c:v", "libsvtav1", "-preset", Integer.toString(svt.preset()),
+                    "-svtav1-params", svt.parameters(format)));
         }
         command.addAll(List.of("-crf", Integer.toString(crf)));
     }

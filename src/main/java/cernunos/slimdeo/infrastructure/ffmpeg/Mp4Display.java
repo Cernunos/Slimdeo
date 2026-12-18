@@ -2,6 +2,8 @@
 
 package cernunos.slimdeo.infrastructure.ffmpeg;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,6 +23,15 @@ final class Mp4Display {
 
     private Mp4Display() { }
 
+    static void verifyLandscape(Path source, Row video) throws IOException, InterruptedException {
+        if (!"1:1".equals(video.field("sample_aspect_ratio"))) {
+            throw new UnsupportedSourceException(Reason.MP4_DISPLAY_PROFILE,
+                    "The single-track MP4 requires square pixels.");
+        }
+        QuickTimeDisplayBoxes.verifyLandscapeMp4(source, evenDimension(video.field("width")),
+                evenDimension(video.field("height")), video.field("codec_tag_string"));
+    }
+
     static QuickTimeDisplay inspect(Tracks tracks, VideoTreatment treatment) throws UnsupportedSourceException {
         Row video = tracks.video();
         var pixelProfile = tracks.camera().timedProfile().filter(TimedMetadataProfile::isPixel);
@@ -28,7 +39,7 @@ final class Mp4Display {
                 || tracks.audio().filter(Mp4Display::supportsAudio).isEmpty()) {
             throw new UnsupportedSourceException(Reason.MP4_DISPLAY_PROFILE,
                     "The rotated MP4 requires a qualified square-pixel video and metadata profile, "
-                            + "one AAC LC stereo track at 48 kHz, and original rendering.");
+                            + "one qualified AAC LC stereo track, and original rendering.");
         }
         int width = evenDimension(video.field("width"));
         int height = evenDimension(video.field("height"));
@@ -64,7 +75,7 @@ final class Mp4Display {
 
     private static boolean supportsAudio(Row audio) {
         return FfmpegCopiedAudio.isStereoAac(audio) && "mp4a".equals(audio.field("codec_tag_string"))
-                && "48000".equals(audio.field("sample_rate"));
+                && List.of("24000", "48000").contains(audio.field("sample_rate"));
     }
 
     private static int evenDimension(String field) throws UnsupportedSourceException {

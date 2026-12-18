@@ -196,24 +196,73 @@ final class FfmpegFrameTiming {
 
     record PreviousFrame(FrameSpan candidate, FrameSpan source) {
         boolean joins(FrameSpan next, BigDecimal tolerance) {
+            return joins(next, tolerance, Optional.empty());
+        }
+
+        boolean joins(FrameSpan next, BigDecimal tolerance, Optional<MatroskaDefaultDuration> defaultDuration) {
             // BlockDuration and two independently rounded timestamps can disagree by one tick.
             // Also compare adjacent timestamps with the original presentation interval.
             BigDecimal interval = next.start().subtract(candidate.start());
-            return interval.signum() > 0 && close(next.start(), candidate.end(), tolerance)
-                    && close(interval, source.duration(), tolerance);
+            return interval.signum() > 0 && close(interval, source.duration(), tolerance)
+                    && (close(next.start(), candidate.end(), tolerance)
+                        || defaultDuration.filter(value -> value.explains(candidate.duration(), source.duration())).isPresent());
+        }
+    }
+
+    record MatroskaDefaultDuration(BigDecimal lower, BigDecimal upper, BigDecimal clock) {
+        static Optional<MatroskaDefaultDuration> read(Row converted, BigDecimal clock) {
+            if (clock.compareTo(BigDecimal.ONE.movePointLeft(3)) != 0) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(fromAverageFrameRate(converted.field("avg_frame_rate"), clock));
+            } catch (IOException unavailableDuration) {
+                return Optional.empty();
+            }
+        }
+
+        static MatroskaDefaultDuration fromAverageFrameRate(String rate, BigDecimal clock) throws IOException {
+            BigDecimal period = BigDecimal.ONE.divide(ratio(rate, "Matroska average frame rate"), MathContext.DECIMAL128);
+            return new MatroskaDefaultDuration(period.divide(clock, 0, RoundingMode.FLOOR),
+                    period.divide(clock, 0, RoundingMode.CEILING), clock);
+        }
+
+        boolean explains(BigDecimal observed, BigDecimal source) {
+            // FFmpeg omits BlockDuration for either adjacent rounded default tick value.
+            // FFprobe then reports the lower tick value even with a corroborated, later next PTS.
+            BigDecimal roundedTicks = source.divide(clock, 0, RoundingMode.HALF_UP);
+            return observed.compareTo(lower.multiply(clock)) == 0
+                    && (roundedTicks.compareTo(lower) == 0 || roundedTicks.compareTo(upper) == 0);
+        }
+    }
+
+    record PresentationDuration(boolean pixelTiming, Optional<MatroskaDefaultDuration> nominal) {
+        static PresentationDuration forSource(Tracks source, Row converted, BigDecimal clock,
+                                              Optional<QuickTimeDisplay> display, QuickTimeVideoTimeline timeline) {
+            boolean pixelTiming = source.camera().requiresPixelTimingProof();
+            boolean qualifiedPixelDefault = pixelTiming && TimedMetadataProfile.hasLimitedSrgbPixelColor(source.video().fields());
+            boolean rotatedH264 = timeline.timescale() == QuickTimeVideoTables.PORTRAIT_MP4_CLOCK
+                    && display.filter(QuickTimeDisplay::rotatedMp4).isPresent()
+                    && "h264".equals(source.video().field("codec_name")) && "avc1".equals(source.video().field("codec_tag_string"));
+            return new PresentationDuration(pixelTiming,
+                    qualifiedPixelDefault || rotatedH264 ? MatroskaDefaultDuration.read(converted, clock) : Optional.empty());
+        }
+
+        boolean matches(FrameSpan candidate, FrameSpan source, BigDecimal tolerance, boolean interior) {
+            if (candidate.matches(source, tolerance)) {
+                return true;
+            }
+            // The following, independently verified timestamp proves an interior interval.
+            // The final sample always has to prove its own end.
+            return interior && close(candidate.start(), source.start(), tolerance)
+                    && (pixelTiming || nominal.filter(value -> value.explains(candidate.duration(), source.duration())).isPresent());
         }
     }
 
     static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
-                                       BigDecimal tolerance) {
-        return matchesCandidateSpan(actual, expected, previous, tolerance, false);
-    }
-
-    static boolean matchesCandidateSpan(Optional<FrameSpan> actual, FrameSpan expected, Optional<PreviousFrame> previous,
-                                       BigDecimal tolerance, boolean endVerifiedByNextFrame) {
-        return actual.filter(span -> (endVerifiedByNextFrame ? close(span.start(), expected.start(), tolerance)
-                    : span.matches(expected, tolerance))
-                && previous.map(frame -> frame.joins(span, tolerance)).orElse(true)).isPresent();
+                                       BigDecimal tolerance, boolean interior, PresentationDuration presentation) {
+        return actual.filter(span -> presentation.matches(span, expected, tolerance, interior)
+                && previous.map(frame -> frame.joins(span, tolerance, presentation.nominal())).orElse(true)).isPresent();
     }
 
     record Legacy(BigDecimal start, BigDecimal end, Optional<BigDecimal> fallbackFrameDuration) {

@@ -35,7 +35,8 @@ final class FfmpegMkvSize {
         return supportedContainer && "h264".equals(video.field("codec_name")) && "yuv420p".equals(video.field("pix_fmt"))
                 && "bt709".equals(video.field("color_transfer")) && "bt709".equals(video.field("color_space"))
                 && "bt709".equals(video.field("color_primaries"))
-                && audio.filter(track -> audioMode != AudioMode.COPY || !FfmpegCopiedAudio.isStereoAac(track)).isEmpty();
+                && audio.filter(track -> audioMode != AudioMode.COPY
+                        || !FfmpegCopiedAudio.isStereoAacForAnalysis(track)).isEmpty();
     }
 
     static MkvSizeEstimate estimate(Path source, Path directory, Optional<Row> copiedAudio, boolean mp4,

@@ -20,11 +20,11 @@ import cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVideoTables.Profile;
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_DURATION;
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_EDIT;
 import static cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason.QUICKTIME_VIDEO_TIMELINE_TIMESTAMPS;
+import static cernunos.slimdeo.infrastructure.ffmpeg.QuickTimeVideoTables.PORTRAIT_MP4_CLOCK;
 
 /** Video presentation times established from the original QuickTime sample tables. */
 record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, boolean fractionalCadence,
                               OptionalLong declaredStreamDuration) {
-    private static final long PORTRAIT_MP4_CLOCK = 90_000;
     private static final long PORTRAIT_MP4_TERMINAL_TRIM_TICKS = 2;
 
     QuickTimeVideoTimeline {
@@ -81,7 +81,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
         if (finalFrame.duration() == 0) {
             frames.set(frames.size() - 1, motionPhotoTerminal(tables, finalFrame, largestDecodeInterval, video.orElseThrow()));
         }
-        var presentation = presentationOrder(frames, largestDecodeInterval, tables, profile.pixel());
+        var presentation = presentationOrder(frames, largestDecodeInterval, tables, profile);
         var streamDuration = profile == Profile.QUICKTIME ? OptionalLong.empty() : OptionalLong.of(end);
         return presentation.map(intervals -> new QuickTimeVideoTimeline(tables.mediaClock(), 0, intervals,
                 tables.fractionalPhase().isPresent(), streamDuration));
@@ -156,7 +156,7 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
     }
 
     private static Optional<List<Frame>> presentationOrder(List<Frame> frames, long maxDecodeInterval,
-                                                            QuickTimeVideoTables tables, boolean preserveIntervals)
+                                                            QuickTimeVideoTables tables, Profile profile)
             throws IOException, InterruptedException {
         var intervals = new ArrayList<Frame>(frames.size());
         long start = frames.getFirst().pts();
@@ -176,7 +176,10 @@ record QuickTimeVideoTimeline(long timescale, long origin, List<Frame> frames, b
             QuickTimeFractionalCadence.requirePresentation(tables.fractionalPhase().orElseThrow(), intervals);
             return Optional.of(intervals);
         }
-        return preserveIntervals || maximum - minimum > 1 ? Optional.of(intervals) : Optional.empty();
+        // One-tick intervals can accumulate drift against the nominal frame rate on a portrait MP4's 90 kHz clock.
+        // Retain its independently verified sample times for full encode and comparison.
+        long constantCadenceVariation = profile == Profile.ROTATED_MP4 && tables.mediaClock() == PORTRAIT_MP4_CLOCK ? 0 : 1;
+        return profile.pixel() || maximum - minimum > constantCadenceVariation ? Optional.of(intervals) : Optional.empty();
     }
 
     private static void verifyInterval(long interval, long maxDecodeInterval) throws IOException {

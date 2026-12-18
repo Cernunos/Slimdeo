@@ -124,10 +124,13 @@ final class MediaCommands {
         }
         long deadline = System.nanoTime() + timeout.toNanos();
         try (var workspaceCommand = WorkspaceMediaCommand.open(workingDirectory)) {
-            Process process = new ProcessBuilder(absoluteCommand(command))
+            var builder = new ProcessBuilder(absoluteCommand(command))
                     .directory(workingDirectory.toFile())
-                    .redirectErrorStream(mergeErrorStream)
-                    .start();
+                    .redirectErrorStream(mergeErrorStream);
+            // Some native diagnostics are machine-readable, even when the caller uses a colored terminal.
+            builder.environment().remove("AV_LOG_FORCE_COLOR");
+            builder.environment().put("AV_LOG_FORCE_NOCOLOR", "1");
+            Process process = builder.start();
             try {
                 workspaceCommand.started(process);
                 NativeEncoderCommand.reportStarted(command);

@@ -97,6 +97,46 @@ class PixelSlowMotionIntegrationTest {
         assertArrayEquals(outputDigest, sha256(destination));
     }
 
+    @ParameterizedTest(name = "limited-range sRGB, rotated: {0}")
+    @ValueSource(booleans = {false, true})
+    void publishesTheCoherentLimitedSrgbSignalWithAudioAndSynchronizedMetadata(boolean rotated) throws Exception {
+        Path source = media.source(SUPPORTED, "pixel-srgb.mp4");
+        byte[] sourceBytes = Files.readAllBytes(source);
+        setContainerColor(sourceBytes, Transfer.SRGB, false);
+        setHevcColor(sourceBytes, Transfer.SRGB, false);
+        if (!rotated) {
+            setIdentityVideoMatrix(sourceBytes);
+        }
+        Files.write(source, sourceBytes);
+        byte[] sourceDigest = sha256(source);
+        assertEquals(Optional.empty(), new Ffprobe().inspect(source).details().orElseThrow().colorTransferConflict());
+
+        Path destination = directory.resolve("pixel-srgb.mkv");
+        var result = media.converter().convert(source, destination, 97, AudioMode.AUTO, ignored -> { });
+
+        assertTrue(result.published(), result::toString);
+        assertTrue(Files.size(destination) < Files.size(source));
+        assertEquals(Optional.of("aac"), result.outputAudioCodec());
+        assertEquals(media.audioHash(source), media.audioHash(destination));
+        try (var archive = media.readArchive(destination)) {
+            media.assertArchive(source, archive, QuickTimeTimedMetadata.MP4_ARCHIVE_ENTRY);
+        }
+        var original = FfmpegTrackLayout.read(source, directory, false).video();
+        var converted = FfmpegTrackLayout.read(destination, directory, true).video();
+        assertEquals(original.field(rotated ? "height" : "width"), converted.field("width"));
+        assertEquals(original.field(rotated ? "width" : "height"), converted.field("height"));
+        assertTrue(converted.sideData().isEmpty());
+        assertEquals("tv", converted.field("color_range"));
+        assertEquals("bt709", converted.field("color_primaries"));
+        assertEquals("bt709", converted.field("color_space"));
+        assertEquals("iec61966-2-1", converted.field("color_transfer"));
+        var presentation = new QuickTimeDisplayTestMedia(directory);
+        presentation.assertPresentationIntervals(source, original, destination, converted, FRAMES);
+        var independent = presentation.vmaf(source, destination, FRAMES);
+        assertTrue(independent.compareTo(BigDecimal.valueOf(97)) >= 0, independent::toString);
+        assertArrayEquals(sourceDigest, sha256(source));
+    }
+
     private void assertAudioStart(Path source, Path destination, boolean audioEdited) throws Exception {
         BigDecimal expected = new BigDecimal(audioEdited ? "0.010000000" : "0.000000000");
         assertEquals(expected, relativeAudioStart(source, false));
@@ -183,6 +223,14 @@ class PixelSlowMotionIntegrationTest {
                 }),
                 new Variant("missing-container-colour", Reason.MP4_COLOR_DECLARATION, bytes ->
                         ByteBuffer.wrap(bytes).putInt(indexOf(bytes, "colr", 0), type("free"))),
+                new Variant("srgb-missing-container-colour", Reason.MP4_COLOR_DECLARATION, bytes -> {
+                    setHevcColor(bytes, Transfer.SRGB, false);
+                    ByteBuffer.wrap(bytes).putInt(indexOf(bytes, "colr", 0), type("free"));
+                }),
+                new Variant("srgb-conflicting-range", Reason.MP4_COLOR_DECLARATION, bytes -> {
+                    setContainerColor(bytes, Transfer.SRGB, false);
+                    setHevcColor(bytes, Transfer.SRGB, true);
+                }),
                 new Variant("missing-terminal-sample", "pixel-single-mett-missing-sample.mp4.gz.b64",
                         Reason.METT_SAMPLE_TIMELINE, ignored -> { }));
     }
@@ -205,10 +253,18 @@ class PixelSlowMotionIntegrationTest {
     }
 
     private static void skew(byte[] bytes) {
+        ByteBuffer.wrap(bytes).putInt(videoMatrix(bytes), 1);
+    }
+
+    private static void setIdentityVideoMatrix(byte[] bytes) {
+        var matrix = ByteBuffer.wrap(bytes).position(videoMatrix(bytes)).asIntBuffer();
+        matrix.put(new int[]{1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30});
+    }
+
+    private static int videoMatrix(byte[] bytes) {
         int metadata = indexOf(bytes, "tkhd", 0);
         int audio = indexOf(bytes, "tkhd", metadata + 4);
-        int video = indexOf(bytes, "tkhd", audio + 4);
-        ByteBuffer.wrap(bytes).putInt(video + 44, 1);
+        return indexOf(bytes, "tkhd", audio + 4) + 44;
     }
 
     private static void setContainerColor(byte[] bytes, Transfer transfer, boolean fullRange) {

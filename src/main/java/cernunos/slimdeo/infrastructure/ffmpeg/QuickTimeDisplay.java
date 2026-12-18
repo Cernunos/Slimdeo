@@ -55,10 +55,12 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
             var geometry = display.orElseThrow();
             if (geometry.rotatedMp4()) {
                 QuickTimeDisplayBoxes.verifyRotatedMp4(source, geometry, tracks.video().field("codec_tag_string"),
-                        isSlowMotionProfile(tracks));
+                        isSlowMotionProfile(tracks) && !isLimitedSrgbPixelProfile(tracks));
             } else {
                 QuickTimeDisplayBoxes.verify(source, geometry);
             }
+        } else if (isLimitedSrgbPixelProfile(tracks)) {
+            Mp4Display.verifyLandscape(source, tracks.video());
         }
         return display;
     }
@@ -67,7 +69,7 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
             throws UnsupportedSourceException {
         Row video = tracks.video();
         if (video.sideData().isEmpty()) {
-            if (isSlowMotionProfile(tracks)) {
+            if (isSlowMotionProfile(tracks) && !isLimitedSrgbPixelProfile(tracks)) {
                 throw invalid(Reason.MP4_DISPLAY_PROFILE, "The single-track MP4 profile requires the qualified portrait rotation.");
             }
             return Optional.empty();
@@ -85,6 +87,10 @@ record QuickTimeDisplay(int rasterWidth, int rasterHeight, int cropTop, int crop
 
     private static boolean isSlowMotionProfile(Tracks tracks) {
         return tracks.camera().timedProfile().equals(Optional.of(TimedMetadataProfile.PIXEL_SLOW_MOTION));
+    }
+
+    private static boolean isLimitedSrgbPixelProfile(Tracks tracks) {
+        return isSlowMotionProfile(tracks) && TimedMetadataProfile.hasLimitedSrgbPixelColor(tracks.video().fields());
     }
 
     boolean matchesCandidate(Row candidate) {

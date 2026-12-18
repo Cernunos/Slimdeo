@@ -22,6 +22,8 @@ import uuid
 from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
+from struct import pack_into, unpack_from
+from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -447,9 +449,11 @@ def verify_failed_startup(desktop, launcher, state, report):
 
 
 def convert(desktop, launcher, state, source, output, report, previous,
-            *, expected_video=None, lut=None, require_passage_scores=True):
+            *, expected_video=None, lut=None, require_passage_scores=True, target=95):
     before = digest(source)
     arguments = [f"--qualify-input={source}", f"--qualify-output={output}", f"--qualify-report={report}"]
+    if target != 95:
+        arguments.append(f"--qualify-target={target}")
     if lut is not None:
         lut_hash = digest(lut)
         arguments.append(f"--qualify-lut={lut}")
@@ -462,8 +466,8 @@ def convert(desktop, launcher, state, source, output, report, previous,
     check(before == digest(source), "The original media was modified")
     if lut is not None:
         check(digest(lut) == lut_hash == receipt.get("lutSha256"), "The approved LUT changed during conversion")
-    check(receipt["targetVmaf"] == "95", "The installed app used the wrong VMAF threshold")
-    check(Decimal("95") <= Decimal(receipt["vmaf"]) <= Decimal("100"), "Whole-video VMAF did not reach 95")
+    check(receipt["targetVmaf"] == str(target), "The installed app used the wrong VMAF threshold")
+    check(Decimal(target) <= Decimal(receipt["vmaf"]) <= Decimal("100"), f"Whole-video VMAF did not reach {target}")
     if require_passage_scores:
         check(all(Decimal("0") <= Decimal(receipt[key]) <= Decimal("100") for key in ("vmafP5", "weakestVmaf")),
               "The installed app did not report valid passage scores")
@@ -595,6 +599,50 @@ def exercise_pixel_transfer_conflict(desktop, launcher, state, source, work):
           and row.get("row.media.video.bitstream_color_transfer") == "bt709",
           "The installed app did not record the two independent MP4 transfer declarations")
     verify_preserved(protected)
+
+
+def limited_srgb_fixture(full_range_fixture, portrait):
+    data = bytearray(full_range_fixture)
+    full_bt709 = bytes.fromhex("6e636c7800010001000180")
+    check(data.count(full_bt709) == 1, "Expected the synthetic full-range BT.709 declaration")
+    data = data.replace(full_bt709, bytes.fromhex("6e636c780001000d000100"))
+    vps = data.index(b"hvcC") + 4 + 23
+    check(data[vps] & 63 == 32 and unpack_from(">H", data, vps + 1)[0] == 1, "Unexpected synthetic VPS")
+    sps = vps + 5 + unpack_from(">H", data, vps + 3)[0]
+    vui = sps + 5 + 28
+    check(data[sps] & 63 == 33 and data[vui:vui + 4] == bytes.fromhex("6e020202"), "Unexpected synthetic SPS")
+    data[vui] = 0x6a
+    data[vui + 2] = 0x1a
+    if not portrait:
+        metadata, audio, video = (match.start() for match in re.finditer(rb"tkhd", data))
+        check(metadata < audio < video and data[video + 44:video + 52] == bytes.fromhex("0000000000010000"),
+              "Unexpected synthetic video display matrix")
+        pack_into(">9i", data, video + 44, 1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30)
+    return data
+
+
+def exercise_pixel_limited_srgb(desktop, launcher, work, portrait, target):
+    label = "portrait" if portrait else "landscape"
+    test_name = f"pixel-limited-srgb-{label}-{target}"
+    original = work / "pixel-single-mett-slow-motion.mp4"
+    source = work / f"{test_name}.mp4"
+    source.write_bytes(limited_srgb_fixture(original.read_bytes(), portrait))
+    state = work / f"{test_name}-state"
+    output = work / f"{test_name}-AV1.mkv"
+    width, height = (72, 96) if portrait else (96, 72)
+    expected_video = dict(width=width, height=height, pix_fmt="yuv420p", color_range="tv",
+                          color_space="bt709", color_primaries="bt709", color_transfer="iec61966-2-1")
+    receipt = convert(desktop, launcher, state, source, output, work / f"{test_name}.txt",
+                      previous=False, expected_video=expected_video, require_passage_scores=False, target=target)
+    verify_camera_data(desktop.media_executable(launcher, "ffmpeg"),
+                       desktop.media_executable(launcher, "ffprobe"), source, output, packet_hashes=True)
+    generation = uuid.UUID(read_receipt(state / "batch.properties")["batch.generation"])
+    row = read_receipt(state / f"row-{generation}-0.properties")
+    proof = "row.result.receipt."
+    check(row[proof + "coverage"] == "FULL_FILE" and row[proof + "expectedFrames"] == row[proof + "measuredFrames"] == "30",
+          "The installed app did not retain the complete Pixel publication proof")
+    return (f"The installed app published the limited sRGB single-mett {label} fixture at VMAF {receipt['vmaf']} "
+            f"(target {target}) with preserved color, camera data and full-frame proof under a colored host environment.")
 
 
 def verify_camera_timecode(ffmpeg, ffprobe, source, output):
@@ -876,7 +924,11 @@ def upgrade_cycle(desktop, installer, previous, image, work):
     lines.append("The installed FFmpeg returned the complete native-rate F32LE stereo signal on stdout.")
     lines.extend(exercise_publication_refusals(desktop, launcher, work, work / "refusals-state"))
     lines.append(exercise_h264_camera_clock(desktop, launcher, work))
-    lines.append(exercise_pixel_slow_motion(desktop, launcher, work))
+    with patch.dict(os.environ, {"AV_LOG_FORCE_COLOR": "1"}):
+        os.environ.pop("AV_LOG_FORCE_NOCOLOR", None)
+        lines.append(exercise_pixel_slow_motion(desktop, launcher, work))
+        lines.extend(exercise_pixel_limited_srgb(desktop, launcher, work, portrait, target)
+                     for target in (95, 97) for portrait in (False, True))
     full_range = prepare_full_range_sample(work, ffmpeg)
     camera = prepare_camera_sample(work, ffmpeg)
     lut_source, lut = prepare_lut_sample(work, ffmpeg)

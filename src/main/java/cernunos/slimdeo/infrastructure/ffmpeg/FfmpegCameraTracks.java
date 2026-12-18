@@ -127,16 +127,22 @@ public final class FfmpegCameraTracks {
         boolean hasZeroDurationPixelSamples = false;
         if (timedProfile.isPresent()) {
             var profile = timedProfile.orElseThrow();
-            if (Mp4HevcTransferInspector.inspect(source, directory, video.field("codec_name"),
-                    video.field("codec_tag_string"), tags).isPresent()) {
-                throw new UnsupportedSourceException(Reason.MP4_TRANSFER_CONFLICT,
-                        "The MP4 sample entry and HEVC parameters declare different BT.709 and sRGB transfers.");
-            }
+            requireTimedVideoColor(source, directory, video, tags, profile);
             profile.requireLayout(video.fields(), audio.map(Row::fields).orElse(Map.of()), tags);
             hasZeroDurationPixelSamples = !QuickTimeTimedMetadata.read(source, profile).terminalSamples().isEmpty();
         }
         return withSonyCaptureTags(metadata(video, container, tracks, hasZeroDurationPixelSamples),
                 sonyMetadata(source, tracks));
+    }
+
+    private static void requireTimedVideoColor(Path source, Path directory, Row video, List<String> tags,
+                                               TimedMetadataProfile profile) throws IOException, InterruptedException {
+        String sampleEntry = video.field("codec_tag_string");
+        if (profile == TimedMetadataProfile.PIXEL_SLOW_MOTION && TimedMetadataProfile.hasLimitedSrgbPixelColor(video.fields())) {
+            Mp4HevcTransferInspector.requireLimitedSrgb(source, directory, sampleEntry);
+        } else if (Mp4HevcTransferInspector.inspect(source, directory, video.field("codec_name"), sampleEntry, tags).isPresent()) {
+            throw Mp4HevcTransferInspector.transferConflict();
+        }
     }
 
     private static List<String> dataTags(List<Row> tracks) {

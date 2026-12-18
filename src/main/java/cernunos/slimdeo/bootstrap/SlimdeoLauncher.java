@@ -70,6 +70,9 @@ public final class SlimdeoLauncher {
         }
         Path report = DesktopReports.requireNew(request.report(), options.stateDirectory());
         var app = DesktopComponents.create(options.stateDirectory());
+        if (!app.batches().supportedTargets().contains(request.targetVmaf())) {
+            throw new IllegalArgumentException("Unsupported qualification VMAF target: " + request.targetVmaf());
+        }
         var treatment = request.lut().isPresent() ? SelectLut.fromFile(request.lut().orElseThrow(), app.files())
                 : VideoTreatment.PRESERVE;
         var source = app.files().sourceIdentity(request.input())
@@ -79,12 +82,13 @@ public final class SlimdeoLauncher {
         var plan = new BatchPlan(List.of(entry));
         var previous = app.batches().restore();
         var resumable = previous.filter(Snapshot::resumable).filter(snapshot -> snapshot.plan().equals(plan)
-                && snapshot.videoTreatment().equals(treatment));
+                && snapshot.videoTreatment().equals(treatment) && snapshot.audioMode() == AudioMode.AUTO
+                && snapshot.targetVmaf() == request.targetVmaf());
         var tools = app.tools().inspect();
         if (resumable.isPresent()) {
             app.batches().resume(resumable.orElseThrow().id(), update -> { });
         } else {
-            app.batches().start(plan, 95, AudioMode.AUTO, treatment, update -> { });
+            app.batches().start(plan, request.targetVmaf(), AudioMode.AUTO, treatment, update -> { });
         }
         var update = app.batches().restore().orElseThrow().updates().getFirst();
         var result = update.result();

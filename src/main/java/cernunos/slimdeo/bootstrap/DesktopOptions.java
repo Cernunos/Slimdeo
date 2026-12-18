@@ -12,11 +12,11 @@ import java.util.Set;
 record DesktopOptions(Locale locale, Optional<Path> stateDirectory, Optional<Path> windowReport,
                       Optional<Conversion> qualification, Optional<Path> purgeReport) {
     private static final Set<String> KEYS = Set.of("language", "state-dir", "smoke-window",
-            "qualify-input", "qualify-output", "qualify-report", "qualify-lut", "purge-local-data");
+            "qualify-input", "qualify-output", "qualify-report", "qualify-lut", "qualify-target", "purge-local-data");
 
-    record Conversion(Path input, Path output, Path report, Optional<Path> lut) {
+    record Conversion(Path input, Path output, Path report, Optional<Path> lut, int targetVmaf) {
         Conversion(Path input, Path output, Path report) {
-            this(input, output, report, Optional.empty());
+            this(input, output, report, Optional.empty(), 95);
         }
     }
 
@@ -47,22 +47,28 @@ record DesktopOptions(Locale locale, Optional<Path> stateDirectory, Optional<Pat
         var state = path(named, "state-dir");
         var window = path(named, "smoke-window");
         var purge = path(named, "purge-local-data");
-        var input = path(named, "qualify-input");
-        var output = path(named, "qualify-output");
-        var report = path(named, "qualify-report");
-        var lut = path(named, "qualify-lut");
-        var qualification = Optional.<Conversion>empty();
-        if (input.isPresent() || output.isPresent() || report.isPresent() || lut.isPresent()) {
-            if (input.isEmpty() || output.isEmpty() || report.isEmpty()) {
-                throw new IllegalArgumentException("Qualification requires input, output and report paths");
-            }
-            qualification = Optional.of(new Conversion(input.orElseThrow(), output.orElseThrow(), report.orElseThrow(), lut));
-        }
+        var qualification = qualification(named);
         if ((window.isPresent() && (qualification.isPresent() || purge.isPresent()))
                 || (qualification.isPresent() && purge.isPresent())) {
             throw new IllegalArgumentException("Select only one desktop verification or maintenance mode");
         }
         return new DesktopOptions(locale, state, window, qualification, purge);
+    }
+
+    private static Optional<Conversion> qualification(Map<String, String> named) {
+        var input = path(named, "qualify-input");
+        var output = path(named, "qualify-output");
+        var report = path(named, "qualify-report");
+        var lut = path(named, "qualify-lut");
+        String target = named.get("qualify-target");
+        if (input.isEmpty() && output.isEmpty() && report.isEmpty() && lut.isEmpty() && target == null) {
+            return Optional.empty();
+        }
+        if (input.isEmpty() || output.isEmpty() || report.isEmpty()) {
+            throw new IllegalArgumentException("Qualification requires input, output and report paths");
+        }
+        int points = target == null ? 95 : Integer.parseInt(target);
+        return Optional.of(new Conversion(input.orElseThrow(), output.orElseThrow(), report.orElseThrow(), lut, points));
     }
 
     private static Optional<Path> path(Map<String, String> named, String option) {

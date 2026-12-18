@@ -65,7 +65,8 @@ public record PublicationReceipt(String modelName, String modelVersion, Coverage
     public record Recipe(AudioMode audioMode, boolean lutApplied, Optional<String> encoderRecipeId, OptionalInt preset) {
         private static final Pattern QUALIFIED_ENCODER_RECIPE = Pattern.compile(
                 "libaom-av1-422(?:-uhd)?-v1|svt-av1-420-lp[24](?:-demux-clock)?"
-                        + "(?:-encoded-presentation)?-v1(?:-pixel|-fractional)?");
+                        + "(?:-encoded-presentation)?-v1(?:-pixel|-fractional)?"
+                        + "|svt-av1-420-lp2(?:-demux-clock)?-encoded-presentation-v2-pixel");
 
         public Recipe {
             Objects.requireNonNull(audioMode);

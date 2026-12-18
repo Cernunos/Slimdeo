@@ -43,6 +43,18 @@ class DesktopOptionsTest {
                 () -> DesktopOptions.parse(new String[] {"--state-dir=relative"}));
         assertThrows(IllegalArgumentException.class,
                 () -> DesktopOptions.parse(new String[] {"--qualify-input=" + directory.resolve("input.mkv")}));
+        assertThrows(IllegalArgumentException.class,
+                () -> DesktopOptions.parse(new String[] {"--qualify-target=97"}));
+    }
+
+    @Test
+    void parsesTheRequestedQualificationTarget() {
+        String[] args = {"--qualify-input=" + directory.resolve("input.mp4"),
+            "--qualify-output=" + directory.resolve("output.mkv"),
+            "--qualify-report=" + directory.resolve("result.txt"), "--qualify-target=97"};
+        assertEquals(97, DesktopOptions.parse(args).qualification().orElseThrow().targetVmaf());
+        args[3] = "--qualify-target=invalid";
+        assertThrows(IllegalArgumentException.class, () -> DesktopOptions.parse(args));
     }
 
     @Test

@@ -63,9 +63,9 @@ enum TimedMetadataProfile {
 
     void requireLayout(Map<String, String> video, Map<String, String> audio, List<String> dataTags)
             throws UnsupportedSourceException {
-        if (this == PIXEL_SLOW_MOTION && isHevcMp4(video) && !hasPixelColor(video)) {
+        if (this == PIXEL_SLOW_MOTION && isHevcMp4(video) && !hasPixelColor(video) && !hasLimitedSrgbPixelColor(video)) {
             throw new UnsupportedSourceException(Reason.MP4_COLOR_DECLARATION,
-                    "The single-track MP4 requires full-range BT.709 in the video stream and container.");
+                    "The single-track MP4 requires a qualified color declaration in the video stream and container.");
         }
         if (!matches(video, audio, dataTags)) {
             throw unsupportedLayout();
@@ -79,7 +79,7 @@ enum TimedMetadataProfile {
         return switch (this) {
             case QUICKTIME_MEBX -> "h264".equals(video.get("codec_name"));
             case PIXEL_METT -> isHevcMp4(video) && hasPixelColor(video);
-            case PIXEL_SLOW_MOTION -> isHevcMp4(video) && "Main".equals(video.get("profile")) && hasPixelColor(video);
+            case PIXEL_SLOW_MOTION -> hasSingleMettColorProfile(video);
             case PIXEL_MOTION_PHOTO -> "h264".equals(video.get("codec_name")) && "avc1".equals(video.get("codec_tag_string"))
                     && "High".equals(video.get("profile")) && hasPixelColor(video);
         };
@@ -89,8 +89,19 @@ enum TimedMetadataProfile {
         return "hevc".equals(video.get("codec_name")) && "hvc1".equals(video.get("codec_tag_string"));
     }
 
+    private static boolean hasSingleMettColorProfile(Map<String, String> video) {
+        return hasLimitedSrgbPixelColor(video)
+                || (isHevcMp4(video) && "Main".equals(video.get("profile")) && hasPixelColor(video));
+    }
+
     private static boolean hasPixelColor(Map<String, String> video) {
         return "pc".equals(video.get("color_range")) && "bt709".equals(video.get("color_transfer"))
+                && "bt709".equals(video.get("color_space")) && "bt709".equals(video.get("color_primaries"));
+    }
+
+    static boolean hasLimitedSrgbPixelColor(Map<String, String> video) {
+        return isHevcMp4(video) && "Main".equals(video.get("profile")) && "yuv420p".equals(video.get("pix_fmt"))
+                && "tv".equals(video.get("color_range")) && "iec61966-2-1".equals(video.get("color_transfer"))
                 && "bt709".equals(video.get("color_space")) && "bt709".equals(video.get("color_primaries"));
     }
 
@@ -102,7 +113,7 @@ enum TimedMetadataProfile {
                     + "stereo AAC LC at 48 kHz and exactly two text timed metadata tracks.";
             case PIXEL_MOTION_PHOTO -> "The Pixel Motion Photo profile requires full-range BT.709 H.264 High avc1 "
                     + "4:2:0 at 8 bits, stereo AAC LC at 48 kHz and exactly three text timed metadata tracks.";
-            case PIXEL_SLOW_MOTION -> "The single-track MP4 requires full-range BT.709 HEVC Main hvc1 4:2:0 at 8 bits, "
+            case PIXEL_SLOW_MOTION -> "The single-track MP4 requires qualified SDR HEVC Main hvc1 4:2:0 at 8 bits, "
                     + "stereo AAC LC at 48 kHz and one timed metadata track synchronized with the video.";
         });
     }
