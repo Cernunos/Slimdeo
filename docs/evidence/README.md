@@ -30,6 +30,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [Lot B — upgrade compatibility](lot-b-upgrade-compatibility-2026-12-17.md) — replay from the released beta, mixed-queue migration and parity across history and export.
 - [Lot C1 — candidate freeze](lot-c1-candidate-2026-12-17.md) — exact commit and package receipts, component provenance and physical acceptance.
 - [Lot C1 — Pixel 10 Pro XL release blocker](lot-c1-pixel10-rc2-2026-12-17.md) — exact RC1 reproduction, color and audio profile evidence, and RC2 acceptance.
+- [December 19 Pixel 10 Pro XL replay](pixel-10-replay-2026-12-19.md) — the Windows batch export, three refusal profiles and the scope of the exact native replays.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

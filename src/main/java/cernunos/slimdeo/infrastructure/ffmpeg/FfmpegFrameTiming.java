@@ -16,6 +16,7 @@ import cernunos.slimdeo.domain.media.LegacyVideoProfile;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.PICTURE_FIELDS;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.positiveDuration;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.ratio;
@@ -25,9 +26,33 @@ import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.tolerance;
 
 /** Reconciles decoded frame presentation with the qualified source clock. */
 final class FfmpegFrameTiming {
+    private static final Duration FRAME_REPORT_TIMEOUT = Duration.ofHours(6);
+    private static final String PRESENTATION_FRAME_FIELDS = "pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
+            + PICTURE_FIELDS + ":frame_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS;
+    static final String FRAME_FIELDS = "frame=" + PRESENTATION_FRAME_FIELDS;
+
     private FfmpegFrameTiming() { }
 
     record Observed(BigDecimal origin, Duration duration, long frames, Optional<QuickTimeVideoTimeline> quickTimeTimeline) { }
+
+    static Path decodeFrameReport(Path input, Path directory, Path report) throws IOException, InterruptedException {
+        return decodeFrameReport(input, directory, report, FRAME_FIELDS);
+    }
+
+    static Path decodePresentationReport(Path input, Path directory, Path report) throws IOException, InterruptedException {
+        return decodeFrameReport(input, directory, report, "frame=pkt_pos," + PRESENTATION_FRAME_FIELDS);
+    }
+
+    private static Path decodeFrameReport(Path input, Path directory, Path report, String frameFields)
+            throws IOException, InterruptedException {
+        try {
+            MediaCommands.runToFile(directory, FfmpegTrackLayout.probe(input, "-err_detect", "explode", "-select_streams", "v:0",
+                    "-show_entries", frameFields), FRAME_REPORT_TIMEOUT, report);
+        } catch (IOException failure) {
+            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
+        }
+        return report;
+    }
 
     static Observed inspect(Path source, Path frameReport, Tracks tracks, Optional<QuickTimeDisplay> display)
             throws IOException, InterruptedException {
@@ -181,6 +206,22 @@ final class FfmpegFrameTiming {
         } catch (IOException invalidTiming) {
             return Optional.empty();
         }
+    }
+
+    static Optional<FrameSpan> terminalSpan(Path candidate, Row decoded, Optional<FrameSpan> actual,
+                                            FrameSpan expected, BigDecimal tolerance, PresentationDuration presentation)
+            throws InterruptedException {
+        if (!presentation.pixelTiming() || presentation.nominal().isEmpty() || actual.isEmpty()) {
+            return actual;
+        }
+        var observed = actual.orElseThrow();
+        if (observed.matches(expected, tolerance) || !close(observed.start(), expected.start(), tolerance)) {
+            return actual;
+        }
+        // The last frame has no next PTS. A directly identified SimpleBlock can prove an exact
+        // default duration that the 1 ms native frame report can only present rounded down.
+        return MatroskaTerminalDuration.read(candidate, decoded)
+                .map(duration -> new FrameSpan(observed.start(), duration)).or(() -> actual);
     }
 
     record FrameSpan(BigDecimal start, BigDecimal duration) {

@@ -30,7 +30,7 @@ final class QuickTimeMetadataSampleTables {
 
     static Samples read(RandomAccessFile file, List<Box> table, SampleBudget budget, Optional<Clock> mediaClock,
                         Optional<MettSampleDescription> mett, TimedMetadataProfile profile, List<Box> mediaData,
-                        boolean edited) throws IOException, InterruptedException {
+                        Optional<QuickTimeTimedMetadata.Edit> edit) throws IOException, InterruptedException {
         boolean synchronizedSamples = profile == TimedMetadataProfile.PIXEL_SLOW_MOTION;
         try {
             var sizes = readSampleSizes(file, required(table, type("stsz")), budget);
@@ -44,14 +44,14 @@ final class QuickTimeMetadataSampleTables {
             var chunks = readChunkOffsets(file, table, sizes.count());
             if (synchronizedSamples) {
                 var clock = mediaClock.orElseThrow();
-                var synchronizedTiming = requireSynchronizedSamples(file, table, sizes, timing, clock, edited, chunks);
+                var synchronizedTiming = requireSynchronizedSamples(file, table, sizes, timing, clock, edit, chunks);
                 return new Samples(sizes.count(), Optional.empty(), Optional.of(synchronizedTiming));
             }
             if (!timing.terminalZero()) {
                 return new Samples(sizes.count(), Optional.empty());
             }
             var clock = mediaClock.orElseThrow();
-            requireTerminalLayout(mett.orElseThrow(), sizes, timing, clock.duration(file), profile, table, edited);
+            requireTerminalLayout(mett.orElseThrow(), sizes, timing, clock.duration(file), profile, table, edit.isPresent());
             int lastChunkSize = lastChunkSize(file, required(table, type("stsc")), chunks.count(), sizes.count());
             var terminal = readTerminal(file, sizes, chunks, lastChunkSize, timing, clock, mediaData);
             return new Samples(sizes.count(), Optional.of(terminal));
@@ -65,13 +65,14 @@ final class QuickTimeMetadataSampleTables {
 
     private static QuickTimeSynchronizedMetadata requireSynchronizedSamples(RandomAccessFile file, List<Box> table,
                                                                              SampleSizes sizes, Timing timing,
-                                                                             Clock clock, boolean edited, ChunkOffsets chunks)
+                                                                             Clock clock, Optional<QuickTimeTimedMetadata.Edit> edit,
+                                                                             ChunkOffsets chunks)
             throws IOException, InterruptedException {
-        if (timing.terminalZero() || edited || hasCompositionOffsets(table) || timing.duration() != clock.duration(file)) {
+        if (timing.terminalZero() || hasCompositionOffsets(table) || timing.duration() != clock.duration(file)) {
             throw QuickTimeSynchronizedMetadata.unsupported("The MP4 timed metadata has invalid duration or presentation edits.");
         }
         lastChunkSize(file, required(table, type("stsc")), chunks.count(), sizes.count());
-        return new QuickTimeSynchronizedMetadata(clock.timescale(), timing.duration(), timing.intervals());
+        return new QuickTimeSynchronizedMetadata(clock.timescale(), timing.duration(), timing.intervals(), edit);
     }
 
     static Clock readClock(RandomAccessFile file, Box header) throws IOException {

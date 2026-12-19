@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -721,6 +722,21 @@ class MessagesTest {
             assertNotEquals(english.queueError(failure), french.queueError(failure), reason.name());
         }
         assertTrue(french.queueError(new FileAlreadyExistsException("essais.csv")).contains("nouveau nom"));
+    }
+
+    @Test
+    void clearsPendingReportStatusOnWriteFailureAndNamesTheSavedReport() {
+        var french = new Messages(Locale.FRENCH);
+        var dialogs = new BatchDialogs(null, french);
+        var status = new ArrayList<>(List.of(french.text("batch.report.exporting")));
+        var errors = new ArrayList<String>();
+
+        dialogs.showExportFailure(true, new BatchStoreException(BatchStoreException.Reason.WRITE_FAILED), status::add, errors::add);
+
+        assertEquals("", status.getLast());
+        assertTrue(errors.getFirst().contains("dossier local"));
+        assertTrue(dialogs.reportExportError(new FileAlreadyExistsException("rapport.json")).contains("nouveau nom"));
+        assertTrue(french.format("batch.report.exported", "rapport.json").endsWith("rapport.json."));
     }
 
     @Test

@@ -263,8 +263,8 @@ def slow_motion_audio(track, movie_timescale):
     return atom(b"trak", *(atom(kind, body) for kind, body in entries.items()))
 
 
-def append_slow_motion(source, destination, *, missing_terminal=False):
-    """Add opaque synthetic metadata on the unedited video clock."""
+def append_slow_motion(source, destination, *, missing_terminal=False, leading_edit=False):
+    """Add opaque synthetic metadata aligned to the video or its edited suffix."""
     entries = list(atoms(source.read_bytes()))
     if entries[-1][0] != b"moov" or destination.suffix.lower() != ".mp4":
         raise ValueError("Expected an MP4 destination and a source with a trailing moov")
@@ -283,10 +283,21 @@ def append_slow_motion(source, destination, *, missing_terminal=False):
         raise ValueError("The fixture video must use positive sample durations without edits or composition offsets")
     if missing_terminal:
         durations.pop()
+    if leading_edit:
+        if missing_terminal or movie_timescale != 10000 or timescale != 90000 or durations[0] != 1500:
+            raise ValueError("A leading edit fixture requires a 1500-tick first frame and a 10000-tick movie clock")
+        durations.pop(0)
     packets = tuple(f"fixture:sample:{index:03}".encode("ascii") for index in range(len(durations)))
     prefix = b"".join(atom(kind, b"mp42" + body[4:] if kind == b"ftyp" else body) for kind, body in entries[:-1])
     metadata = metadata_track(next_id, None, movie_timescale, 0, durations, len(prefix) + 8, FIRST_MIME,
                               packets, "android", True, media_timescale=timescale, edit=False)
+    if leading_edit:
+        _, track_body = next(atoms(metadata))
+        track = dict(atoms(track_body))
+        duration = (sum(durations) + 4) // 9
+        track[b"edts"] = atom(b"elst", uint(1 << 24, 2), pack(">QqiQqi", 167, -1, 65536, duration, 0, 65536))
+        track[b"tkhd"] = track[b"tkhd"][:20] + uint(duration) + track[b"tkhd"][24:]
+        metadata = atom(b"trak", *(atom(kind, body) for kind, body in track.items()))
     video[b"tkhd"] = rotate_track_header(video[b"tkhd"])
     video_track = atom(b"trak", *(atom(kind, body) for kind, body in video.items()))
     other = b"".join(atom(kind, body) for kind, body in movie_entries if kind not in (b"trak", b"mvhd"))

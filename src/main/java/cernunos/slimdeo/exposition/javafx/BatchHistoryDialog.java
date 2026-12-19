@@ -348,11 +348,20 @@ final class BatchHistoryDialog {
     }
 
     private void exportBatchReport(UUID reportId) {
-        new BatchDialogs(dialogWindow(), messages).chooseBatchReportExport(path -> batch.exportDiagnosticReport(reportId, path))
-                .ifPresent(export -> run("batch.report.exporting", export, status::setText));
+        if (operation != null) {
+            return;
+        }
+        var dialogs = new BatchDialogs(dialogWindow(), messages);
+        dialogs.chooseBatchReportExport(displayed, reportId, batch::exportDiagnosticReport)
+                .ifPresent(export -> run("batch.report.exporting", export, status::setText, dialogs::reportExportError));
     }
 
     private <T> void run(String message, Callable<T> work, Consumer<T> success) {
+        run(message, work, success, failure -> failure instanceof FileAlreadyExistsException
+                ? messages.queueError(failure) : messages.batchHistoryError(failure));
+    }
+
+    private <T> void run(String message, Callable<T> work, Consumer<T> success, Function<Throwable, String> describeError) {
         if (operation != null) {
             return;
         }
@@ -373,9 +382,7 @@ final class BatchHistoryDialog {
         });
         task.setOnFailed(event -> {
             operation = null;
-            Throwable failure = task.getException();
-            status.setText(failure instanceof FileAlreadyExistsException ? messages.queueError(failure)
-                    : messages.batchHistoryError(failure));
+            status.setText(describeError.apply(task.getException()));
             updateButtons();
         });
         Thread.ofVirtual().name("slimdeo-batch-history").start(task);

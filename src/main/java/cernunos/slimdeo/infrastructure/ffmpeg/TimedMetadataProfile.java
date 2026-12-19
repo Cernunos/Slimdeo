@@ -58,7 +58,14 @@ enum TimedMetadataProfile {
     boolean matches(Map<String, String> video, Map<String, String> audio, List<String> dataTags) {
         return dataTags.equals(Collections.nCopies(requiredTrackCount, tag)) && matchesVideo(video)
                 && "aac".equals(audio.get("codec_name")) && "LC".equals(audio.get("profile"))
-                && channels.equals(audio.get("channels")) && sampleRate.equals(audio.get("sample_rate"));
+                && channels.equals(audio.get("channels")) && matchesAudioRate(video, audio);
+    }
+
+    private boolean matchesAudioRate(Map<String, String> video, Map<String, String> audio) {
+        return sampleRate.equals(audio.get("sample_rate"))
+                || (this == PIXEL_SLOW_MOTION && hasLimitedSrgbPixelColor(video)
+                && "mp4a".equals(audio.get("codec_tag_string")) && "stereo".equals(audio.get("channel_layout"))
+                && "24000".equals(audio.get("sample_rate")));
     }
 
     void requireLayout(Map<String, String> video, Map<String, String> audio, List<String> dataTags)
@@ -114,7 +121,8 @@ enum TimedMetadataProfile {
             case PIXEL_MOTION_PHOTO -> "The Pixel Motion Photo profile requires full-range BT.709 H.264 High avc1 "
                     + "4:2:0 at 8 bits, stereo AAC LC at 48 kHz and exactly three text timed metadata tracks.";
             case PIXEL_SLOW_MOTION -> "The single-track MP4 requires qualified SDR HEVC Main hvc1 4:2:0 at 8 bits, "
-                    + "stereo AAC LC at 48 kHz and one timed metadata track synchronized with the video.";
+                    + "one timed metadata track synchronized with the video, and stereo AAC LC at 48 kHz "
+                    + "or at 24 kHz for limited-range sRGB video.";
         });
     }
 

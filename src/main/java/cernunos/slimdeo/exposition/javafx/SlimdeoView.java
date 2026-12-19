@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
@@ -47,7 +48,6 @@ import cernunos.slimdeo.application.batch.OriginalFileActions;
 import cernunos.slimdeo.application.batch.BatchActionException;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.BatchRequest.InputOccurrence;
-import cernunos.slimdeo.application.batch.BatchStoreException;
 import cernunos.slimdeo.application.batch.BatchWorkspaceReport;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch;
@@ -183,7 +183,7 @@ public final class SlimdeoView {
         resultControls = new BatchResultControls(messages, rows, new OriginalsDialog(messages, originals),
                 id -> savedFileAction(id, batch::openSource), id -> savedFileAction(id, batch::openPublished),
                 id -> savedFileAction(id, batch::showDestinationFolder), this::prepareRetry, this::showPassageComparison,
-                this::clipboardStatus, id -> exportFile(dialogs.chooseBatchReportExport(path -> batch.exportDiagnosticReport(id, path))));
+                this::clipboardStatus, id -> exportFile(() -> dialogs.chooseBatchReportExport(savedBatch, id, batch::exportDiagnosticReport), true));
         settings = new BatchSettings(messages, batch.supportedTargets(),
                 () -> chooseFolder("batch.chooseOutput"), this::chooseLut,
                 () -> schedulePreview(true));
@@ -346,7 +346,7 @@ public final class SlimdeoView {
         observed.setId("batch-observed-settings");
         observed.setOnAction(event -> showObservedSettings());
         var export = new MenuItem(messages.text("batch.journal.export"));
-        export.setOnAction(event -> exportFile(dialogs.chooseJournalExport(batch::export)));
+        export.setOnAction(event -> exportFile(() -> dialogs.chooseJournalExport(batch::export), false));
         var purge = new MenuItem(messages.text("batch.journal.purge"));
         purge.setOnAction(event -> purgeJournal());
         var menu = new MenuButton(messages.text("batch.journal"), null, observed, export, purge);
@@ -1117,17 +1117,15 @@ public final class SlimdeoView {
         rowOptions.clear();
     }
 
-    private void exportFile(Optional<Callable<String>> chosenExport) {
-        chosenExport.ifPresent(export -> {
+    private void exportFile(Supplier<Optional<Callable<String>>> chooseExport, boolean report) {
+        var chosen = operation == null ? chooseExport.get() : Optional.<Callable<String>>empty();
+        chosen.ifPresent(export -> {
             importProblem.setText("");
-            startOperation(background(export), feedback::setText, failure -> {
-                if (failure instanceof BatchStoreException journalFailure
-                        && journalFailure.reason() == BatchStoreException.Reason.NO_ATTEMPTS) {
-                    feedback.setText(messages.queueError(failure));
-                } else {
-                    importProblem.setText(messages.queueError(failure));
-                }
-            });
+            if (report) {
+                feedback.setText(messages.text("batch.report.exporting"));
+            }
+            startOperation(background(export), feedback::setText,
+                    failure -> dialogs.showExportFailure(report, failure, feedback::setText, importProblem::setText));
         });
     }
 
