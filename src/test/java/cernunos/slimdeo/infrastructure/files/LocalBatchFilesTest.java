@@ -4,6 +4,7 @@ package cernunos.slimdeo.infrastructure.files;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -13,6 +14,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -23,6 +26,7 @@ import cernunos.slimdeo.application.batch.PublishedOutputs;
 import cernunos.slimdeo.application.collections.FolderCollection;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
+import cernunos.slimdeo.application.files.BatchFiles;
 import cernunos.slimdeo.application.files.BatchFiles.OutputStatus;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.files.BatchFiles.ScanIssue;
@@ -83,6 +87,37 @@ class LocalBatchFilesTest {
         assertEquals(List.of(topA, topB, child), files.scan(directory, true, Optional.empty()));
         assertTrue(files.isImportDirectory(nested));
         assertFalse(files.isImportDirectory(child));
+    }
+
+    @Test
+    void scansSelectedDirectoryBeforeItsDescendantsInBothModes() throws Exception {
+        Path archive = directory.resolve("branches.zip");
+        // ZipFS lists these sibling directories before the root video.
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            for (String name : List.of("racine.MP4", "branche/", "branche/étage/", "branche/étage/enfant.MOV",
+                    "sorties/", "sorties/ancienne-conversion.mkv")) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.closeEntry();
+            }
+        }
+        try (var tree = FileSystems.newFileSystem(archive)) {
+            Path root = tree.getPath("/");
+            Path input = root.resolve("racine.MP4");
+            Path child = root.resolve("branche/étage/enfant.MOV");
+            Path output = root.resolve("sorties");
+            for (boolean recursive : List.of(false, true)) {
+                var inspected = new ArrayList<Path>();
+                var scan = files.scan(root, recursive, Set.of(output), ignored -> {}, source -> {
+                    inspected.add(source);
+                    return BatchFiles.hasVideoExtension(source);
+                });
+
+                assertEquals(recursive ? List.of(input, child) : List.of(input), inspected);
+                assertEquals(recursive ? List.of(child, input) : List.of(input), scan.sources());
+                assertEquals(recursive ? List.of(new ScanIssue(output, ScanIssue.Reason.OUTPUT_DIRECTORY))
+                        : List.of(), scan.issues());
+            }
+        }
     }
 
     @Test
