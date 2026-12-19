@@ -81,23 +81,24 @@ final class QuickTimePacketReports {
         long duration = row.number("duration");
         String hash = row.field("data_hash");
         var previous = progress.get(track);
-        requireSynchronizedPacket(source, previous, pts, dts, duration);
+        long index = previous == null ? 0 : previous.count();
+        requireSynchronizedPacket(source, previous, index, pts, dts, duration, payloadRequired);
+        long verifiedOrdinal = source.synchronizedTiming().isPresent() ? index : 0;
         if (duration <= 0 || !source.containsMediaBytes(offset, size) || !PACKET_HASH.matcher(hash).matches()
                 || (payloadRequired && row.field("data").isBlank())
                 || (previous != null && (pts < previous.pts() || dts <= previous.dts()))
-                || packets.putIfAbsent(new PacketLocation(track, offset), new PacketData(size, duration, hash)) != null) {
+                || packets.putIfAbsent(new PacketLocation(track, offset), new PacketData(size, duration, hash, verifiedOrdinal)) != null) {
             throw source.profile().ineligible("A timed metadata sample has invalid data, timing or a repeated location.");
         }
-        long count = previous == null ? 1 : previous.count() + 1;
-        progress.put(track, new TrackProgress(pts, dts, count));
+        progress.put(track, new TrackProgress(pts, dts, index + 1));
     }
 
     private static void requireSynchronizedPacket(QuickTimeTimedMetadata source, TrackProgress previous,
-                                                   long pts, long dts, long duration) throws UnsupportedSourceException {
+                                                   long index, long pts, long dts, long duration, boolean presented)
+            throws UnsupportedSourceException {
         if (source.synchronizedTiming().isPresent()) {
-            long index = previous == null ? 0 : previous.count();
             long previousPts = previous == null ? 0 : previous.pts();
-            source.synchronizedTiming().orElseThrow().requirePacket(index, previousPts, pts, dts, duration);
+            source.synchronizedTiming().orElseThrow().requirePacket(index, previousPts, pts, dts, duration, presented);
         }
     }
 
@@ -173,5 +174,5 @@ final class QuickTimePacketReports {
 
     private record PacketLocation(long stream, long offset) { }
 
-    private record PacketData(long size, long duration, String sha256) { }
+    private record PacketData(long size, long duration, String sha256, long ordinal) { }
 }

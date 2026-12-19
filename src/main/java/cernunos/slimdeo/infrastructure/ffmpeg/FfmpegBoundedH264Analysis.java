@@ -40,7 +40,7 @@ final class FfmpegBoundedH264Analysis {
         if (treatment.lut().isEmpty()) {
             var movie = BoundedMp4Metadata.inspect(source);
             if (movie.isPresent()) {
-                var inspected = FfmpegTrackLayout.readBoundedAnalysis(source, directory, FfmpegAv1Verifier.FRAME_FIELDS);
+                var inspected = FfmpegTrackLayout.readBoundedAnalysis(source, directory, FfmpegFrameTiming.FRAME_FIELDS);
                 if (inspected.isPresent() && supports(inspected.orElseThrow().tracks())) {
                     return validate(source, directory, audioMode, movie.orElseThrow(), inspected.orElseThrow());
                 }

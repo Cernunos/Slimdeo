@@ -10,13 +10,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
+import cernunos.slimdeo.application.batch.VideoContentProbe.Result;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
@@ -31,6 +35,7 @@ import cernunos.slimdeo.infrastructure.ffprobe.Ffprobe;
 import cernunos.slimdeo.infrastructure.ffprobe.FfprobeDiscovery;
 import cernunos.slimdeo.infrastructure.files.LocalBatchFiles;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,6 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfSystemProperty(named = "av1.integration", matches = "true")
 class PixelSlowMotionIntegrationTest {
     private static final String SUPPORTED = "pixel-single-mett-slow-motion.mp4.gz.b64";
+    private static final String LIMITED_SRGB_24_KHZ = "pixel-single-mett-srgb-24khz.mp4.gz.b64";
+    private static final String LEADING_EDIT = "pixel-single-mett-leading-edit.mp4.gz.b64";
     private static final int TARGET = 95;
     private static final int FRAMES = 30;
 
@@ -62,12 +69,33 @@ class PixelSlowMotionIntegrationTest {
         media = new TimedMetadataTestMedia(directory);
     }
 
+    @Test
+    void preservesTheEditedSuffixMetadataInBothArchiveReports() throws Exception {
+        Path source = media.source(LEADING_EDIT, "metadata-suffix.mp4");
+        var metadata = QuickTimeTimedMetadata.read(source, TimedMetadataProfile.PIXEL_SLOW_MOTION);
+        assertEquals(Map.of(3L, 14L), metadata.sampleCounts());
+        var archives = FfmpegCameraTracks.addOutputOptions(new ArrayList<>(), source, directory, false);
+        assertEquals(1, archives.size());
+        try (var archive = new ZipFile(archives.getFirst().toFile())) {
+            media.assertArchive(source, archive, QuickTimeTimedMetadata.MP4_ARCHIVE_ENTRY);
+        }
+    }
+
+    @Test
+    void refusesAOneTickChangeToTheLeadingEdit() throws Exception {
+        Path source = media.source(LEADING_EDIT, "incorrect-leading-edit.mp4");
+        byte[] bytes = Files.readAllBytes(source);
+        ByteBuffer.wrap(bytes).putLong(indexOf(bytes, "elst", 0) + 12, 166);
+        Files.write(source, bytes);
+        assertRefusedBeforeEncoding(source, Reason.METT_SAMPLE_TIMELINE, Optional.empty());
+    }
+
     @ParameterizedTest(name = "with initial AAC edit: {0}")
     @ValueSource(booleans = {false, true})
     void publishesTheCompleteRotatedSlowMotionWithItsAacGapAndMetadata(boolean audioEdited) throws Exception {
         Path source = media.source(SUPPORTED, "ralenti.mp4");
         if (audioEdited) {
-            Files.write(source, addInitialAudioEdit(Files.readAllBytes(source)));
+            Files.write(source, addInitialAudioEdit(Files.readAllBytes(source), 100));
         }
         byte[] sourceDigest = sha256(source);
         assertEquals(Optional.empty(), new Ffprobe().inspect(source).details().orElseThrow().colorTransferConflict());
@@ -134,6 +162,43 @@ class PixelSlowMotionIntegrationTest {
         presentation.assertPresentationIntervals(source, original, destination, converted, FRAMES);
         var independent = presentation.vmaf(source, destination, FRAMES);
         assertTrue(independent.compareTo(BigDecimal.valueOf(97)) >= 0, independent::toString);
+        assertArrayEquals(sourceDigest, sha256(source));
+    }
+
+    @Test
+    void publishes24KilohertzAacWithItsOriginalRelativeClock() throws Exception {
+        Path source = media.source(LIMITED_SRGB_24_KHZ, "pixel-srgb-24khz.mp4");
+        byte[] sourceBytes = Files.readAllBytes(source);
+        setIdentityVideoMatrix(sourceBytes);
+        Files.write(source, addInitialAudioEdit(sourceBytes, 77));
+        byte[] sourceDigest = sha256(source);
+        assertEquals(Result.VIDEO, new FfprobeDiscovery().probe(source).result());
+        var originalAudio = FfmpegTrackLayout.read(source, directory, false).audio().orElseThrow();
+        assertEquals("77", originalAudio.field("start_pts"));
+
+        Path destination = directory.resolve("pixel-srgb-24khz.mkv");
+        var result = media.converter().convert(source, destination, TARGET, AudioMode.AUTO, ignored -> { });
+
+        assertTrue(result.published(), result::toString);
+        assertEquals(FRAMES, result.publicationReceipt().orElseThrow().measuredFrames());
+        assertTrue(Files.size(destination) < Files.size(source));
+        assertEquals(Optional.of("aac"), result.outputAudioCodec());
+        var convertedAudio = FfmpegTrackLayout.read(destination, directory, true).audio().orElseThrow();
+        assertEquals("24000", convertedAudio.field("sample_rate"));
+        assertEquals(media.audioHash(source), media.audioHash(destination));
+        var relativeDifference = relativeAudioStart(source, false).subtract(relativeAudioStart(destination, true)).abs();
+        assertTrue(relativeDifference.compareTo(new BigDecimal("0.001")) <= 0, relativeDifference::toPlainString);
+        try (var archive = media.readArchive(destination)) {
+            media.assertArchive(source, archive, QuickTimeTimedMetadata.MP4_ARCHIVE_ENTRY);
+        }
+
+        Path shifted = directory.resolve("shifted-audio.mkv");
+        media.ffmpeg("-copyts", "-i", destination.toString(), "-itsoffset", "0.025", "-i", destination.toString(),
+                "-map", "0:v:0", "-map", "1:a:0", "-map", "0:t", "-c", "copy", shifted.toString());
+        assertEquals(media.audioHash(source), media.audioHash(shifted));
+        var evidence = new FfmpegAv1Verifier().verify(source, shifted, directory, AudioMode.AUTO);
+        assertEquals(PublicationDecision.AUDIO_COPY_NOT_VERIFIED, PublicationPolicy.assess(QualityTarget.VMAF_95, evidence));
+        assertTrue(evidence.measurement().isEmpty());
         assertArrayEquals(sourceDigest, sha256(source));
     }
 
@@ -287,7 +352,7 @@ class PixelSlowMotionIntegrationTest {
         data.put(vui + 2, (byte) (transfer.cicp() << 1));
     }
 
-    private static byte[] addInitialAudioEdit(byte[] bytes) {
+    private static byte[] addInitialAudioEdit(byte[] bytes, int offset) {
         var source = ByteBuffer.wrap(bytes);
         int movie = indexOf(bytes, "moov", 0);
         int movieHeader = indexOf(bytes, "mvhd", movie);
@@ -296,10 +361,9 @@ class PixelSlowMotionIntegrationTest {
         int audioHeader = indexOf(bytes, "tkhd", audioTrack);
         assertEquals(type("soun"), source.getInt(indexOf(bytes, "hdlr", audioHeader) + 12));
         int duration = source.getInt(audioHeader + 24);
-        int offset = source.getInt(movieHeader + 16) / 100;
         int nextBox = audioHeader - 4 + source.getInt(audioHeader - 4);
         assertEquals(type("mdia"), source.getInt(nextBox + 4));
-        // An empty 10 ms edit followed by the complete AAC track. The media data precedes the movie box.
+        // An empty edit followed by the complete AAC track. The media data precedes the movie box.
         var edit = ByteBuffer.allocate(48).putInt(48).putInt(type("edts")).putInt(40).putInt(type("elst"))
                 .putInt(0).putInt(2).putInt(offset).putInt(-1).putInt(1 << 16)
                 .putInt(duration).putInt(0).putInt(1 << 16).array();
