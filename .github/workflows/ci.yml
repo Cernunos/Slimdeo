@@ -17,15 +17,17 @@ jobs:
     needs: maven-seed
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Ubuntu 24.04 (AV1 integration)
             os: ubuntu-24.04
+            timeout_minutes: 15
           - name: Windows (AV1 integration)
             os: windows-2025
+            timeout_minutes: 25
 
     steps:
       - name: Check out the repository

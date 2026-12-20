@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.application.conversion;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
+import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
+import cernunos.slimdeo.domain.quality.ChromaMeasurement;
+import cernunos.slimdeo.domain.quality.PublicationEvidence;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
+import cernunos.slimdeo.domain.quality.VmafMeasurement;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
+import cernunos.slimdeo.infrastructure.files.LocalConversionWorkspace;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class AdaptiveAv1ConversionTest {
+    private static final List<Integer> EXCERPT_GRID = List.of(38, 32, 26, 20, 17, 15);
+    private static final int SOURCE_BYTES = 1_000;
+    private static final int SOURCE_FRAMES = 1_309;
+    private static final EncodingToolStatus TOOLS =
+            new EncodingToolStatus(Optional.of("8.1.4"), Optional.of("8.1.4"), true, true);
+
+    @Test
+    void explores15Then10Then12AndPublishesOnlyTheSmallestVerifiedCandidate(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.empty(), Map.of(
+                15, new Trial("94.287831", 570),
+                10, new Trial("97.20", 860),
+                12, new Trial("95", 700)));
+
+        var result = fixture.convert();
+
+        assertEquals(EXCERPT_GRID, fixture.samples);
+        fixture.assertAttempts(15, 10, 12);
+        assertTrue(fixture.crf10RetainedAt12);
+        assertTrue(result.published());
+        assertEquals(Optional.of(BigDecimal.valueOf(95)), result.vmafScore());
+        assertEquals(12, result.crf());
+        assertEquals(700, result.candidateBytes());
+        fixture.assertPublished(12);
+    }
+
+    @Test
+    void preservesAnEarlierVerifiedCandidateWhenRefinementFailsAMediaCheck(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.empty(), Map.of(
+                15, new Trial("94.287831", 570),
+                10, new Trial("97.20", 860),
+                12, new Trial("95.20", 700, CheckResult.FAILED)));
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(15, 10, 12);
+        assertTrue(fixture.crf10RetainedAt12);
+        assertEquals(Optional.of("TIMELINE_CHANGED"), fixture.attempts.getLast().outcomeCode());
+        assertEquals(10, result.crf());
+        fixture.assertPublished(10);
+    }
+
+    @Test
+    void keepsTheVerifiedCandidateWhenRefinementRunsOutOfWorkspace(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.empty(), Map.of(
+                15, new Trial("94.287831", 570),
+                10, new Trial("97.20", 860),
+                12, new Trial("95.20", 700)));
+        fixture.workspaceFullAtCrf = OptionalInt.of(12);
+
+        assertEquals(10, fixture.convert().crf());
+        fixture.assertAttempts(15, 10, 12);
+        assertEquals(EncodingAttempt.Outcome.FAILED, fixture.attempts.getLast().outcome());
+        fixture.assertPublished(10);
+    }
+
+    @Test
+    void retainsTheSmallestVerifiedCandidateEvenWhenLaterEligibleCandidatesAreLarger(@TempDir Path root)
+            throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(10), Map.of(
+                10, new Trial("97.20", 650),
+                12, new Trial("95.15", 720),
+                11, new Trial("96.01", 680),
+                13, new Trial("95", 690)));
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(10, 12, 11, 13);
+        assertTrue(fixture.attempts.stream().allMatch(attempt -> attempt.outcome() == EncodingAttempt.Outcome.PASSED));
+        assertEquals(650, result.candidateBytes());
+        fixture.assertPublished(10);
+    }
+
+    @Test
+    void usesALocalHintAsTheFirstEncodeAndRecoversFromAMissedTarget(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(12), Map.of(
+                12, new Trial("94.962421", 684),
+                10, new Trial("95", 860)));
+
+        var result = fixture.convert();
+
+        assertTrue(fixture.samples.isEmpty());
+        fixture.assertAttempts(12, 10);
+        assertEquals(Optional.of("BELOW_QUALITY_TARGET"), fixture.attempts.getFirst().outcomeCode());
+        assertEquals(10, result.crf());
+        fixture.assertPublished(10);
+    }
+
+    @Test
+    void retriesExcerptsOnceAfterAnExhaustedHintAndReusesThePreviousIntegralMeasurement(@TempDir Path root)
+            throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(30), Map.of(
+                30, new Trial("89", 300),
+                25, new Trial("91", 370),
+                20, new Trial("93", 450),
+                15, new Trial("94.287831", 570),
+                10, new Trial("95", 860)));
+
+        var result = fixture.convert();
+
+        assertEquals(4, fixture.encodingsBeforeFirstExcerpt);
+        assertEquals(EXCERPT_GRID, fixture.samples);
+        fixture.assertAttempts(30, 25, 20, 15, 10);
+        assertTrue(result.published());
+        assertEquals(Optional.of(BigDecimal.valueOf(95)), result.vmafScore());
+        assertEquals(860, result.candidateBytes());
+        fixture.assertPublished(10);
+    }
+
+    @Test
+    void cancellationWithAnAlreadyVerifiedCandidatePreservesTheOriginal(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(10), Map.of(10, new Trial("97.20", 860)));
+        fixture.cancelAtCrf = OptionalInt.of(10);
+
+        try {
+            assertThrows(InterruptedException.class, fixture::convert);
+        } finally {
+            Thread.interrupted();
+        }
+
+        fixture.assertAttempts(10);
+        assertTrue(fixture.prepared.isEmpty());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    private record Trial(String vmaf, int bytes, CheckResult timeline) {
+        Trial(String vmaf, int bytes) {
+            this(vmaf, bytes, CheckResult.PASSED);
+        }
+    }
+
+    private static final class Fixture implements Av1Encoder, Av1Verifier, ConvertAv1.Observer {
+        private final Path source;
+        private final Path destination;
+        private final OptionalInt hint;
+        private final Map<Integer, Trial> trials;
+        private final List<Integer> samples = new ArrayList<>();
+        private final List<EncodingAttempt> attempts = new ArrayList<>();
+        private final List<Integer> encodings = new ArrayList<>();
+        private final List<Integer> prepared = new ArrayList<>();
+        private final List<Path> workDirectories = new ArrayList<>();
+        private OptionalInt cancelAtCrf = OptionalInt.empty();
+        private OptionalInt workspaceFullAtCrf = OptionalInt.empty();
+        private int encodingsBeforeFirstExcerpt = -1;
+        private boolean crf10RetainedAt12;
+
+        Fixture(Path directory, OptionalInt hint, Map<Integer, Trial> trials) throws IOException {
+            source = Files.write(directory.resolve("source.mp4"), bytes(SOURCE_BYTES, 7));
+            destination = directory.resolve("output.mkv");
+            this.hint = hint;
+            this.trials = trials;
+        }
+
+        Av1ConversionResult convert() throws IOException, InterruptedException {
+            return new ConvertAv1(this, this, new LocalConversionWorkspace(), () -> TOOLS)
+                    .convertAfterToolCheck(source, destination, 95, AudioMode.COPY, VideoTreatment.PRESERVE,
+                            ignored -> { }, this, TOOLS);
+        }
+
+        @Override
+        public boolean supportsAdaptiveCrf() {
+            return true;
+        }
+
+        @Override
+        public Recipe recipe(Path source, Path directory) {
+            return new Recipe(OptionalInt.of(6), Optional.of("test-av1-v1"), EXCERPT_GRID);
+        }
+
+        @Override
+        public OptionalInt suggestedCrf(Recipe recipe) {
+            return hint;
+        }
+
+        @Override
+        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+            if (samples.isEmpty()) {
+                encodingsBeforeFirstExcerpt = encodings.size();
+            }
+            samples.add(crf);
+            return BigDecimal.valueOf(94);
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf) throws IOException {
+            assertFalse(Files.exists(destination));
+            var attempt = trials.get(crf);
+            if (attempt == null) {
+                throw new AssertionError("Unexpected CRF " + crf);
+            }
+            if (crf == 12) {
+                crf10RetainedAt12 = Files.exists(candidate.resolveSibling("candidate-10.mkv"));
+            }
+            encodings.add(crf);
+            workDirectories.add(candidate.getParent());
+            Files.write(candidate, bytes(attempt.bytes(), crf));
+            if (workspaceFullAtCrf.orElse(-1) == crf) {
+                throw ConversionFailure.fullWorkspace(new IOException("Confirmed full staging volume"));
+            }
+        }
+
+        @Override
+        public Duration validateSource(Path source, Path directory) {
+            return Duration.ofSeconds(22);
+        }
+
+        @Override
+        public PublicationEvidence verify(Path source, Path candidate, Path directory) throws IOException {
+            var trial = trials.get(encodings.getLast());
+            var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
+            for (var check : MediaCheck.values()) {
+                checks.put(check, CheckResult.PASSED);
+            }
+            checks.put(MediaCheck.TIMELINE, trial.timeline());
+            var frames = OptionalLong.of(SOURCE_FRAMES);
+            var measurement = new VmafMeasurement("vmaf", "vmaf_v0.6.1", new BigDecimal(trial.vmaf()),
+                    Coverage.FULL_FILE, frames);
+            var chroma = new ChromaMeasurement(SOURCE_FRAMES, BigDecimal.valueOf(42), BigDecimal.valueOf(43));
+            return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measurement),
+                    checks, Optional.empty(), frames, Optional.of(chroma));
+        }
+
+        @Override
+        public void attempted(EncodingAttempt attempt) {
+            if (attempt.scope() == Coverage.FULL_FILE) {
+                attempts.add(attempt);
+                if (cancelAtCrf.orElse(-1) == attempt.crf()) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        @Override
+        public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult result) {
+            assertFalse(Files.exists(destination));
+            assertEquals("candidate-" + result.crf() + ".mkv",
+                    candidate.identity().canonicalPath().getFileName().toString());
+            prepared.add(result.crf());
+        }
+
+        void assertAttempts(Integer... expected) {
+            assertEquals(List.of(expected), encodings);
+            assertEquals(List.of(expected), attempts.stream().map(EncodingAttempt::crf).toList());
+        }
+
+        void assertPublished(int crf) throws IOException {
+            assertEquals(List.of(crf), prepared);
+            assertArrayEquals(bytes(trials.get(crf).bytes(), crf), Files.readAllBytes(destination));
+            assertOriginalAndCleanup();
+        }
+
+        void assertOriginalAndCleanup() throws IOException {
+            assertArrayEquals(bytes(SOURCE_BYTES, 7), Files.readAllBytes(source));
+            workDirectories.forEach(path -> assertFalse(Files.exists(path), "Workspace remains at " + path));
+        }
+
+        private static byte[] bytes(int size, int fill) {
+            byte[] data = new byte[size];
+            Arrays.fill(data, (byte) fill);
+            return data;
+        }
+    }
+}

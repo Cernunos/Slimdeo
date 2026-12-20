@@ -51,14 +51,7 @@ public final class LocalBatchFiles implements BatchFiles {
         Set<Path> excluded = recursive ? excludedOutputRoots.stream()
                 .flatMap(path -> effectiveOutputExclusion(realRoot, path).stream())
                 .collect(Collectors.toUnmodifiableSet()) : Set.of();
-        var scan = new DirectoryScan(excluded, onProgress, selector);
-        try {
-            Files.walkFileTree(root, Set.of(), recursive ? Integer.MAX_VALUE : 1, scan);
-        } catch (IOException | SecurityException inaccessible) {
-            scan.recordIssue(root, ScanIssue.Reason.UNAVAILABLE);
-        }
-        checkInterrupted();
-        return scan.result();
+        return new DirectoryScan(excluded, onProgress, selector).scan(root, recursive);
     }
 
     @Override
@@ -292,7 +285,7 @@ public final class LocalBatchFiles implements BatchFiles {
         }
     }
 
-    private static BasicFileAttributes attributes(Path path) throws IOException {
+    static BasicFileAttributes attributes(Path path) throws IOException {
         return WorkerWait.during(Kind.FILE_METADATA,
                 () -> Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
     }

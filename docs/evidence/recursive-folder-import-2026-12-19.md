@@ -1,0 +1,11 @@
+# Folder import replay, December 19, 2026
+
+On the frozen RC3 revision `cdd9db9b98a6ab87c68d8247b416efd25b83a9ca`, the maintainer reported that selecting the same folder found its videos with **Include subfolders** disabled and reported no videos with it enabled. The ordinary local-filesystem replay returned the expected one direct video and two videos with descendants enabled. It covered both checkbox states, a two-level descendant and a separate output subtree. The exact Windows empty result remains open.
+
+The before/after regression presents a deeper directory entry before the direct video. On the frozen revision the recursive selector visited the child video before the selected folder's video and the test failed. The correction seeds a pending directory queue with the selected folder, finishes its direct entries and optionally queues eligible children. Discovery and inventory construction share the same loop in both modes. The scan does one enumeration per directory, preserves the sorted inventory and skips unavailable or redirected branches independently. See the [folder import contract](../domain-model.md).
+
+Offline Maven verification on Debian 13 with qualified FFmpeg and media and AV1 integration enabled passed 1,033 of 1,055 declared tests with zero failures and 22 conditional skips. The filesystem suite covered an unreadable descendant, cancellation and nested output exclusion. The large-tree regression covered 10,240 files. ArchUnit, Java complexity, 18 Maven preparation policy tests and the offline packaging preflight also passed.
+
+A warm local synthetic run on the 10,240-file tree found 1,024 videos with either implementation. Two baseline runs had median scan times of 18.1 and 22.9 ms. Two corrected runs had medians of 19.0 and 23.9 ms. These measurements cover local metadata enumeration by filename on Linux. Windows metadata and network-filesystem performance remain unmeasured.
+
+The exact Windows replay uses the same affected directory twice from an empty draft, first without descendants and then with them. Both results must contain the same direct videos. The recursive result must add any eligible descendant videos with their original relative paths. If discovery still reports no videos, retain the discovery observation and the current build revision before attempting the complete Pixel batch.

@@ -3,15 +3,19 @@
 package cernunos.slimdeo.application.batch;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.io.UncheckedIOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.Av1Encoder.Recipe;
 import cernunos.slimdeo.application.conversion.ConversionFailure;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
@@ -19,6 +23,7 @@ import cernunos.slimdeo.application.conversion.ConvertAv1;
 import cernunos.slimdeo.application.conversion.EncodingAttempt;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
+import cernunos.slimdeo.application.history.CrfHistoryHints;
 import cernunos.slimdeo.application.history.StoredAttempt;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
 import cernunos.slimdeo.application.inspection.VideoInfo;
@@ -33,6 +38,7 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
     private final StoredBatch batch;
     private final VideoInspector inspector;
     private final List<StoredRow> rows;
+    private boolean historyUnavailable;
 
     BatchRecorder(BatchStore.Locked locked, StoredBatch batch, VideoInspector inspector) {
         this.locked = locked;
@@ -89,6 +95,13 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
             }
 
             @Override
+            public OptionalInt suggestedCrf(Recipe recipe) throws InterruptedException {
+                var hint = rows.get(index).sourceSha256().flatMap(digest -> profile.flatMap(info ->
+                        CrfHistoryHints.forSource(info, digest, recipe, batch.recipeFor(index), tools)));
+                return hint.isPresent() ? suggest(hint.orElseThrow()) : OptionalInt.empty();
+            }
+
+            @Override
             public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult verifiedResult)
                     throws IOException {
                 var row = rows.get(index);
@@ -126,6 +139,26 @@ final class BatchRecorder implements ConvertAv1Batch.Recording {
         } catch (IOException unavailable) {
             // Encodability is established by the conversion verifier. Profiles are supplemental evidence.
             return Optional.empty();
+        }
+    }
+
+    private OptionalInt suggest(CrfHistoryHints hint) throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Local attempt history reading cancelled");
+        }
+        if (historyUnavailable) {
+            return OptionalInt.empty();
+        }
+        try {
+            return hint.suggest(locked.recentEncodingObservations());
+        } catch (IOException | UncheckedIOException | SecurityException unavailable) {
+            if (Thread.currentThread().isInterrupted() || unavailable instanceof InterruptedIOException) {
+                var cancelled = new InterruptedException("Local attempt history reading cancelled");
+                cancelled.initCause(unavailable);
+                throw cancelled;
+            }
+            historyUnavailable = true;
+            return OptionalInt.empty();
         }
     }
 

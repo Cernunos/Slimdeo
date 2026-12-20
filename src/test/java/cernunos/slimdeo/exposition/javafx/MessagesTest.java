@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -724,6 +725,21 @@ class MessagesTest {
     }
 
     @Test
+    void clearsPendingReportStatusOnWriteFailureAndNamesTheSavedReport() {
+        var french = new Messages(Locale.FRENCH);
+        var dialogs = new BatchDialogs(null, french);
+        var status = new ArrayList<>(List.of(french.text("batch.report.exporting")));
+        var errors = new ArrayList<String>();
+
+        dialogs.showExportFailure(true, new BatchStoreException(BatchStoreException.Reason.WRITE_FAILED), status::add, errors::add);
+
+        assertEquals("", status.getLast());
+        assertTrue(errors.getFirst().contains("dossier local"));
+        assertTrue(dialogs.reportExportError(new FileAlreadyExistsException("rapport.json")).contains("nouveau nom"));
+        assertTrue(french.format("batch.report.exported", "rapport.json").endsWith("rapport.json."));
+    }
+
+    @Test
     void distinguishesUncheckedCapabilitiesWhenFfmpegIsMissing() {
         var french = new Messages(Locale.FRENCH);
         var tools = new EncodingToolStatus(Optional.empty(), Optional.of("8.0.2"), false, false);
@@ -776,9 +792,13 @@ class MessagesTest {
         var french = new Messages(Locale.FRENCH);
         var result = new Av1ConversionResult(Path.of("candidate.mkv"), 99, 14,
                 Optional.of(new BigDecimal("98.997")), 2000, 1000, Optional.of("BELOW_QUALITY_TARGET"), false);
+        var update = new Update(0, State.REJECTED, Optional.empty(), Optional.of(result), Optional.empty());
 
-        var report = french.conversionResult(result).lines().toList();
+        var report = french.batchUpdate(update).lines().toList();
 
+        assertEquals("Non enregistrée", french.batchStatus(update));
+        assertEquals("Non enregistrées", french.text("batch.filter.REJECTED"));
+        assertEquals("Sorties non enregistrées 18", french.format("batch.results.outcome.REJECTED", 18));
         assertEquals("La sortie a été refusée, car le score VMAF est inférieur à la cible choisie.", report.getFirst());
         assertTrue(report.contains("Étape  Vérification intégrale"));
         assertTrue(report.contains("Cible VMAF  99 points"));

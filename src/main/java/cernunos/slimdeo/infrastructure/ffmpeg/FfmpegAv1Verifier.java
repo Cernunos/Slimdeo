@@ -28,10 +28,10 @@ import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
 import cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.Tracks;
 import cernunos.slimdeo.infrastructure.ffmpeg.ProbeRows.Row;
 
+import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.decodeFrameReport;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.frameDuration;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.framePeriod;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegFrameTiming.progressiveFrame;
-import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTrackLayout.PICTURE_FIELDS;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.close;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.positiveDuration;
 import static cernunos.slimdeo.infrastructure.ffmpeg.FfmpegTimestamps.time;
@@ -44,8 +44,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
     private static final Set<String> SDR_TRANSFERS = Set.of("", "bt709", "gamma22", "gamma28", "smpte170m",
             "smpte240m", "iec61966-2-1", "iec61966-2-4", "bt1361e", "bt2020-10", "bt2020-12");
     private static final Set<String> LOG_TRANSFERS = Set.of("log", "log100", "log316", "log_sqrt");
-    static final String FRAME_FIELDS = "frame=pts,duration,pkt_duration,interlaced_frame,repeat_pict,"
-            + PICTURE_FIELDS + ":frame_side_data=" + QuickTimeDisplay.SIDE_DATA_FIELDS;
     public static boolean supportsSourceTransfer(String transfer) {
         return SDR_TRANSFERS.contains(transfer) || LOG_TRANSFERS.contains(transfer);
     }
@@ -323,7 +321,8 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                                                           Row converted, boolean lutApplied, Optional<QuickTimeDisplay> display,
                                                           QuickTimeVideoTimeline timeline)
             throws IOException, InterruptedException {
-        Path convertedReport = decodeFrameReport(candidate, directory, directory.resolve("candidate-frames.xml"));
+        Path convertedReport = FfmpegFrameTiming.decodePresentationReport(candidate, directory,
+                directory.resolve("candidate-frames.xml"));
         BigDecimal sourceClock = timeBase(source.video());
         BigDecimal candidateClock = timeBase(converted);
         BigDecimal tolerance = tolerance(sourceClock, candidateClock);
@@ -353,8 +352,11 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
                 }
                 var expected = FfmpegFrameTiming.expectedSpan(planned, sourceClock);
                 var actual = FfmpegFrameTiming.candidateSpan(after, candidateOrigin, candidateClock);
-                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance,
-                        planned.pts() != terminalPts, duration)) {
+                boolean interior = planned.pts() != terminalPts;
+                if (!interior) {
+                    actual = FfmpegFrameTiming.terminalSpan(candidate, after, actual, expected, tolerance, duration);
+                }
+                if (!FfmpegFrameTiming.matchesCandidateSpan(actual, expected, previous, tolerance, interior, duration)) {
                     return new FrameMismatch(MediaCheck.TIMELINE);
                 }
                 previous = Optional.of(new FfmpegFrameTiming.PreviousFrame(actual.orElseThrow(), expected));
@@ -366,17 +368,6 @@ public final class FfmpegAv1Verifier implements Av1Verifier {
         } catch (IOException failure) {
             throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
         }
-    }
-
-    private static Path decodeFrameReport(Path input, Path directory, Path report)
-            throws IOException, InterruptedException {
-        try {
-            MediaCommands.runToFile(directory, FfmpegTrackLayout.probe(input, "-err_detect", "explode", "-select_streams", "v:0",
-                    "-show_entries", FRAME_FIELDS), MEDIA_TIMEOUT, report);
-        } catch (IOException failure) {
-            throw ConversionFailure.operation(ConversionFailure.Reason.VIDEO_DECODE, failure);
-        }
-        return report;
     }
 
     private static boolean progressive(String fieldOrder) {

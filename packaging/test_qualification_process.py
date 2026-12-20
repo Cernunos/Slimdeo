@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import os
+from decimal import Decimal
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,32 @@ import time
 import unittest
 
 from windows.process_job import GATED_LAUNCHER, INTERRUPTED, WindowsProcessJob
+
+
+class PublicationRefusalsTest(unittest.TestCase):
+    def test_size_refusal_remains_evidenced_when_a_later_attempt_misses_quality(self):
+        from qualify import refusal_evidence
+        with tempfile.TemporaryDirectory() as work:
+            state = Path(work)
+            self.write_attempt(state / "attempt-1.properties", "96", 1_200, "NO_SIZE_GAIN")
+            self.write_attempt(state / "attempt-2.properties", "94.96", 900, "BELOW_QUALITY_TARGET")
+            self.assertEqual([("NO_SIZE_GAIN", Decimal(96), 1_200),
+                              ("BELOW_QUALITY_TARGET", Decimal("94.96"), 900)],
+                             refusal_evidence(state, 95, 1_000))
+
+    def test_eligible_measurement_cannot_count_as_a_refusal(self):
+        from qualify import refusal_evidence
+        with tempfile.TemporaryDirectory() as work:
+            state = Path(work)
+            self.write_attempt(state / "attempt-1.properties", "95", 900, "NO_SIZE_GAIN")
+            with self.assertRaisesRegex(RuntimeError, "contradicts the measured quality or size"):
+                refusal_evidence(state, 95, 1_000)
+
+    @staticmethod
+    def write_attempt(path, score, candidate, reason):
+        path.write_text(f"scope=FULL_FILE\nvmaf_coverage=FULL_FILE\noutcome=REJECTED\ntarget_vmaf=95\n"
+                        f"vmaf_score={score}\nmeasured_source_bytes=1000\ncandidate_bytes={candidate}\n"
+                        f"outcome_code={reason}\n", encoding="utf-8")
 
 
 class GatedLauncherTest(unittest.TestCase):

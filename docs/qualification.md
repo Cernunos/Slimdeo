@@ -76,6 +76,8 @@ For versioned publication receipts, check the exact model, gate results, expecte
 
 For upgrades, use the public beta to save a partially completed batch, then restore and resume on the candidate. Verify the approved recipe, stable identities, original digests and occupied destination. Reopen history and compare the anonymized report. A historical publication retains its measured result and the coverage actually recorded, while a later replacement changes its current availability. The dated replay records the released package and the portable regression fixture. [Upgrade compatibility evidence](evidence/lot-b-upgrade-compatibility-2026-12-17.md)
 
+For desktop diagnostic export, display an active or archived batch containing published and refused rows. Disconnect the media volume after displaying the results and export to a writable local NTFS or ext4 folder. The JSON must reflect the displayed output observations with `output_status_basis: DISPLAYED_SNAPSHOT`, preserve recorded measurements and remain free of private paths, names and fingerprints. Check the pending, success and write-failure feedback and verify that an occupied JSON destination is preserved.
+
 ## Short physical pilot before RC
 
 Use the most recently qualified exact **Installable beta** artifacts, not the experimental CPU/AMF kit. The dated acceptance-readiness record identifies the current verified artifact; later PRs must supply their own identities. This pilot verifies product behavior before investing hours in long batches and does not replace full RC qualification.

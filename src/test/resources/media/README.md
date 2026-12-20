@@ -120,6 +120,70 @@ PY
 
 Aligned 30 packets: `468f2a88e50e972daa70f1d858a978d1c66c5311052da5ab37de710d0638c0cd`; missing terminal (29): `02f338a590eddd491d143a1ced68b9150f2ca7f7f6f4a3e512317ddc0f4c70d1`. Other tests shift an internal timestamp, alter MIME/display matrix or conflict nclx vs stream BT.709. Frame 10 is 34.333 ms in source; Matroska block 33 ms and next PTS 34 ms later. Check adjacent PTS and final duration.
 
+For `pixel-single-mett-srgb-24khz.mp4.gz.b64`, generate a 30-frame limited-range sRGB variant with stereo AAC LC at 24 kHz. The same metadata builder introduces the 312-tick gap after the first audio packet. The integration test sets the identity display matrix and adds an empty 77-tick audio edit. It verifies the complete output and rejects a 25 ms audio shift with unchanged decoded samples.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'testsrc2=size=96x72:rate=30' \
+  -f lavfi -i 'aevalsrc=0.1*sin(2*PI*440*t)|0.1*sin(2*PI*733*t):s=24000' -t 1.0 \
+  -c:v libx265 -preset medium -profile:v main -crf 9 -pix_fmt yuv420p -g 6 -bf 0 \
+  -x265-params 'pools=1:frame-threads=1:log-level=error:info=0:scenecut=0:range=limited:colorprim=bt709:transfer=iec61966-2-1:colormatrix=bt709' \
+  -vf 'setsar=1,setparams=range=limited:colorspace=bt709:color_trc=iec61966-2-1:color_primaries=bt709,settb=1/90000,setpts=N*3000+90*gte(N\,10)-90*gte(N\,20)' \
+  -fps_mode passthrough -enc_time_base:v filter -video_track_timescale 90000 -movie_timescale 24000 \
+  -color_range tv -colorspace bt709 -color_trc iec61966-2-1 -color_primaries bt709 -tag:v hvc1 \
+  -af 'atrim=end_sample=22528' -c:a aac -profile:a aac_low -ac 2 -b:a 64k \
+  -avoid_negative_ts disabled -use_editlist 0 -movflags +write_colr+use_metadata_tags \
+  -metadata 'com.android.capture.fps=120.000000' \
+  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact single-mett-srgb-24khz-base.mp4
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+
+from generate_pixel_mett_corpus import append_slow_motion
+
+fixture = Path('pixel-single-mett-srgb-24khz.mp4')
+append_slow_motion(Path('single-mett-srgb-24khz-base.mp4'), fixture)
+encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+Path('src/test/resources/media', f'{fixture.name}.gz.b64').write_text(
+    '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+Decoded MP4 47,789 bytes, SHA-256 `ad6b0cd5d407665837a04e98b28f34219046deb10865c102608abaed341a9948`.
+
+The leading-edit fixture has 15 video frames and 14 `mett` samples whose intervals match the video starting at its second frame. The version 1 edit describes a 167-tick gap at the 10 kHz movie clock. Its presentation reports start at 1503 ticks at 90 kHz. The unedited packet reports start at zero. The test checks both reports and the original movie box.
+
+```bash
+ffmpeg -nostdin -hide_banner -v error -filter_threads 1 \
+  -f lavfi -i 'color=c=red:size=96x72:rate=60' \
+  -f lavfi -i 'anullsrc=channel_layout=stereo:sample_rate=48000' -t 0.25 \
+  -c:v libx265 -preset medium -profile:v main -crf 9 -pix_fmt yuv420p -g 6 -bf 0 \
+  -x265-params 'pools=1:frame-threads=1:log-level=error:info=0:scenecut=0:range=full:colorprim=bt709:transfer=bt709:colormatrix=bt709' \
+  -vf 'setsar=1,scale=in_range=tv:out_range=pc,setparams=range=full:colorspace=bt709:color_trc=bt709:color_primaries=bt709,settb=1/90000,setpts=N*1500+30*gte(N\,5)-30*gte(N\,10)' \
+  -fps_mode passthrough -enc_time_base:v filter -video_track_timescale 90000 -movie_timescale 10000 \
+  -color_range pc -colorspace bt709 -color_trc bt709 -color_primaries bt709 -tag:v hvc1 \
+  -c:a aac -profile:a aac_low -ac 2 -b:a 64k -avoid_negative_ts disabled -use_editlist 0 \
+  -movflags +write_colr -fflags +bitexact -flags:v +bitexact -flags:a +bitexact mett-leading-base.mp4
+PYTHONPATH=tools python3 - <<'PY'
+from base64 import b64encode
+from gzip import compress
+from pathlib import Path
+from textwrap import wrap
+
+from generate_pixel_mett_corpus import append_slow_motion
+
+fixture = Path('pixel-single-mett-leading-edit.mp4')
+append_slow_motion(Path('mett-leading-base.mp4'), fixture, leading_edit=True)
+encoded = b64encode(compress(fixture.read_bytes(), mtime=0)).decode('ascii')
+Path('src/test/resources/media', f'{fixture.name}.gz.b64').write_text(
+    '\n'.join(wrap(encoded, 76)) + '\n', encoding='ascii', newline='\n')
+PY
+```
+
+The decoded fixture is 2,996 bytes with SHA-256 `d0287461ea458f6a6a6f7bc7018fba8b9d492f8adff2dfedc167e03ec8bf731c`.
+
 ## Pixel Motion Photo with three mett tracks
 
 30 H.264 High full-range BT.709 frames at 25 fps, -90° rotation, two sine waves AAC LC stereo 48 kHz. Initial audio gap, last video/audio table duration zero. Archive three zero-duration mett samples, including point track omitted by ffprobe packet reports.

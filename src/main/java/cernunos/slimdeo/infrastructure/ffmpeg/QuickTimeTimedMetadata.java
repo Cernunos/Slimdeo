@@ -174,7 +174,6 @@ final class QuickTimeTimedMetadata {
             }
             var metadata = readTimedTrack(file, trackChildren, budget, profile, mediaData);
             if (metadata.isPresent()) {
-                checkEdits(file, trackChildren);
                 tracks.put(trackId, metadata.orElseThrow());
             }
         }
@@ -219,8 +218,9 @@ final class QuickTimeTimedMetadata {
                 ? Optional.of(QuickTimeMetadataSampleTables.readClock(file, required(mediaChildren, type("mdhd"))))
                 : Optional.<QuickTimeMetadataSampleTables.Clock>empty();
         checkLocalDataReference(file, information);
+        var edit = readEdits(file, track, profile);
         var samples = QuickTimeMetadataSampleTables.read(file, table, budget, clock, mett, profile, mediaData,
-                contains(track, EDTS));
+                edit);
         return Optional.of(new MetadataTrack(samples, mett));
     }
 
@@ -273,11 +273,23 @@ final class QuickTimeTimedMetadata {
         }
     }
 
-    private static void checkEdits(RandomAccessFile file, List<Box> track) throws IOException, InterruptedException {
+    private static Optional<Edit> readEdits(RandomAccessFile file, List<Box> track, TimedMetadataProfile profile)
+            throws IOException, InterruptedException {
         if (!contains(track, EDTS)) {
-            return;
+            return Optional.empty();
         }
-        var edits = required(children(file, required(track, EDTS)), type("elst"));
+        try {
+            var edits = required(children(file, required(track, EDTS)), type("elst"));
+            return Optional.of(readEditList(file, edits));
+        } catch (IsoMediaBoxes.InvalidBox failure) {
+            if (profile == TimedMetadataProfile.PIXEL_SLOW_MOTION) {
+                throw QuickTimeSynchronizedMetadata.unsupported(failure);
+            }
+            throw failure;
+        }
+    }
+
+    private static Edit readEditList(RandomAccessFile file, Box edits) throws IOException {
         boolean wide = switch ((int) readUint(file, edits, 0)) {
             case 0 -> false;
             case 0x01000000 -> true;
@@ -288,13 +300,12 @@ final class QuickTimeTimedMetadata {
         if (count == 0 || count > 2 || edits.payloadLength() != 8 + count * entryBytes) {
             throw invalid("The QuickTime timed metadata requires one media edit and at most one leading empty edit.");
         }
-        if (count == 2) {
-            checkEdit(file, wide, true);
-        }
-        checkEdit(file, wide, false);
+        long leadingDuration = count == 2 ? readEdit(file, wide, true).duration() : 0;
+        var media = readEdit(file, wide, false);
+        return new Edit(leadingDuration, media.duration(), media.start());
     }
 
-    private static void checkEdit(RandomAccessFile file, boolean wide, boolean empty) throws IOException {
+    private static EditSegment readEdit(RandomAccessFile file, boolean wide, boolean empty) throws IOException {
         long duration = wide ? file.readLong() : Integer.toUnsignedLong(file.readInt());
         long mediaStart = wide ? file.readLong() : file.readInt();
         int rate = file.readInt();
@@ -302,6 +313,7 @@ final class QuickTimeTimedMetadata {
         if (duration <= 0 || !validStart || rate != 0x00010000) {
             throw invalid("A QuickTime timed metadata edit has an unsupported start, duration or rate.");
         }
+        return new EditSegment(duration, mediaStart);
     }
 
     private static List<Box> children(RandomAccessFile file, Box box) throws IOException, InterruptedException {
@@ -325,6 +337,10 @@ final class QuickTimeTimedMetadata {
     private static boolean contains(List<Box> boxes, int type) {
         return boxes.stream().anyMatch(box -> box.type() == type);
     }
+
+    record Edit(long leadingDuration, long mediaDuration, long mediaStart) { }
+
+    private record EditSegment(long duration, long start) { }
 
     private record MetadataTrack(Samples samples, Optional<MettSampleDescription> mett) { }
 }

@@ -35,7 +35,8 @@ public final class WorkspaceForecastModel {
         }
         try {
             long sampled = Math.addExact(Math.addExact(preparedBytes, sampledMkvBytes), excerptReport(sample));
-            long full = Math.addExact(mkvUpperBytes, fullReports(sample));
+            // The retained eligible candidate can occupy almost as many bytes as the source.
+            long full = Math.addExact(Math.addExact(mkvUpperBytes, fullReports(sample)), sourceBytes - 1);
             long peak = Math.addExact(Math.max(sampled, full), ALLOCATION_MARGIN);
             return Optional.of(new WorkspaceForecast(peak, Math.min(sourceBytes - 1, mkvUpperBytes)));
         } catch (ArithmeticException unrepresentable) {

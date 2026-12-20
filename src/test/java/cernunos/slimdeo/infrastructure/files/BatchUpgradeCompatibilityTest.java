@@ -139,6 +139,13 @@ class BatchUpgradeCompatibilityTest {
         assertTrue(replacedReport.contains("\"complete_proof_unknown\": 1"));
         assertTrue(replacedReport.contains("\"complete_proof_recorded\": 1"));
 
+        Path displayedReport = directory.resolve("displayed.json");
+        controller.exportDiagnosticReport(archived, displayedReport);
+        String fromDisplay = Files.readString(displayedReport);
+        assertTrue(fromDisplay.contains("\"output_status_basis\": \"DISPLAYED_SNAPSHOT\""));
+        assertTrue(fromDisplay.contains("\"output_status\": \"MATCHES\""));
+        assertFalse(fromDisplay.contains("\"output_status\": \"REPLACED\""));
+
         UUID rowId = archived.rowIds().getFirst();
         var blocked = assertThrows(BatchActionException.class, () -> controller.openPublished(BETA_BATCH, rowId));
         assertEquals(BatchActionException.Reason.OUTPUT_REPLACED, blocked.reason());
