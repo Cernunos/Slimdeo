@@ -178,9 +178,11 @@ public final class ConvertAv1 {
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
-                int firstCrf = initialCrf(input, inspected, staging, target, recipe, progress, observer, reuse, costs);
-                var fullFile = new Av1FullFileConversion(encoder, staging, recipe, progress, observer, inspected, costs);
-                result = fullFile.convert(input, output, firstCrf, target);
+                var fullFile = new Av1FullFileConversion(encoder, staging, recipe, progress, observer, inspected, costs,
+                        () -> sampledCrf(input, inspected, staging, target, recipe, progress, observer, reuse, costs));
+                var historicalCrf = encoder.supportsAdaptiveCrf()
+                        ? observer.suggestedCrf(recipe.encoding()) : OptionalInt.empty();
+                result = fullFile.convert(input, output, historicalCrf, target);
                 costs.finish();
                 result = result.withCosts(costs.completed());
             }
@@ -285,15 +287,9 @@ public final class ConvertAv1 {
 
     record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) { }
 
-    private int initialCrf(Path input, Av1Verifier.PreparedSource inspected, Staging staging, QualityTarget target,
+    private int sampledCrf(Path input, Av1Verifier.PreparedSource inspected, Staging staging, QualityTarget target,
                            MediaRecipe recipe, Consumer<Progress> progress, Observer observer, boolean reuse,
                            StageCosts costs) throws IOException, InterruptedException {
-        if (encoder.supportsAdaptiveCrf()) {
-            var suggestion = observer.suggestedCrf(recipe.encoding());
-            if (suggestion.isPresent() && suggestion.getAsInt() >= 1 && suggestion.getAsInt() <= 63) {
-                return suggestion.getAsInt();
-            }
-        }
         reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
         var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
         var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),

@@ -123,6 +123,27 @@ class AdaptiveAv1ConversionTest {
     }
 
     @Test
+    void retriesExcerptsOnceAfterAnExhaustedHintAndReusesThePreviousIntegralMeasurement(@TempDir Path root)
+            throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(30), Map.of(
+                30, new Trial("89", 300),
+                25, new Trial("91", 370),
+                20, new Trial("93", 450),
+                15, new Trial("94.287831", 570),
+                10, new Trial("95", 860)));
+
+        var result = fixture.convert();
+
+        assertEquals(4, fixture.encodingsBeforeFirstExcerpt);
+        assertEquals(EXCERPT_GRID, fixture.samples);
+        fixture.assertAttempts(30, 25, 20, 15, 10);
+        assertTrue(result.published());
+        assertEquals(Optional.of(BigDecimal.valueOf(95)), result.vmafScore());
+        assertEquals(860, result.candidateBytes());
+        fixture.assertPublished(10);
+    }
+
+    @Test
     void cancellationWithAnAlreadyVerifiedCandidatePreservesTheOriginal(@TempDir Path root) throws Exception {
         var fixture = new Fixture(root, OptionalInt.of(10), Map.of(10, new Trial("97.20", 860)));
         fixture.cancelAtCrf = OptionalInt.of(10);
@@ -157,6 +178,7 @@ class AdaptiveAv1ConversionTest {
         private final List<Path> workDirectories = new ArrayList<>();
         private OptionalInt cancelAtCrf = OptionalInt.empty();
         private OptionalInt workspaceFullAtCrf = OptionalInt.empty();
+        private int encodingsBeforeFirstExcerpt = -1;
         private boolean crf10RetainedAt12;
 
         Fixture(Path directory, OptionalInt hint, Map<Integer, Trial> trials) throws IOException {
@@ -189,6 +211,9 @@ class AdaptiveAv1ConversionTest {
 
         @Override
         public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+            if (samples.isEmpty()) {
+                encodingsBeforeFirstExcerpt = encodings.size();
+            }
             samples.add(crf);
             return BigDecimal.valueOf(94);
         }

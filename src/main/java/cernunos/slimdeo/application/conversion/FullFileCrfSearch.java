@@ -44,6 +44,20 @@ final class FullFileCrfSearch {
         return maximumAttempts;
     }
 
+    /** Replays only observations the current search would have requested. */
+    OptionalInt reuse(FullFileCrfSearch previousSearch, OptionalInt requested) {
+        while (requested.isPresent()) {
+            int crf = requested.getAsInt();
+            var measured = previousSearch.trials.stream().filter(trial -> trial.crf() == crf).findFirst();
+            if (measured.isEmpty()) {
+                return requested;
+            }
+            Trial trial = measured.orElseThrow();
+            requested = next(crf, trial.decision(), trial.evidence());
+        }
+        return requested;
+    }
+
     OptionalInt next(int crf, PublicationDecision decision, PublicationEvidence evidence) {
         if (!adaptive) {
             return nextGridSetting(crf, decision);
@@ -121,7 +135,11 @@ final class FullFileCrfSearch {
         return lower + (upper - lower) / 2;
     }
 
-    private static boolean canExplore(PublicationDecision decision) {
+    static boolean supportsCrf(int crf) {
+        return crf >= MIN_CRF && crf <= MAX_CRF;
+    }
+
+    static boolean canExplore(PublicationDecision decision) {
         return decision == PublicationDecision.ELIGIBLE || decision == PublicationDecision.NO_SIZE_GAIN
                 || qualityBelow(decision);
     }

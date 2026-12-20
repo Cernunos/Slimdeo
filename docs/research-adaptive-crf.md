@@ -16,9 +16,10 @@ The first implementation adapts to measurements on the current video and uses co
 | Target reached but no byte reduction | Explore a higher CRF within the native range. |
 | Eligible candidate | Keep it in the private workspace while useful remaining attempts run. Keep the smaller verified candidate each time. |
 | Valid and invalid settings bracket a useful range | Try an untested CRF between the measurements. The bracket is a search heuristic. |
+| History-led search stops on retryable evidence with no eligible candidate | Restart once from the existing excerpt search. Carry the CRFs already measured forward so the restart skips duplicate encodes. |
 | Little useful headroom, native boundary, proof failure or attempt budget exhausted | Stop exploration. Publish only the retained eligible candidate after revalidation. |
 
-The native range is 1–63 and the initial full-file budget is four distinct attempts. The wide move is five CRF units for a deficit of at least 0.5 VMAF point with at least 20% measured savings. The near move is two units, and a best candidate within 0.25 point of target ends refinement. These are engineering defaults to compare in the campaign. They never modify the publication threshold. The loop retains an eligible candidate plus the current temporary candidate at most. The space forecast reserves room for the retained file in the full-file phase.
+The native range is 1–63. The usual path allows up to four distinct full-file encodes. A history-led path that stops on retryable evidence without an eligible candidate may restart once from the existing excerpt search, for up to eight actual encodes across both paths. Both paths skip CRFs already measured for the file. The wide move is five CRF units for a deficit of at least 0.5 VMAF point with at least 20% measured savings. The near move is two units, and a best candidate within 0.25 point of target ends refinement. These are engineering defaults to compare in the campaign. They never modify the publication threshold. The loop retains an eligible candidate plus the current temporary candidate at most. The space forecast reserves room for the retained file in the full-file phase.
 
 The acceptance trace starts at 15 with a small candidate below target, tries 10, keeps it if eligible, then tries 12. A smaller eligible 12 replaces 10. A failed or larger 12 leaves the previous eligible candidate available. The next technically comparable video can begin at the learned CRF. If its integral measurement falls short, the same search resumes. The synthetic and deterministic traces are functional tests. Any measured outcome on the original Pixel clip belongs to its separate exact replay.
 
@@ -44,11 +45,27 @@ The frozen `efee244` build and the adaptive code processed the same two locally 
 
 This is a functional replay with two synthetic clips and fresh local state. The adaptive arm used four full encodes per clip. The baseline used one. The timing samples were taken alongside integration tests, so a controlled timing comparison remains part of the campaign. The deterministic batch test separately validates learning on a new compatible source and a warm-start miss after restart.
 
+### Synthetic reserve and history fallback
+
+The pilot used seven held-out synthetic clips totaling 7,128,646 source bytes at VMAF 95. The dense reference measured CRF 1–63 with the native encoder and full-file verifier and retained the smallest admissible candidate for each clip. The two chronological runs per policy each processed 13 clips, six earlier calibration clips followed by the same seven reserve clips. The cold run processed each reserve clip with a fresh state. Savings and coverage in the table apply to the reserve, and paired batch timings include all 13 clips.
+
+| Arm | Verified reserve outputs | Reserve bytes saved | Median paired full-batch wall time |
+| --- | ---: | ---: | ---: |
+| Dense native measurement | 7 of 7 | 5,052,202 | — |
+| Frozen descending search | 7 of 7 | 4,595,655 | 18.89 s |
+| Initial adaptive search with warm history | 6 of 7 | 4,563,803 | 26.98 s |
+| Adaptive search with isolated cold starts | 7 of 7 | 4,973,040 | — |
+| Adaptive search with warm history and sampled restart | 7 of 7 | 4,850,848 | 35.62 s |
+
+Cold adaptive search saved 377,385 more bytes than the frozen predecessor and came within 79,162 bytes of the best measured dense result. The initial warm arm used a history hint on six reserve clips in each run. Its search exhausted the attempt budget on S13 at CRF 27 and VMAF 94.286105. The cold arm verified S13 at CRF 24 and VMAF 95.356612. The frozen predecessor also published S13. These paired warm runs establish a longer elapsed time and a lost publication for the initial policy on this corpus. The isolated cold runs establish coverage and savings, with a different timing protocol.
+
+The observed miss motivated the single sampled restart. In both corrected warm replays S13 attempted 42, 37, 32 and 27, sampled the clip, then attempted 20, 22, 24 and 26. It published CRF 24 at 95.356612, reducing 1,220,853 bytes to 933,808. Five reserve files still skipped excerpts. No file repeated a full-file CRF, and the original fingerprints matched after all runs. The paired baseline in this second measurement saved the same 4,595,655 bytes and had a median full-batch duration of 18.74 seconds. The corrected warm arm saved 255,193 more bytes on the reserve with a longer full-batch duration. This synthetic experiment shows why the hint needs a fallback. A representative real corpus remains necessary for timing and learning claims.
+
 ## Methods to compare
 
 | Method | Proposed use | Cost and evidence to collect |
 | --- | --- | --- |
-| Deterministic adaptive policy | Start with the implementation above. Measure whether one-step neighbor checks or wider steps improve coverage and net savings over the four-attempt default. | Count full attempts and the complete row duration, including validation, fingerprints and cleanup. |
+| Deterministic adaptive policy | Start with the implementation above. Measure whether one-step neighbor checks or wider steps improve coverage and net savings over the usual four-attempt path. Measure the additional value and cost of the sampled restart separately. | Count distinct full attempts and the complete row duration, including validation, fingerprints and cleanup. |
 | Cohort statistics | Compare a median of compatible per-source winners with a nearest-neighbor estimator. Test the value of resolution, cadence, source codec, pixel format and bitrate per pixel and frame under the same encoder recipe, tool versions and model. | Give each distinct source one vote. Measure hint coverage, misses, end-to-end speed, and changes in published bytes. Record unsuccessful trials to estimate the local boundary. |
 | Small tabular predictor | Compare regularized regression and gradient-boosted trees. Predict full-file quality, size ratio and elapsed cost separately with uncertainty. Use the resulting estimates to rank the next unevaluated CRF. | Start with metadata already read, then add inexpensive content features or a measured anchor only when their net contribution is demonstrated. Evaluate model calibration and rare profile behavior. |
 | Constrained or multi-fidelity optimization | Compare a cost-aware policy that promotes informative excerpt trials to whole-video trials. Deploy only if it improves the measured objective beyond simpler approaches. | Carry excerpt and integral observations separately. Measure uncertainty and cost of obtaining each observation. [Constrained Bayesian optimization](https://arxiv.org/abs/1403.5607) · [Multi-fidelity bandits](https://proceedings.neurips.cc/paper_files/paper/2016/file/2ba596643cbbbc20318224181fa46b28-Paper.pdf) |

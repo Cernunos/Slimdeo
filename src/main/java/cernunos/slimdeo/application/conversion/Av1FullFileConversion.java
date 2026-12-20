@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.Av1Verifier.PreparedSource;
@@ -33,9 +34,10 @@ final class Av1FullFileConversion {
     private final Observer observer;
     private final PreparedSource inspected;
     private final StageCosts costs;
+    private final SampledStart sampledStart;
 
     Av1FullFileConversion(Av1Encoder encoder, Staging staging, MediaRecipe recipe, Consumer<Progress> progress,
-                          Observer observer, PreparedSource inspected, StageCosts costs) {
+                          Observer observer, PreparedSource inspected, StageCosts costs, SampledStart sampledStart) {
         this.encoder = encoder;
         this.staging = staging;
         this.recipe = recipe;
@@ -43,13 +45,14 @@ final class Av1FullFileConversion {
         this.observer = observer;
         this.inspected = inspected;
         this.costs = costs;
+        this.sampledStart = sampledStart;
     }
 
-    Av1ConversionResult convert(Path source, Path destination, int firstCrf, QualityTarget target)
+    Av1ConversionResult convert(Path source, Path destination, OptionalInt historicalCrf, QualityTarget target)
             throws IOException, InterruptedException {
-        var search = new FullFileCrfSearch(recipe.encoding().crfSettings(), firstCrf, target,
-                encoder.supportsAdaptiveCrf());
-        int crf = firstCrf;
+        boolean learned = FullFileCrfSearch.supportsCrf(historicalCrf.orElse(0));
+        int crf = learned ? historicalCrf.getAsInt() : sampledStart.choose();
+        var search = new Search(target, crf, learned);
         Trial best = null;
         for (int attempt = 1; ; attempt++) {
             Path path = staging.directory().resolve("candidate-" + crf + ".mkv");
@@ -57,16 +60,20 @@ final class Av1FullFileConversion {
             try {
                 current = evaluate(source, destination, path, crf, target, attempt, search.maximumAttempts());
             } catch (IOException failure) {
-                if (best == null || !ConversionFailure.isWorkspaceFull(failure) || failure.getSuppressed().length != 0) {
-                    throw failure;
-                }
-                discardPartial(path);
-                return publish(best, false);
+                return recoverAvailableWinner(best, path, failure);
             }
             Trial winner = current.improves(best) ? current : best;
-            var next = search.next(crf, current.decision(), current.candidate().evidence());
+            var next = search.next(crf, current);
             if (next.isEmpty()) {
-                return finish(current, winner);
+                if (winner != null || !search.canRecalibrate(current.decision())) {
+                    return finish(current, winner);
+                }
+                next = recalibrate(search, current);
+                if (next.isEmpty()) {
+                    return current.result();
+                }
+                crf = next.getAsInt();
+                continue;
             }
             observe(current);
             // Only the smallest eligible candidate travels into the next attempt.
@@ -76,6 +83,63 @@ final class Av1FullFileConversion {
             }
             best = winner;
             crf = next.getAsInt();
+        }
+    }
+
+    private Av1ConversionResult recoverAvailableWinner(Trial best, Path current, IOException failure)
+            throws IOException, InterruptedException {
+        if (best == null || !ConversionFailure.isWorkspaceFull(failure) || failure.getSuppressed().length != 0) {
+            throw failure;
+        }
+        discardPartial(current);
+        return publish(best, false);
+    }
+
+    private OptionalInt recalibrate(Search search, Trial current) throws IOException, InterruptedException {
+        observe(current);
+        staging.discard(current.path());
+        return search.recalibrate(sampledStart.choose());
+    }
+
+    @FunctionalInterface
+    interface SampledStart {
+        int choose() throws IOException, InterruptedException;
+    }
+
+    private final class Search {
+        private final QualityTarget target;
+        private final FullFileCrfSearch learned;
+        private final int maximumAttempts;
+        private FullFileCrfSearch active;
+
+        Search(QualityTarget target, int crf, boolean historicalStart) {
+            this.target = target;
+            active = policy(crf);
+            learned = historicalStart ? active : null;
+            maximumAttempts = active.maximumAttempts() * (historicalStart ? 2 : 1);
+        }
+
+        int maximumAttempts() {
+            return maximumAttempts;
+        }
+
+        boolean canRecalibrate(PublicationDecision decision) {
+            return active == learned && FullFileCrfSearch.canExplore(decision);
+        }
+
+        OptionalInt next(int crf, Trial trial) {
+            var next = active.next(crf, trial.decision(), trial.candidate().evidence());
+            return learned != null && active != learned ? active.reuse(learned, next) : next;
+        }
+
+        OptionalInt recalibrate(int crf) {
+            active = policy(crf);
+            return active.reuse(learned, OptionalInt.of(crf));
+        }
+
+        private FullFileCrfSearch policy(int crf) {
+            return new FullFileCrfSearch(recipe.encoding().crfSettings(), crf, target,
+                    encoder.supportsAdaptiveCrf());
         }
     }
 
