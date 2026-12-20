@@ -792,9 +792,13 @@ class MessagesTest {
         var french = new Messages(Locale.FRENCH);
         var result = new Av1ConversionResult(Path.of("candidate.mkv"), 99, 14,
                 Optional.of(new BigDecimal("98.997")), 2000, 1000, Optional.of("BELOW_QUALITY_TARGET"), false);
+        var update = new Update(0, State.REJECTED, Optional.empty(), Optional.of(result), Optional.empty());
 
-        var report = french.conversionResult(result).lines().toList();
+        var report = french.batchUpdate(update).lines().toList();
 
+        assertEquals("Non enregistrée", french.batchStatus(update));
+        assertEquals("Non enregistrées", french.text("batch.filter.REJECTED"));
+        assertEquals("Sorties non enregistrées 18", french.format("batch.results.outcome.REJECTED", 18));
         assertEquals("La sortie a été refusée, car le score VMAF est inférieur à la cible choisie.", report.getFirst());
         assertTrue(report.contains("Étape  Vérification intégrale"));
         assertTrue(report.contains("Cible VMAF  99 points"));
