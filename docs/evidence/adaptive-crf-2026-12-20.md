@@ -26,3 +26,9 @@ The standard `MeasureCrfBatch` driver ran the same two synthetic files through d
 This two-file pilot measured a size benefit with longer cold runs. It cannot characterize execution time on a representative library or quantify the benefit of local history. Use the independent cohorts and separate cold and warm arms in the [qualification campaign](../research-adaptive-crf.md#qualification-campaign).
 
 The exact Pixel file remains on the maintainer's computer. The locally reported CRF 13 result is 94.962421 at 122,076,827 candidate bytes versus 178,423,106 original bytes. It is an authentic below-target result before rounding. The adaptive product run on that file is a separate physical observation. The [handoff](../prompt-prochain-lot.md) carries the exact pending checks.
+
+## Windows CI time allowance
+
+The first adaptive revision `0cd5ae225799e763e7490e6f24d06cf2fb4afde7` completed the Ubuntu CI suite and both hardware fallback jobs. In the [Windows CI job](https://github.com/Cernunos/Slimdeo/actions/runs/50669754212/job/156351270215), the existing 15-minute cap cancelled the Maven step while the full native suite was still running. All 100 completed test classes reported zero failures or errors before the cap. Sony AV1 workflow, portrait MP4 and AV1 conversion integration took 115.20, 98.60 and 79.75 seconds respectively, compared with 55.45, 41.34 and 44.13 on the [pre-adaptive Windows run](https://github.com/Cernunos/Slimdeo/actions/runs/50609162882/job/156161746409). These hosted job timings establish the need for scheduling headroom. The candidate runs more real full-file verification when exploration is useful.
+
+The Windows integration job now has 25 minutes. The Ubuntu job retains 15 minutes. Both run the same tests and keep their required aggregation gate and original preflight limit.
