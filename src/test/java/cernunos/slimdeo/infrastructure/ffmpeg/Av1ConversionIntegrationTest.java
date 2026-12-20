@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import cernunos.slimdeo.application.batch.AnalyzeAv1Batch;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.ConvertAv1Batch;
@@ -212,9 +213,13 @@ class Av1ConversionIntegrationTest {
         assertEquals(25L * FULL_VIDEO_SECONDS, measured.frameCount());
         assertEquals(0, measured.measurement().score().compareTo(published.vmafScore().orElseThrow()));
         assertTrue(measured.measurement().score().compareTo(BigDecimal.valueOf(97)) >= 0);
-        var noGain = updates.get(1).result().orElseThrow();
-        assertEquals("NO_SIZE_GAIN", noGain.rejectionCode().orElseThrow());
-        assertTrue(noGain.candidateBytes() > noGain.sourceBytes());
+        var rejected = updates.get(1).result().orElseThrow();
+        if (rejected.vmafScore().orElseThrow().compareTo(BigDecimal.valueOf(97)) < 0) {
+            assertEquals("BELOW_QUALITY_TARGET", rejected.rejectionCode().orElseThrow());
+        } else {
+            assertEquals("NO_SIZE_GAIN", rejected.rejectionCode().orElseThrow());
+            assertTrue(rejected.candidateBytes() >= rejected.sourceBytes());
+        }
         assertDirectoryContainsOnly(silent, compact, pcm, occupied, directory.resolve("muette-av1.mkv"),
                 directory.resolve("state"));
         for (var entry : protectedHashes.entrySet()) {
@@ -259,8 +264,14 @@ class Av1ConversionIntegrationTest {
             var measured = updates.stream().filter(update -> update.step().orElse(null) == step
                     && update.progress().isPresent()).toList();
             assertFalse(measured.isEmpty());
-            assertEquals(1.0, measured.getLast().progress().orElseThrow());
-            assertTrue(measured.stream().allMatch(update -> update.attempt().orElseThrow() == 1));
+            var attempts = measured.stream().map(update -> update.attempt().orElseThrow()).distinct().toList();
+            assertTrue(attempts.size() <= 4);
+            assertEquals(IntStream.rangeClosed(1, attempts.size()).boxed().toList(), attempts);
+            for (int attempt : attempts) {
+                var last = measured.stream().filter(update -> update.attempt().orElseThrow() == attempt)
+                        .reduce((first, second) -> second).orElseThrow();
+                assertEquals(1.0, last.progress().orElseThrow());
+            }
         }
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
         String csv = Files.readString(export);

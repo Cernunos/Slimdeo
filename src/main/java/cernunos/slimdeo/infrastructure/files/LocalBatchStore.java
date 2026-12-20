@@ -26,6 +26,7 @@ import cernunos.slimdeo.application.batch.StoredBatch;
 import cernunos.slimdeo.application.batch.StoredRow;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.history.AttemptHistory.Journal;
+import cernunos.slimdeo.application.history.AttemptHistory.Observation;
 import cernunos.slimdeo.application.history.StoredAttempt;
 
 import static cernunos.slimdeo.infrastructure.files.BatchStateCodec.MAX_ROW_BYTES;
@@ -248,6 +249,11 @@ public final class LocalBatchStore implements BatchStore, PublishedOutputs {
         @Override
         public Journal readAttemptHistory() throws IOException {
             return journal.readHistory();
+        }
+
+        @Override
+        public List<Observation> recentEncodingObservations() throws IOException {
+            return journal.recentObservations();
         }
 
         @Override

@@ -8,33 +8,23 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.Av1SettingSearch.SamplingMode;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException.Reason;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
-import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
 import cernunos.slimdeo.domain.batch.FileIdentity;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.BatchRecipe;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
-import cernunos.slimdeo.domain.quality.PublicationDecision;
-import cernunos.slimdeo.domain.quality.PublicationEvidence;
-import cernunos.slimdeo.domain.quality.PublicationPolicy;
 import cernunos.slimdeo.domain.quality.QualityTarget;
-import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
-
-import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFailure;
 
 /** Tunes an AV1 conversion and publishes it only after the full candidate passes verification. */
 public final class ConvertAv1 {
@@ -61,6 +51,11 @@ public final class ConvertAv1 {
         }
 
         default void attempted(EncodingAttempt attempt) throws IOException {
+        }
+
+        /** A local hint for the first full encode. The resulting candidate still needs independent proof. */
+        default OptionalInt suggestedCrf(Av1Encoder.Recipe recipe) throws InterruptedException {
+            return OptionalInt.empty();
         }
 
         /** Records the verified candidate before the destination is created. */
@@ -183,12 +178,9 @@ public final class ConvertAv1 {
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
-                reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
-                var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
-                var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),
-                        treatment, mode, progress);
-                result = convertAndVerify(input, output, staging, selection.index(), target, recipe, progress,
-                        observer, inspected, costs);
+                int firstCrf = initialCrf(input, inspected, staging, target, recipe, progress, observer, reuse, costs);
+                var fullFile = new Av1FullFileConversion(encoder, staging, recipe, progress, observer, inspected, costs);
+                result = fullFile.convert(input, output, firstCrf, target);
                 costs.finish();
                 result = result.withCosts(costs.completed());
             }
@@ -291,106 +283,22 @@ public final class ConvertAv1 {
         return status;
     }
 
-    private record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) {
-    }
+    record MediaRecipe(AudioMode audio, VideoTreatment treatment, Av1Encoder.Recipe encoding) { }
 
-    private Av1ConversionResult convertAndVerify(Path source, Path destination, Staging staging, int firstSetting,
-                                                  QualityTarget target, MediaRecipe recipe, Consumer<Progress> progress,
-                                                  Observer observer, Av1Verifier.PreparedSource inspected, StageCosts costs)
-            throws IOException, InterruptedException {
-        var settings = recipe.encoding().crfSettings();
-        for (int index = firstSetting; ; index++) {
-            int crf = settings.get(index);
-            Path candidate = staging.directory().resolve("candidate-" + crf + ".mkv");
-            int attempt = index - firstSetting + 1;
-            var encoding = new AttemptProgress(attempt, settings.size() - firstSetting, progress);
-            reportStage(progress, costs, encoding.snapshot(ConversionStage.ENCODING));
-            long start = System.nanoTime();
-            var verified = encodeAndVerify(source, candidate, staging, crf, recipe, encoding,
-                    progress, observer, start, inspected, costs);
-            PublicationEvidence evidence = verified.evidence();
-            PublicationDecision decision = PublicationPolicy.assess(target, evidence);
-            boolean eligible = decision == PublicationDecision.ELIGIBLE;
-            var result = verified.assessment(destination, target, crf, decision, recipe.encoding(),
-                    recipe.audio(), recipe.treatment().lut().isPresent());
-            if (eligible) {
-                reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
+    private int initialCrf(Path input, Av1Verifier.PreparedSource inspected, Staging staging, QualityTarget target,
+                           MediaRecipe recipe, Consumer<Progress> progress, Observer observer, boolean reuse,
+                           StageCosts costs) throws IOException, InterruptedException {
+        if (encoder.supportsAdaptiveCrf()) {
+            var suggestion = observer.suggestedCrf(recipe.encoding());
+            if (suggestion.isPresent() && suggestion.getAsInt() >= 1 && suggestion.getAsInt() <= 63) {
+                return suggestion.getAsInt();
             }
-            var proof = verified.fingerprint();
-            var proofRead = encoding.candidateRead(eligible ? ConversionStage.PUBLISHING : ConversionStage.VERIFYING);
-            verified.requireUnchanged(staging, proofRead);
-            if (eligible) {
-                observer.beforePublication(proof, result.withCosts(costs.completed()));
-            }
-            recheckMeasuredSource(staging, recipe, evidence, eligible, attempt, progress);
-            observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, crf, recipe.encoding().preset(), elapsedSince(start),
-                    eligible ? Outcome.PASSED : Outcome.REJECTED, result.rejectionCode(), result.vmafScore(), evidence.measurement(),
-                    OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
-                    evidence.mediaChecks(), recipe.encoding().id(), evidence.expectedFrameCount(), evidence.chroma()));
-
-            if ((decision == PublicationDecision.BELOW_QUALITY_TARGET
-                    || decision == PublicationDecision.CHROMA_BELOW_THRESHOLD) && index + 1 < settings.size()) {
-                staging.discard(candidate);
-                continue;
-            }
-            if (eligible) {
-                verified.requireUnchanged(staging, proofRead);
-                staging.checkSourceIdentity();
-                checkCancelled();
-                staging.publish(proof);
-            }
-            return result;
         }
-    }
-
-    private static void recheckMeasuredSource(Staging staging, MediaRecipe recipe, PublicationEvidence evidence,
-                                              boolean eligible, int attempt, Consumer<Progress> progress)
-            throws IOException, InterruptedException {
-        if (eligible || (recipe.encoding().id().isPresent() && evidence.measurement().isPresent())) {
-            // Only associate an integral measurement with the source fingerprint after rechecking it.
-            var phase = eligible ? ConversionStage.PUBLISHING : ConversionStage.VERIFYING;
-            staging.checkSource(read -> progress.accept(Progress.fingerprint(phase, OptionalInt.of(attempt), read)));
-            report(progress, Progress.stage(phase));
-        }
-    }
-
-    private VerifiedCandidate encodeAndVerify(Path source, Path candidate, Staging staging, int crf,
-                                                 MediaRecipe recipe, AttemptProgress encoding, Consumer<Progress> progress,
-                                                 Observer observer, long start, Av1Verifier.PreparedSource inspected,
-                                                 StageCosts costs)
-            throws IOException, InterruptedException {
-        long frames = inspected.frameCount().orElse(0);
-        try {
-            staging.checkSourceIdentity();
-            encoding.during(ConversionStage.ENCODING, () -> {
-                encoder.encode(source, candidate, crf, recipe.audio(), recipe.treatment(),
-                        frames > 0 ? encoding.frames(ConversionStage.ENCODING, frames) : null);
-                return null;
-            });
-        } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "ENCODING_ERROR", failure);
-            throw failure;
-        }
-        try {
-            reportStage(progress, costs, encoding.snapshot(ConversionStage.VERIFYING));
-            staging.checkSourceIdentity();
-            var fingerprint = staging.fingerprintCandidate(candidate, encoding.candidateRead(ConversionStage.VERIFYING));
-            report(progress, encoding.snapshot(ConversionStage.VERIFYING));
-            var evidence = frames > 0 ? inspected.verify(candidate, encoding.frames(ConversionStage.VERIFYING, frames))
-                    : inspected.verify(candidate);
-            if (fingerprint.identity().sizeBytes() != evidence.candidateBytes()) {
-                throw new IOException("The verified candidate size differs from its fingerprint");
-            }
-            staging.checkSourceIdentity();
-            return new VerifiedCandidate(fingerprint, evidence);
-        } catch (IOException | InterruptedException failure) {
-            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "VERIFICATION_ERROR", failure);
-            throw failure;
-        }
-    }
-
-    private static Duration elapsedSince(long start) {
-        return Duration.ofNanos(System.nanoTime() - start);
+        reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
+        var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
+        var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),
+                recipe.treatment(), mode, progress);
+        return recipe.encoding().crfSettings().get(selection.index());
     }
 
     private static Consumer<Progress> stagesOnly(Consumer<ConversionStage> listener) {
@@ -407,19 +315,19 @@ public final class ConvertAv1 {
         };
     }
 
-    private static void report(Consumer<Progress> listener, Progress progress) throws InterruptedException {
+    static void report(Consumer<Progress> listener, Progress progress) throws InterruptedException {
         checkCancelled();
         listener.accept(progress);
         checkCancelled();
     }
 
-    private static void reportStage(Consumer<Progress> listener, StageCosts costs, Progress progress)
+    static void reportStage(Consumer<Progress> listener, StageCosts costs, Progress progress)
             throws InterruptedException {
         costs.begin(progress.step());
         report(listener, progress);
     }
 
-    private static void checkCancelled() throws InterruptedException {
+    static void checkCancelled() throws InterruptedException {
         if (Thread.interrupted()) {
             throw new InterruptedException("Conversion cancelled");
         }

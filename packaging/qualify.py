@@ -491,31 +491,54 @@ def convert(desktop, launcher, state, source, output, report, previous,
 def exercise_publication_refusals(desktop, launcher, work, state):
     cases = work / "refusal-media"
     prepare_refusal_sources(cases, desktop.media_executable(launcher, "ffmpeg"))
-    scenarios = ((QUALITY_SOURCE, "BELOW_QUALITY_TARGET"), (SIZE_SOURCE, "NO_SIZE_GAIN"))
-    protected = file_hashes(cases / name for name, _ in scenarios)
+    scenarios = ((QUALITY_SOURCE, 99, "BELOW_QUALITY_TARGET"), (SIZE_SOURCE, 95, "NO_SIZE_GAIN"))
+    protected = file_hashes(cases / name for name, _, _ in scenarios)
     lines = []
-    for name, expected in scenarios:
+    for name, target, expected in scenarios:
         source = cases / name
+        source_bytes = source.stat().st_size
         output = cases / f"output-{name}"
         report = cases / f"{name}.txt"
+        case_state = state / source.stem
         process = desktop.launch(launcher, f"--qualify-input={source}", f"--qualify-output={output}",
-                                 f"--qualify-report={report}", state=state, require_success=False)
+                                 f"--qualify-target={target}", f"--qualify-report={report}", state=case_state,
+                                 require_success=False)
         receipt = desktop.app_receipt(launcher, report, "rejected")
-        check(process.returncode != 0 and not output.exists() and receipt["detail"] == expected,
+        check(process.returncode != 0 and not output.exists()
+              and receipt["detail"] in {"NO_SIZE_GAIN", "BELOW_QUALITY_TARGET"},
               f"Unexpected verdict for {name}: {receipt.get('detail')}")
-        check(receipt["bundledMedia"] == "true" and receipt["targetVmaf"] == "95",
+        check(receipt["bundledMedia"] == "true" and receipt["targetVmaf"] == str(target),
               f"Unexpected recipe or media tools for {name}")
-        vmaf = Decimal(receipt["vmaf"])
-        sizes = int(receipt["sourceBytes"]), int(receipt["candidateBytes"])
-        check(sizes[0] == source.stat().st_size and sizes[1] > 0, f"Invalid conversion sizes for {name}")
-        if expected == "BELOW_QUALITY_TARGET":
-            check(0 <= vmaf < 95 and sizes[1] < sizes[0], "The quality fixture must still offer a size gain")
-        else:
-            check(95 <= vmaf <= 100 and sizes[1] >= sizes[0], "The size fixture must meet the quality target")
-        lines.append(f"{name}: {expected}, whole-video VMAF {vmaf}, {sizes[0]} to {sizes[1]} candidate bytes.")
+        evidence = refusal_evidence(case_state, target, source_bytes)
+        final = receipt["detail"], Decimal(receipt["vmaf"]), int(receipt["candidateBytes"])
+        check(int(receipt["sourceBytes"]) == source_bytes and final in evidence,
+              f"Final refusal for {name} has no matching full-file attempt")
+        observed = next((entry for entry in evidence if entry[0] == expected
+                         and (expected != "BELOW_QUALITY_TARGET" or entry[2] < source_bytes)), None)
+        check(observed is not None, f"Missing measured {expected} refusal for {name}")
+        lines.append(f"{name}: {observed[0]} at target {target}, whole-video VMAF {observed[1]}, "
+                     f"{source_bytes} to {observed[2]} candidate bytes.")
     verify_preserved(protected)
     check(not list(cases.glob(".slimdeo-*")), "A rejected conversion left a workspace")
     return lines
+
+
+def refusal_evidence(state, target, source_bytes):
+    observed = []
+    for path in sorted(state.glob("attempt-*.properties")):
+        attempt = read_receipt(path)
+        if attempt.get("scope") != "FULL_FILE":
+            continue
+        check(attempt["outcome"] == "REJECTED" and attempt["target_vmaf"] == str(target)
+              and attempt["vmaf_coverage"] == "FULL_FILE" and int(attempt["measured_source_bytes"]) == source_bytes,
+              "Unexpected full-file attempt in refusal qualification")
+        score = Decimal(attempt["vmaf_score"])
+        candidate = int(attempt["candidate_bytes"])
+        reason = "BELOW_QUALITY_TARGET" if score < target else "NO_SIZE_GAIN"
+        check(0 <= score <= 100 and candidate > 0 and (score < target or candidate >= source_bytes)
+              and attempt["outcome_code"] == reason, "The refusal contradicts the measured quality or size")
+        observed.append((reason, score, candidate))
+    return observed
 
 
 def restore_media_fixture(work, name):

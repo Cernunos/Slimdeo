@@ -42,6 +42,11 @@ public interface BatchStore {
 
         AttemptHistory.Journal readAttemptHistory() throws IOException;
 
+        /** Bounded full-file observations for local CRF guidance during this locked run. */
+        default List<AttemptHistory.Observation> recentEncodingObservations() throws IOException {
+            return List.of();
+        }
+
         void export(Path destination) throws IOException;
 
         void exportDiagnosticReport(Path destination, BatchDiagnosticReport report) throws IOException;

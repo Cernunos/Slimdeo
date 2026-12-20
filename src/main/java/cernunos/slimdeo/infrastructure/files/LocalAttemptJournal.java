@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -48,6 +49,7 @@ final class LocalAttemptJournal {
     private static final Pattern SOURCE_HASH = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern RECIPE_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,95}");
     private static final int MAX_ATTEMPT_BYTES = 16 * 1024;
+    private static final int MAX_HINT_ATTEMPTS = 512;
     private static final String HISTORICAL_VERSION = "1";
     private static final String HISTORY_VERSION = "2";
     private static final String EXPECTED_FRAMES = "expected_frames";
@@ -68,6 +70,7 @@ final class LocalAttemptJournal {
             "recorded_at", "batch_id", "row_index", "target_vmaf", "scope", "crf", "elapsed_ms", "outcome");
 
     private final LocalStateFiles files;
+    private ArrayDeque<Observation> recent;
 
     LocalAttemptJournal(LocalStateFiles files) {
         this.files = files;
@@ -134,7 +137,21 @@ final class LocalAttemptJournal {
 
         String name = String.format(Locale.ROOT, "attempt-%019d-%s.properties",
                 stored.recordedAt().toEpochMilli(), UUID.randomUUID());
+        persist(name, data);
+    }
+
+    private void persist(String name, Properties data) throws IOException {
         files.replace(name, data, MAX_ATTEMPT_BYTES);
+        if (recent != null) {
+            readObservation(data).ifPresent(this::remember);
+        }
+    }
+
+    private void remember(Observation observation) {
+        if (recent.size() == MAX_HINT_ATTEMPTS) {
+            recent.removeFirst();
+        }
+        recent.addLast(observation);
     }
 
     private static void writeProfile(Properties data, VideoInfo.Details details) {
@@ -148,8 +165,19 @@ final class LocalAttemptJournal {
     }
 
     Journal readHistory() throws IOException {
+        return readHistory(files.names(FILE_NAME.asMatchPredicate()));
+    }
+
+    List<Observation> recentObservations() throws IOException {
+        if (recent == null) {
+            var names = files.newestNames(FILE_NAME.asMatchPredicate(), MAX_HINT_ATTEMPTS);
+            recent = new ArrayDeque<>(readHistory(names).observations());
+        }
+        return List.copyOf(recent);
+    }
+
+    private Journal readHistory(List<String> attempts) throws IOException {
         var observations = new ArrayList<Observation>();
-        List<String> attempts = files.names(FILE_NAME.asMatchPredicate());
         for (String name : attempts) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Attempt history reading cancelled");
@@ -290,6 +318,7 @@ final class LocalAttemptJournal {
     }
 
     void purge() throws IOException {
+        recent = null;
         for (String file : files.names(FILE_NAME.asMatchPredicate())) {
             files.delete(file);
         }

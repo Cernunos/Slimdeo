@@ -68,6 +68,7 @@ class SonyAv1WorkflowIntegrationTest {
         assertEquals(6, recipe.preset().orElseThrow());
         String original = files.sha256(source);
         var rendered = recipeLut(files);
+        int retainedLogCrf = -1;
 
         for (var treatment : List.of(VideoTreatment.PRESERVE, rendered)) {
             String suffix = treatment.lut().isPresent() ? "-rec709" : "-log";
@@ -98,6 +99,7 @@ class SonyAv1WorkflowIntegrationTest {
                 assertFalse(metadata.contains("tag:capture_colorspace="), metadata);
                 assertFalse(metadata.contains("tag:capture_signal="), metadata);
             } else {
+                retainedLogCrf = result.crf();
                 assertTrue(metadata.contains("tag:capture_gamma=s-log3"), metadata);
                 assertTrue(metadata.contains("tag:capture_colorspace=s-gamut3.cine/s-log3"), metadata);
                 assertTrue(metadata.contains("tag:capture_signal=s-gamut3/s-log3"), metadata);
@@ -110,8 +112,11 @@ class SonyAv1WorkflowIntegrationTest {
         }
 
         var observed = batch.observedSettings().forTarget(95);
-        var summary = observed.summaries().getFirst();
-        assertEquals(1, observed.summaries().size());
+        int chosen = retainedLogCrf;
+        var summary = observed.summaries().stream().filter(entry -> entry.group().crf() == chosen)
+                .findFirst().orElseThrow();
+        assertTrue(observed.summaries().size() <= 4);
+        assertTrue(observed.summaries().stream().allMatch(entry -> entry.testedSources() == 1));
         assertTrue(observed.ignoredAttempts() > 0);
         assertEquals(1, summary.testedSources());
         assertEquals(1, summary.eligibleSources());

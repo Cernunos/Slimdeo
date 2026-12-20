@@ -38,7 +38,9 @@ Currently AV1/MKV for qualified single progressive video-track profiles, at most
 
 ## Quality and publication
 
-Default target 95; alternatives 97 and 99 **VMAF points**, not a percentage of quality. Excerpts orient the search; never publish based on excerpts. Default descending recipe searches 38, 32, 26, 20, 14 (recipe-specific variations on qualified profiles, e.g. fractional cadence). SVT preset 8; libaom cpu-used 6 below UHD and 8 rapid/no-lookahead at UHD, with reduced resource use. A long UHD attempt can have a 24-hour limit. For >=12 s sample three 3-second excerpts (beginning/middle/end); shorter clips sample a central excerpt of up to 3 s. Weight excerpt scores by frame count. Try first adequate candidate then lower settings as needed; current qualified recipe is authoritative. Adaptive and history experiments are not active product policy.
+The default quality target is 95 VMAF points. The other targets are 97 and 99. The recipe's descending excerpt grid proposes the first full-file CRF for a new profile. Its default grid is 38, 32, 26, 20, 14, with variations on qualified profiles. For clips of at least 12 seconds the excerpts sample the beginning, middle and end. Shorter clips use a central excerpt of up to three seconds. Excerpt scores are weighted by frame count. A long UHD attempt can have a 24-hour limit.
+
+An adaptive native encoder can try up to four distinct full-file CRFs in its supported interval. Measured quality and candidate bytes guide the next attempt. An eligible candidate remains in the workspace while the next setting is tested. The smallest eligible candidate measured during the search is independently revalidated and published. The current model assumes room for a retained candidate alongside the next trial in its estimation envelope. A prior local full-file observation can suggest the first CRF for another comparable video. It supplies no proof for that video. See the [adaptive encoding study](research-adaptive-crf.md) for policy parameters and qualification.
 
 `PublicationPolicy` requires all of the following:
 

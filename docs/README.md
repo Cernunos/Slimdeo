@@ -12,6 +12,7 @@ The active documentation is written in English. UI translations and localized me
 | Maintain engineering quality | [Java quality](qualite-java.md), [Localization](localization.md) | Automated controls and contribution practices |
 | Qualify code and installers | [Qualification](qualification.md) | Common test protocol and evidence requirements |
 | Run AMD research | [AMD AMF qualification](qualification-av1-amf-windows.md) | Experimental hardware protocol, not production behavior |
+| Study adaptive encoding | [Adaptive encoding and offline learning](research-adaptive-crf.md) | Measured CRF search, local statistics, model evaluation and optional collective prior |
 | Deliver 0.2.0 | [Release plan](release-0.2.0.md) | Frozen P0 scope, ordered lots, release gates |
 | Prioritize later work | [Roadmap](roadmap.md) | Deferred work and conditions for reprioritization |
 | Start the next development lot | [Next lot](prompt-prochain-lot.md) | Handoff and executable acceptance scope |

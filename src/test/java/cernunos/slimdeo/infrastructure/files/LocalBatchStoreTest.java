@@ -1134,6 +1134,25 @@ class LocalBatchStoreTest {
     }
 
     @Test
+    void recentEncodingObservationsIncludeNewMeasurementsAndSurviveOpeningAnotherBatchLock() throws IOException {
+        var store = new LocalBatchStore(state());
+        var batch = batch();
+        try (var locked = store.open()) {
+            locked.replace(batch);
+            assertTrue(locked.recentEncodingObservations().isEmpty());
+            locked.record(observedAttempt(batch, RECORDED_AT, Coverage.FULL_FILE, Outcome.PASSED, null, "98.51"));
+            locked.record(observedAttempt(batch, RECORDED_AT.plusSeconds(5), Coverage.EXCERPTS, Outcome.PASSED,
+                    null, "99"));
+            assertEquals(1, locked.recentEncodingObservations().size());
+        }
+        try (var locked = new LocalBatchStore(state()).open()) {
+            assertEquals(locked.readAttemptHistory().observations(), locked.recentEncodingObservations());
+            locked.purgeAttempts();
+            assertTrue(locked.recentEncodingObservations().isEmpty());
+        }
+    }
+
+    @Test
     void retainsHistoricalAttemptsAndReadsNewChromaRefusalsUnderTheirOwnPolicy() throws IOException {
         var store = new LocalBatchStore(state());
         var batch = batch();

@@ -6,6 +6,7 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.InputStreamReader;
 import java.io.Serial;
 import java.io.StringWriter;
@@ -29,6 +30,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.PriorityQueue;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -214,6 +216,26 @@ final class LocalStateFiles implements AutoCloseable {
         try (var files = Files.list(directory)) {
             return files.map(path -> path.getFileName().toString()).filter(matches).sorted().toList();
         }
+    }
+
+    List<String> newestNames(Predicate<String> matches, int limit) throws IOException {
+        requireDirectory();
+        var recent = new PriorityQueue<String>(limit);
+        try (var files = Files.list(directory)) {
+            for (var entries = files.iterator(); entries.hasNext();) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Local attempt history reading cancelled");
+                }
+                String name = entries.next().getFileName().toString();
+                if (matches.test(name)) {
+                    recent.add(name);
+                    if (recent.size() > limit) {
+                        recent.remove();
+                    }
+                }
+            }
+        }
+        return recent.stream().sorted().toList();
     }
 
     void delete(String name) throws IOException {

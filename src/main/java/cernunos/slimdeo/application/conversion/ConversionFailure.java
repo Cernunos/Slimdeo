@@ -68,10 +68,14 @@ public final class ConversionFailure extends IOException {
     }
 
     static IOException inDestinationWorkspace(IOException failure) {
-        if (failure instanceof WorkspaceFull) {
+        if (isWorkspaceFull(failure)) {
             return new ConversionPreflightException(ConversionPreflightException.Reason.INSUFFICIENT_SPACE, failure);
         }
         return failure;
+    }
+
+    static boolean isWorkspaceFull(IOException failure) {
+        return failure instanceof WorkspaceFull;
     }
 
     public static IOException inStep(ConversionStage step, IOException failure) {

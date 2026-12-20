@@ -12,13 +12,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class WorkspaceForecastModelTest {
     @Test
-    void comparesSamplingWithFullVerificationAndCapsTheRetainedOutputAtAStrictGain() {
+    void includesAnEligibleCandidateAlongsideFullVerificationAndCapsTheRetainedOutputAtAStrictGain() {
         var silent = new Sample(Profile.H264_MP4_SILENT, 30, Duration.ofMillis(1200), 128, 96);
-        assertEquals(Optional.of(new WorkspaceForecast(176434, 18527)),
+        assertEquals(Optional.of(new WorkspaceForecast(274421, 18527)),
                 WorkspaceForecastModel.estimate(silent, 95, 109384, 15186, 193127, 15186, 18527));
 
         var copiedAudio = new Sample(Profile.H264_MATROSKA_AAC_32_KHZ, 128, Duration.ofMillis(12800), 128, 96);
-        assertEquals(Optional.of(new WorkspaceForecast(548334, 99999)),
+        assertEquals(Optional.of(new WorkspaceForecast(648333, 99999)),
                 WorkspaceForecastModel.estimate(copiedAudio, 95, 473761, 11952, 100000, 120263, 125422));
     }
 
@@ -35,11 +35,11 @@ class WorkspaceForecastModelTest {
     @Test
     void includesTheQualifiedLongResolutionsAndProjectsFullAudioVerification() {
         var silent = new Sample(Profile.H264_MP4_SILENT, 750, Duration.ofSeconds(30), 1280, 720);
-        assertEquals(Optional.of(new WorkspaceForecast(1382768, 600000)),
+        assertEquals(Optional.of(new WorkspaceForecast(4382767, 600000)),
                 WorkspaceForecastModel.estimate(silent, 95, 500000, 100000, 3000000, 500000, 600000));
 
         var copiedAudio = new Sample(Profile.H264_MATROSKA_AAC_32_KHZ, 1800, Duration.ofMinutes(3), 1920, 1080);
-        assertEquals(Optional.of(new WorkspaceForecast(6119168, 600000)),
+        assertEquals(Optional.of(new WorkspaceForecast(9119167, 600000)),
                 WorkspaceForecastModel.estimate(copiedAudio, 95, 500000, 100000, 3000000, 500000, 600000));
     }
 

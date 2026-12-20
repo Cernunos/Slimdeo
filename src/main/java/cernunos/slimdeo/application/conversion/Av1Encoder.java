@@ -61,6 +61,11 @@ public interface Av1Encoder {
         return recipe(source, workDirectory);
     }
 
+    /** The encoder can evaluate the full AV1 CRF interval, independently of its excerpt grid. */
+    default boolean supportsAdaptiveCrf() {
+        return false;
+    }
+
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;
 
     default void encode(Path source, Path candidate, int crf, AudioMode audioMode)

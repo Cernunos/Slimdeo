@@ -118,6 +118,11 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     @Override
+    public boolean supportsAdaptiveCrf() {
+        return true;
+    }
+
+    @Override
     public Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
         return recipe(source, workDirectory, FfmpegPictureFormat.readSource(source, workDirectory));
     }

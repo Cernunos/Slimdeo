@@ -15,7 +15,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Properties;
 import java.util.UUID;
@@ -79,6 +81,41 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class DurableAv1BatchTest {
     @TempDir
     Path directory;
+
+    @Test
+    void learnsFromCompletedConversionsInTheSameBatchAndAfterRestart() throws Exception {
+        Path first = Files.writeString(directory.resolve("first.mp4"), "a".repeat(178));
+        Path second = Files.writeString(directory.resolve("second.mp4"), "b".repeat(178));
+        Path harder = Files.writeString(directory.resolve("harder.mp4"), "c".repeat(178));
+        var files = new LocalBatchFiles();
+        var planner = new PlanAv1Batch(files);
+        var state = directory.resolve("local-state");
+        var firstEncoder = new LearningEncoder();
+        var firstPlan = planner.plan(new BatchRequest(List.of(first, second), List.of(), Optional.empty(), false, "-av1"));
+        var controller = learningController(firstEncoder, files, state);
+
+        controller.start(firstPlan, 95, update -> { });
+
+        assertEquals(List.of("first.mp4"), firstEncoder.sampled);
+        assertEquals(List.of(15, 10, 12, 12), firstEncoder.encoded);
+        assertEquals(List.of(12, 12), controller.restore().orElseThrow().updates().stream()
+                .map(update -> update.result().orElseThrow().crf()).toList());
+
+        var nextEncoder = new LearningEncoder();
+        var restarted = learningController(nextEncoder, files, state);
+        var nextPlan = planner.plan(new BatchRequest(List.of(harder), List.of(), Optional.empty(), false, "-av1"));
+        restarted.start(nextPlan, 95, update -> { });
+
+        assertTrue(nextEncoder.sampled.isEmpty());
+        assertEquals(List.of(12, 10, 11), nextEncoder.encoded);
+        var result = restarted.restore().orElseThrow().updates().getFirst();
+        assertEquals(State.PUBLISHED, result.state());
+        assertEquals(11, result.result().orElseThrow().crf());
+        assertEquals(136, Files.size(result.result().orElseThrow().destination()));
+        assertEquals("a".repeat(178), Files.readString(first));
+        assertEquals("b".repeat(178), Files.readString(second));
+        assertEquals("c".repeat(178), Files.readString(harder));
+    }
 
     @Test
     void replacementAfterPlanValidationCannotAcquireTheApprovedRowsProof() throws Exception {
@@ -1165,6 +1202,74 @@ class DurableAv1BatchTest {
             encodes++;
             this.candidate = candidate;
             Files.writeString(candidate, "verified");
+        }
+    }
+
+    private static DurableAv1Batch learningController(LearningEncoder encoder, LocalBatchFiles files, Path state) {
+        var converter = new ConvertAv1(encoder, new LearningVerifier(), new LocalConversionWorkspace(),
+                Fixture::completeTools);
+        return new DurableAv1Batch(new ConvertAv1Batch(converter, files), files, source -> {
+            var details = new VideoInfo.Details("Main", Optional.of(new BigDecimal("59.7")), "progressive",
+                    "bt709", "iec61966-2-1", "bt709", "tv", "1:1",
+                    new VideoInfo.DisplayData(List.of(), OptionalInt.of(-90), List.of()), List.of(), 0);
+            return new VideoInfo("hevc", 3840, 2160, "yuv420p", Optional.of(Duration.ofSeconds(2)),
+                    Files.size(source), Optional.of(details));
+        }, new LocalBatchStore(state));
+    }
+
+    private static final class LearningEncoder implements Av1Encoder {
+        private final List<String> sampled = new ArrayList<>();
+        private final List<Integer> encoded = new ArrayList<>();
+
+        @Override
+        public boolean supportsAdaptiveCrf() {
+            return true;
+        }
+
+        @Override
+        public Recipe recipe(Path source, Path workDirectory) {
+            return new Recipe(OptionalInt.of(6), Optional.of("svt-av1-420-lp2-encoded-presentation-v2-pixel"), List.of(15));
+        }
+
+        @Override
+        public BigDecimal sampleScore(Path source, Duration duration, Path directory, int crf) {
+            sampled.add(source.getFileName().toString());
+            return BigDecimal.valueOf(99);
+        }
+
+        @Override
+        public void encode(Path source, Path candidate, int crf) throws IOException {
+            encoded.add(crf);
+            int bytes = switch (crf) {
+                case 15 -> 101;
+                case 10 -> 146;
+                case 12 -> 125;
+                case 11 -> 136;
+                default -> throw new AssertionError("Unexpected CRF " + crf);
+            };
+            byte[] data = new byte[bytes];
+            data[0] = (byte) crf;
+            Files.write(candidate, data);
+        }
+    }
+
+    private static final class LearningVerifier extends Verifier {
+        @Override
+        public PublicationEvidence verify(Path source, Path candidate, Path directory) throws IOException {
+            int crf = Files.readAllBytes(candidate)[0];
+            String score = switch (crf) {
+                case 15 -> "94.287831";
+                case 10 -> "97";
+                case 12 -> source.getFileName().toString().equals("harder.mp4") ? "94.8" : "95.1";
+                case 11 -> "95.1";
+                default -> throw new AssertionError("Unexpected CRF " + crf);
+            };
+            var observations = super.verify(source, candidate, directory);
+            var measurement = new VmafMeasurement("vmaf", "vmaf_v0.6.1", new BigDecimal(score),
+                    Coverage.FULL_FILE, observations.expectedFrameCount());
+            return new PublicationEvidence(observations.sourceBytes(), observations.candidateBytes(),
+                    Optional.of(measurement), observations.mediaChecks(), Optional.empty(),
+                    observations.expectedFrameCount(), observations.chroma());
         }
     }
 

@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package cernunos.slimdeo.application.conversion;
+
+import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.OptionalLong;
+import java.util.function.Consumer;
+import cernunos.slimdeo.application.conversion.Av1Verifier.PreparedSource;
+import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
+import cernunos.slimdeo.application.conversion.ConvertAv1.MediaRecipe;
+import cernunos.slimdeo.application.conversion.ConvertAv1.Observer;
+import cernunos.slimdeo.application.conversion.ConvertAv1.Progress;
+import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
+import cernunos.slimdeo.domain.quality.PublicationDecision;
+import cernunos.slimdeo.domain.quality.PublicationPolicy;
+import cernunos.slimdeo.domain.quality.QualityTarget;
+import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
+
+import static cernunos.slimdeo.application.conversion.Av1SettingSearch.observeFailure;
+import static cernunos.slimdeo.application.conversion.ConvertAv1.checkCancelled;
+import static cernunos.slimdeo.application.conversion.ConvertAv1.report;
+import static cernunos.slimdeo.application.conversion.ConvertAv1.reportStage;
+
+/** Evaluates full-file candidates and publishes exactly one independently verified result. */
+final class Av1FullFileConversion {
+    private final Av1Encoder encoder;
+    private final Staging staging;
+    private final MediaRecipe recipe;
+    private final Consumer<Progress> progress;
+    private final Observer observer;
+    private final PreparedSource inspected;
+    private final StageCosts costs;
+
+    Av1FullFileConversion(Av1Encoder encoder, Staging staging, MediaRecipe recipe, Consumer<Progress> progress,
+                          Observer observer, PreparedSource inspected, StageCosts costs) {
+        this.encoder = encoder;
+        this.staging = staging;
+        this.recipe = recipe;
+        this.progress = progress;
+        this.observer = observer;
+        this.inspected = inspected;
+        this.costs = costs;
+    }
+
+    Av1ConversionResult convert(Path source, Path destination, int firstCrf, QualityTarget target)
+            throws IOException, InterruptedException {
+        var search = new FullFileCrfSearch(recipe.encoding().crfSettings(), firstCrf, target,
+                encoder.supportsAdaptiveCrf());
+        int crf = firstCrf;
+        Trial best = null;
+        for (int attempt = 1; ; attempt++) {
+            Path path = staging.directory().resolve("candidate-" + crf + ".mkv");
+            Trial current;
+            try {
+                current = evaluate(source, destination, path, crf, target, attempt, search.maximumAttempts());
+            } catch (IOException failure) {
+                if (best == null || !ConversionFailure.isWorkspaceFull(failure) || failure.getSuppressed().length != 0) {
+                    throw failure;
+                }
+                discardPartial(path);
+                return publish(best, false);
+            }
+            Trial winner = current.improves(best) ? current : best;
+            var next = search.next(crf, current.decision(), current.candidate().evidence());
+            if (next.isEmpty()) {
+                return finish(current, winner);
+            }
+            observe(current);
+            // Only the smallest eligible candidate travels into the next attempt.
+            Trial discard = winner == current ? best : current;
+            if (discard != null) {
+                staging.discard(discard.path());
+            }
+            best = winner;
+            crf = next.getAsInt();
+        }
+    }
+
+    private Av1ConversionResult finish(Trial current, Trial winner) throws IOException, InterruptedException {
+        if (current == winner) {
+            return publish(winner, true);
+        }
+        observe(current);
+        return winner == null ? current.result() : publish(winner, false);
+    }
+
+    private void discardPartial(Path path) throws IOException {
+        try {
+            staging.discard(path);
+        } catch (NoSuchFileException alreadyRemoved) {
+            // The encoder may have failed before writing a candidate or cleaned it itself.
+        }
+    }
+
+    private Trial evaluate(Path source, Path destination, Path candidate, int crf, QualityTarget target,
+                           int attempt, int bound)
+            throws IOException, InterruptedException {
+        var encoding = new AttemptProgress(attempt, bound, progress);
+        reportStage(progress, costs, encoding.snapshot(ConversionStage.ENCODING));
+        long start = System.nanoTime();
+        var verified = encodeAndVerify(source, candidate, crf, encoding, start);
+        var decision = PublicationPolicy.assess(target, verified.evidence());
+        var result = verified.assessment(destination, target, crf, decision, recipe.encoding(),
+                recipe.audio(), recipe.treatment().lut().isPresent());
+        return new Trial(candidate, verified, decision, result, encoding, start);
+    }
+
+    private Av1ConversionResult publish(Trial winner, boolean unrecorded) throws IOException, InterruptedException {
+        reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
+        var verified = winner.candidate();
+        var read = winner.encoding().candidateRead(ConversionStage.PUBLISHING);
+        verified.requireUnchanged(staging, read);
+        var fingerprint = verified.fingerprint();
+        observer.beforePublication(fingerprint, winner.result().withCosts(costs.completed()));
+        recheckSource(winner, ConversionStage.PUBLISHING);
+        if (unrecorded) {
+            record(winner);
+        }
+        verified.requireUnchanged(staging, read);
+        staging.checkSourceIdentity();
+        checkCancelled();
+        staging.publish(fingerprint);
+        return winner.result();
+    }
+
+    private void observe(Trial trial) throws IOException, InterruptedException {
+        var phase = ConversionStage.VERIFYING;
+        var verified = trial.candidate();
+        verified.requireUnchanged(staging, trial.encoding().candidateRead(phase));
+        if (trial.eligible() || (recipe.encoding().id().isPresent() && verified.evidence().measurement().isPresent())) {
+            recheckSource(trial, phase);
+        }
+        record(trial);
+    }
+
+    private void recheckSource(Trial trial, ConversionStage phase) throws IOException, InterruptedException {
+        var attempt = trial.encoding().snapshot(phase).attempt();
+        staging.checkSource(read -> progress.accept(Progress.fingerprint(phase, attempt, read)));
+        report(progress, Progress.stage(phase));
+    }
+
+    private void record(Trial trial) throws IOException {
+        var evidence = trial.candidate().evidence();
+        var result = trial.result();
+        observer.attempted(new EncodingAttempt(Coverage.FULL_FILE, result.crf(), recipe.encoding().preset(),
+                elapsedSince(trial.started()), trial.eligible() ? Outcome.PASSED : Outcome.REJECTED,
+                result.rejectionCode(), result.vmafScore(), evidence.measurement(),
+                OptionalLong.of(evidence.sourceBytes()), OptionalLong.of(evidence.candidateBytes()),
+                evidence.mediaChecks(), recipe.encoding().id(), evidence.expectedFrameCount(), evidence.chroma()));
+    }
+
+    private VerifiedCandidate encodeAndVerify(Path source, Path candidate, int crf, AttemptProgress encoding, long start)
+            throws IOException, InterruptedException {
+        long frames = inspected.frameCount().orElse(0);
+        try {
+            staging.checkSourceIdentity();
+            encoding.during(ConversionStage.ENCODING, () -> {
+                encoder.encode(source, candidate, crf, recipe.audio(), recipe.treatment(),
+                        frames > 0 ? encoding.frames(ConversionStage.ENCODING, frames) : null);
+                return null;
+            });
+        } catch (IOException | InterruptedException failure) {
+            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "ENCODING_ERROR", failure);
+            throw failure;
+        }
+        try {
+            reportStage(progress, costs, encoding.snapshot(ConversionStage.VERIFYING));
+            staging.checkSourceIdentity();
+            var fingerprint = staging.fingerprintCandidate(candidate, encoding.candidateRead(ConversionStage.VERIFYING));
+            report(progress, encoding.snapshot(ConversionStage.VERIFYING));
+            var evidence = frames > 0 ? inspected.verify(candidate, encoding.frames(ConversionStage.VERIFYING, frames))
+                    : inspected.verify(candidate);
+            if (fingerprint.identity().sizeBytes() != evidence.candidateBytes()) {
+                throw new IOException("The verified candidate size differs from its fingerprint");
+            }
+            staging.checkSourceIdentity();
+            return new VerifiedCandidate(fingerprint, evidence);
+        } catch (IOException | InterruptedException failure) {
+            observeFailure(observer, Coverage.FULL_FILE, crf, recipe.encoding(), start, "VERIFICATION_ERROR", failure);
+            throw failure;
+        }
+    }
+
+    private static Duration elapsedSince(long start) {
+        return Duration.ofNanos(System.nanoTime() - start);
+    }
+
+    private record Trial(Path path, VerifiedCandidate candidate, PublicationDecision decision, Av1ConversionResult result,
+                         AttemptProgress encoding, long started) {
+        boolean eligible() {
+            return decision == PublicationDecision.ELIGIBLE;
+        }
+
+        boolean improves(Trial previous) {
+            return eligible() && (previous == null || result.candidateBytes() < previous.result.candidateBytes());
+        }
+    }
+}
