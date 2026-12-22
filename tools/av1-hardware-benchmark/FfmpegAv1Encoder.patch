@@ -1,6 +1,6 @@
 --- a/src/main/java/cernunos/slimdeo/infrastructure/ffmpeg/FfmpegAv1Encoder.java
 +++ b/src/main/java/cernunos/slimdeo/infrastructure/ffmpeg/FfmpegAv1Encoder.java
-@@ -130,4 +130,7 @@
+@@ -141,4 +141,7 @@
      private Recipe recipe(Path source, Path workDirectory, FfmpegPictureFormat.Source sourcePicture)
              throws IOException, InterruptedException {
 +        if (AmfTrial.enabled()) {
@@ -8,8 +8,8 @@
 +        }
          var format = sourcePicture.picture();
          // Change the recipe version when its encoding options or picture preparation change.
-@@ -372,4 +375,5 @@
-     private static void runEncoder(Path directory, List<String> command, Duration timeout, LongConsumer encodedFrames)
+@@ -345,4 +348,5 @@
+     static void runEncoder(Path directory, List<String> command, Duration timeout, LongConsumer encodedFrames)
              throws IOException, InterruptedException {
 +        command = AmfTrial.encodingCommand(command);
          if (encodedFrames == null) {

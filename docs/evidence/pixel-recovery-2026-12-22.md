@@ -39,6 +39,10 @@ The candidate was compared to the prior PR #88 code on the same fixtures, with t
 
 The published synthetic limited-sRGB fixture also exercises the alternate native mux. An independent native check selected libaom, measured 97.894707 over all 30 frames, and passed the color, timeline, readability, dimensions, tracks and camera archive checks.
 
+## Hardware benchmark compatibility
+
+The first hosted run on revision `d35686384a5df588ff2f2d0b07d610d0e92658f8` stopped at the AMF routing contract on both platforms. The experimental patch matched the former private visibility of the FFmpeg execution helper. The patch now matches the shared helper and preserves the same interception points. The existing CRLF patch test, all 15 hardware-tool tests, the compiled AMF routing contract, and the offline Maven preflight passed on the updated patch. The application source and packaged media inputs match the revision used for the native verification.
+
 ## Field gate
 
 Confirm the three short replays on the identified Windows installer, then evaluate the same 44 HEVC sources with the [paired replay procedure](../qualification.md#december-22-pixel-replay). The gate requires every one of the 34 reference publications and at least 1,300,965,939 bytes saved with complete proof and preserved originals. The other seven refused originals, the exact 44-file Windows result and the paired duration remain field evidence to collect.
