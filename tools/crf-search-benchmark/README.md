@@ -49,3 +49,10 @@ Evaluate sampled search and each full-file candidate at targets 95, 97, 99. Resu
 History unavailable defaults to adaptive; prediction uses same recipe/source codec, nearby bits/pixel/frame, min two groups max five votes, lower median. Full verification remains mandatory. Non-monotonic excerpt scores may miss a compact candidate; count inversions and compare published bytes/verdicts, not just attempts.
 
 Grid generates six learning and seven independent test sources. Optional corpus TSV id (anonymous unique), group (session), path (local), profile (optional comparable technical label), order (optional integer capture rank). Exclude entire source group without order; with order use strictly previous groups. Keep private sources, paths and logs local. gain_percent covers published sources; batch_gain_percent covers all tested rows. See [qualification](../../docs/qualification.md).
+
+For a narrow replay after a measured size and quality conflict, run the production encoder and verifier on just the disputed integer settings. Use a new private work directory and the media bundle from the exact version under examination. The excerpt columns stay empty. The helper rechecks the input fingerprint, deletes trial MKVs and never runs publication.
+
+```bash
+java -Dslimdeo.media.dir=/absolute/qualified/media --class-path target/classes \
+  tools/crf-search-benchmark/MeasureCrfGrid.java /private/input.mp4 /private/new-work --full-only 24 25 26
+```

@@ -39,6 +39,7 @@ import cernunos.slimdeo.domain.batch.BatchPlan.Entry;
 import cernunos.slimdeo.domain.batch.BatchPlan.Problem;
 import cernunos.slimdeo.domain.batch.FileIdentity;
 import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
 import cernunos.slimdeo.domain.quality.PublicationEvidence.MediaCheck;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
@@ -108,6 +109,39 @@ class BatchDiagnosticReportTest {
         assertFalse(rendered.contains(directory.toString()));
         assertFalse(rendered.contains(id.toString()));
         assertFalse(rendered.contains("a".repeat(64)));
+    }
+
+    @Test
+    void exportsTheMeasuredTradeoffsWithoutPromotingThemToProof() throws Exception {
+        var entry = entry("private.mp4", "private.mkv");
+        var smaller = new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.FULL_FILE, 21,
+                Optional.of(new BigDecimal("94.738727")), OptionalLong.of(280), CrfSearchTrace.Outcome.MISSED,
+                CrfSearchTrace.Outcome.MET, OptionalInt.of(19), CrfSearchTrace.Reason.MEASURED_BRACKET,
+                OptionalLong.empty());
+        var oversized = new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.FULL_FILE, 19,
+                Optional.of(new BigDecimal("95.23972")), OptionalLong.of(350), CrfSearchTrace.Outcome.MET,
+                CrfSearchTrace.Outcome.MISSED, OptionalInt.empty(), CrfSearchTrace.Reason.STOP_CONFLICTING_CONSTRAINTS,
+                OptionalLong.empty());
+        var trace = new CrfSearchTrace(CrfSearchTrace.Origin.HISTORY, List.of(smaller, oversized),
+                CrfSearchTrace.Reason.STOP_CONFLICTING_CONSTRAINTS);
+        var outcome = new Av1ConversionResult(entry.destination().orElseThrow(), 95, 21, smaller.vmaf(),
+                300, 280, Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()), false, Optional.empty(),
+                Optional.empty(), List.of(), Optional.empty(), Optional.empty(), Optional.of(trace));
+        var stored = new StoredRow(Phase.REJECTED, Optional.of(outcome), Optional.empty(), Optional.empty(), Optional.empty());
+        var plan = new StoredBatch(UUID.randomUUID(), 95, new BatchPlan(List.of(entry)), List.of(stored));
+
+        var report = BatchDiagnosticReport.capture(plan, new BatchReportActions(new LocalBatchFiles(), Optional.empty()),
+                path -> { throw new AssertionError("Should not inspect rows without a verified legacy source"); });
+        var result = object(object(rows(report).getFirst()).get("result"));
+
+        assertEquals(21, result.get("crf"));
+        assertEquals(280L, result.get("candidate_bytes"));
+        assertEquals(List.of(
+                Map.of("kind", "SMALLER_BELOW_TARGET", "crf", 21, "vmaf", smaller.vmaf().orElseThrow(), "candidate_bytes", 280L),
+                Map.of("kind", "TARGET_MET_NO_SAVING", "crf", 19, "vmaf", oversized.vmaf().orElseThrow(), "candidate_bytes", 350L)),
+                result.get("rejection_measurements"));
+        assertFalse(result.containsKey("publication_receipt"));
+        assertFalse(report.fields().toString().contains("private"));
     }
 
     @Test

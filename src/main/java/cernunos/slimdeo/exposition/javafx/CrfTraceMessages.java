@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.CrfRejectionMeasurements;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Attempt;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Origin;
@@ -32,8 +33,26 @@ final class CrfTraceMessages {
     }
 
     static void appendTail(Messages messages, List<String> lines, Av1ConversionResult result) {
+        appendMeasurements(messages, lines, result);
         messages.appendStageCosts(lines, result.costs());
         result.searchTrace().ifPresent(trace -> append(messages, lines, trace));
+    }
+
+    private static void appendMeasurements(Messages messages, List<String> lines, Av1ConversionResult result) {
+        var measurements = CrfRejectionMeasurements.summarize(result).stream()
+                .filter(value -> value.crf() != result.crf())
+                .toList();
+        if (measurements.isEmpty()) {
+            return;
+        }
+        lines.add("");
+        lines.add(messages.text("conversion.search.measurements"));
+        for (var value : measurements) {
+            String label = messages.text("conversion.search.measurement." + value.kind().name());
+            String size = messages.format("report.fileSize", value.candidateBytes());
+            lines.add(String.join("  ·  ", label, "CRF " + value.crf(), "VMAF " + messages.formatScore(value.vmaf(), 6),
+                    size));
+        }
     }
 
     private static void append(Messages messages, List<String> lines, CrfSearchTrace trace) {
@@ -59,6 +78,8 @@ final class CrfTraceMessages {
         }
         if (attempt.reason() == Reason.EXTRA_BRACKET_PROBE) {
             terms.add(messages.text("conversion.search.extraProbe"));
+        } else if (attempt.reason() == Reason.NEAR_SIZE_BOUNDARY_PROBE) {
+            terms.add(messages.text("conversion.search.sizeProbe"));
         }
         return String.join("  ·  ", terms);
     }
@@ -67,6 +88,7 @@ final class CrfTraceMessages {
         return "conversion.search.reason." + switch (reason) {
             case BUDGET_EXHAUSTED -> "budget";
             case NO_JUSTIFIED_NEXT_CRF -> "noInterval";
+            case MEASURED_BRACKET_EXHAUSTED -> "measuredInterval";
             case STOP_CONFLICTING_CONSTRAINTS -> "conflict";
             case TARGET_MARGIN, PUBLISHED -> "eligible";
             case VERIFICATION_FAILED -> "failure";

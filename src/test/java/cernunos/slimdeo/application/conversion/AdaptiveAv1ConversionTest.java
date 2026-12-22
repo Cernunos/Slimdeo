@@ -89,6 +89,77 @@ class AdaptiveAv1ConversionTest {
     }
 
     @Test
+    void closesHistoryBracketAndReportsTheSmallerCandidateClosestToTarget(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(28), Map.of(
+                28, new Trial("92.389321", 486),
+                23, new Trial("94.317687", 833),
+                21, new Trial("94.738727", 951),
+                19, new Trial("95.23972", 1_132),
+                20, new Trial("94.949999", 1_032)));
+
+        var result = fixture.convert();
+
+        assertFalse(result.published());
+        assertEquals(21, result.crf());
+        assertEquals(951, result.candidateBytes());
+        assertEquals(Optional.of(new BigDecimal("94.738727")), result.vmafScore());
+        assertTrue(fixture.samples.isEmpty());
+        fixture.assertAttempts(28, 23, 21, 19, 20);
+        var trace = result.searchTrace().orElseThrow();
+        assertEquals(CrfSearchTrace.Reason.MEASURED_BRACKET_EXHAUSTED, trace.stopReason());
+        assertEquals(20, trace.attempts().getLast().crf());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
+    void closesTheReportedPixel6945BracketAfterFourIntegralAttempts(@TempDir Path root) throws Exception {
+        int sourceBytes = 36_166_175;
+        var fixture = new Fixture(root, OptionalInt.of(32), Map.of(
+                32, new Trial("93.52105", 25_194_680),
+                27, new Trial("95.209579", 38_755_937),
+                29, new Trial("94.649402", 33_072_302),
+                28, new Trial("94.912982", 35_578_267)), sourceBytes);
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(32, 27, 29, 28);
+        assertTrue(fixture.samples.isEmpty());
+        assertFalse(result.published());
+        assertEquals(95, result.targetVmaf());
+        assertEquals(28, result.crf());
+        assertEquals(sourceBytes, result.sourceBytes());
+        assertEquals(35_578_267, result.candidateBytes());
+        assertEquals(Optional.of(new BigDecimal("94.912982")), result.vmafScore());
+        assertEquals(Optional.of("BELOW_QUALITY_TARGET"), result.rejectionCode());
+        assertEquals(CrfSearchTrace.Reason.MEASURED_BRACKET_EXHAUSTED, result.searchTrace().orElseThrow().stopReason());
+        assertTrue(fixture.prepared.isEmpty());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
+    void probesSizeOnceAndRetainsTheOriginalWhenBothCriteriaConflict(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(20), Map.of(
+                20, new Trial("95.531332", 1_526),
+                25, new Trial("94.207062", 1_046),
+                26, new Trial("94.1", 1_020)));
+
+        var result = fixture.convert();
+
+        assertFalse(result.published());
+        assertTrue(fixture.samples.isEmpty());
+        fixture.assertAttempts(20, 25, 26);
+        assertEquals(20, result.crf());
+        assertEquals(Optional.of("NO_SIZE_GAIN"), result.rejectionCode());
+        var trace = result.searchTrace().orElseThrow();
+        assertEquals(CrfSearchTrace.Reason.NEAR_SIZE_BOUNDARY_PROBE, trace.attempts().get(1).reason());
+        assertEquals(CrfSearchTrace.Reason.STOP_CONFLICTING_CONSTRAINTS, trace.stopReason());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
     void incompleteMeasurementDoesNotBecomeAReportedQualityPass(@TempDir Path root) throws Exception {
         var fixture = new Fixture(root, OptionalInt.empty(), Map.of(15, new Trial("96", 800)));
         fixture.incompleteAtCrf = OptionalInt.of(15);
@@ -213,6 +284,7 @@ class AdaptiveAv1ConversionTest {
     private static final class Fixture implements Av1Encoder, Av1Verifier, ConvertAv1.Observer {
         private final Path source;
         private final Path destination;
+        private final int sourceBytes;
         private final OptionalInt hint;
         private final Map<Integer, Trial> trials;
         private final List<Integer> samples = new ArrayList<>();
@@ -228,8 +300,13 @@ class AdaptiveAv1ConversionTest {
         private boolean crf10RetainedAt12;
 
         Fixture(Path directory, OptionalInt hint, Map<Integer, Trial> trials) throws IOException {
-            source = Files.write(directory.resolve("source.mp4"), bytes(SOURCE_BYTES, 7));
+            this(directory, hint, trials, SOURCE_BYTES);
+        }
+
+        Fixture(Path directory, OptionalInt hint, Map<Integer, Trial> trials, int sourceBytes) throws IOException {
+            source = Files.write(directory.resolve("source.mp4"), bytes(sourceBytes, 7));
             destination = directory.resolve("output.mkv");
+            this.sourceBytes = sourceBytes;
             this.hint = hint;
             this.trials = trials;
         }
@@ -336,7 +413,7 @@ class AdaptiveAv1ConversionTest {
         }
 
         void assertOriginalAndCleanup() throws IOException {
-            assertArrayEquals(bytes(SOURCE_BYTES, 7), Files.readAllBytes(source));
+            assertArrayEquals(bytes(sourceBytes, 7), Files.readAllBytes(source));
             workDirectories.forEach(path -> assertFalse(Files.exists(path), "Workspace remains at " + path));
         }
 

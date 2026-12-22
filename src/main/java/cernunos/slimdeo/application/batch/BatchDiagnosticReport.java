@@ -19,6 +19,7 @@ import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.CrfRejectionMeasurements;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
@@ -199,6 +200,12 @@ public final class BatchDiagnosticReport {
         result.publicationReceipt().ifPresent(receipt -> fields.put("publication_receipt", receipt(result, receipt)));
         fields.put("search_trace_status", result.searchTrace().isPresent() ? "RECORDED" : "UNKNOWN");
         result.searchTrace().ifPresent(trace -> fields.put("search_trace", describeSearchTrace(trace)));
+        var rejectionMeasurements = CrfRejectionMeasurements.summarize(result);
+        if (!rejectionMeasurements.isEmpty()) {
+            fields.put("rejection_measurements", rejectionMeasurements.stream().map(measurement -> Map.of(
+                    "kind", measurement.kind().name(), "crf", measurement.crf(), "vmaf", measurement.vmaf(),
+                    "candidate_bytes", measurement.candidateBytes())).toList());
+        }
         result.outputAudioCodec().filter(AUDIO_CODECS::contains).ifPresent(codec -> fields.put("output_audio_codec", codec));
         result.passage().ifPresent(passage -> fields.put("video_passage", Map.of(
                 "vmaf_percentile_5", passage.percentile5(), "vmaf_worst", passage.worstScore(),

@@ -60,6 +60,7 @@ final class Av1FullFileConversion {
         int crf = learned ? historicalCrf.getAsInt() : sampledStart.choose();
         var search = new Search(target, crf, learned);
         Trial best = null;
+        Av1ConversionResult bestRejection = null;
         for (int attempt = 1; ; attempt++) {
             Path path = staging.directory().resolve("candidate-" + crf + ".mkv");
             Trial current;
@@ -69,16 +70,17 @@ final class Av1FullFileConversion {
                 return recoverAvailableWinner(best, path, failure, crf, search);
             }
             Trial winner = current.improves(best) ? current : best;
+            bestRejection = CrfRejectionMeasurements.prefer(bestRejection, current.result());
             var next = search.next(crf, current);
             if (next.isEmpty()) {
-                if (winner != null || !search.canRecalibrate(current.decision())) {
+                if (winner != null || !search.canRecalibrate()) {
                     search.trace(current, next, search.reason());
-                    return finish(current, winner, search.snapshot(search.reason()));
+                    return finish(current, winner, bestRejection, search.snapshot(search.reason()));
                 }
                 search.trace(current, next, Reason.RESTART_FROM_EXCERPTS);
                 next = recalibrate(search, current);
                 if (next.isEmpty()) {
-                    return current.result().withSearchTrace(search.snapshot(search.reason()));
+                    return bestRejection.withSearchTrace(search.snapshot(search.reason()));
                 }
                 crf = next.getAsInt();
                 continue;
@@ -120,14 +122,15 @@ final class Av1FullFileConversion {
 
     private final class Search {
         private final QualityTarget target;
-        private final FullFileCrfSearch learned;
+        private final boolean historicalStart;
         private final int maximumAttempts;
-        private FullFileCrfSearch active;
+        private final FullFileCrfSearch active;
+        private boolean recalibrated;
 
         Search(QualityTarget target, int crf, boolean historicalStart) {
             this.target = target;
+            this.historicalStart = historicalStart;
             active = policy(crf);
-            learned = historicalStart ? active : null;
             maximumAttempts = active.maximumAttempts() * (historicalStart ? 2 : 1);
         }
 
@@ -135,18 +138,17 @@ final class Av1FullFileConversion {
             return maximumAttempts;
         }
 
-        boolean canRecalibrate(PublicationDecision decision) {
-            return active == learned && FullFileCrfSearch.canExplore(decision);
+        boolean canRecalibrate() {
+            return historicalStart && !recalibrated && active.canRecalibrate();
         }
 
         OptionalInt next(int crf, Trial trial) {
-            var next = active.next(crf, trial.decision(), trial.candidate().evidence());
-            return learned != null && active != learned ? active.reuse(learned, next) : next;
+            return active.next(crf, trial.decision(), trial.candidate().evidence());
         }
 
         OptionalInt recalibrate(int crf) {
-            active = policy(crf);
-            return active.reuse(learned, OptionalInt.of(crf));
+            recalibrated = true;
+            return active.reseed(crf);
         }
 
         void trace(Trial trial, OptionalInt next, Reason reason) {
@@ -164,7 +166,7 @@ final class Av1FullFileConversion {
         }
 
         CrfSearchTrace snapshot(Reason reason) {
-            var origin = learned == null ? CrfSearchTrace.Origin.EXCERPTS : CrfSearchTrace.Origin.HISTORY;
+            var origin = historicalStart ? CrfSearchTrace.Origin.HISTORY : CrfSearchTrace.Origin.EXCERPTS;
             return new CrfSearchTrace(origin, attempts, reason);
         }
 
@@ -182,13 +184,13 @@ final class Av1FullFileConversion {
         return met ? CrfSearchTrace.Outcome.MET : CrfSearchTrace.Outcome.MISSED;
     }
 
-    private Av1ConversionResult finish(Trial current, Trial winner, CrfSearchTrace trace)
+    private Av1ConversionResult finish(Trial current, Trial winner, Av1ConversionResult bestRejection, CrfSearchTrace trace)
             throws IOException, InterruptedException {
         if (current == winner) {
             return publish(winner, true, trace);
         }
         observe(current);
-        return winner == null ? current.result().withSearchTrace(trace) : publish(winner, false, trace);
+        return winner == null ? bestRejection.withSearchTrace(trace) : publish(winner, false, trace);
     }
 
     private void discardPartial(Path path) throws IOException {

@@ -21,6 +21,7 @@ final class FullFileCrfSearch {
     private static final int STANDARD_ADAPTIVE_ATTEMPTS = 4;
     private static final int NEAR_STEP = 2;
     private static final int WIDE_STEP = 5;
+    private static final int NEAR_SIZE_MARGIN_DIVISOR = 20;
     private static final BigDecimal REFINEMENT_HEADROOM = new BigDecimal("0.25");
     private static final BigDecimal WIDE_STEP_DEFICIT = new BigDecimal("0.5");
 
@@ -29,6 +30,8 @@ final class FullFileCrfSearch {
     private final boolean adaptive;
     private final int maximumAttempts;
     private final List<Trial> trials = new ArrayList<>();
+    private int phaseAttempts;
+    private boolean boundaryProbed;
     private Reason lastReason = Reason.NO_JUSTIFIED_NEXT_CRF;
 
     FullFileCrfSearch(List<Integer> grid, int startCrf, QualityTarget target, boolean adaptive) {
@@ -50,18 +53,15 @@ final class FullFileCrfSearch {
         return lastReason;
     }
 
-    /** Replays only observations the current search would have requested. */
-    OptionalInt reuse(FullFileCrfSearch previousSearch, OptionalInt requested) {
-        while (requested.isPresent()) {
-            int crf = requested.getAsInt();
-            var measured = previousSearch.trials.stream().filter(trial -> trial.crf() == crf).findFirst();
-            if (measured.isEmpty()) {
-                return requested;
-            }
-            Trial trial = measured.orElseThrow();
-            requested = next(crf, trial.decision(), trial.evidence());
-        }
-        return requested;
+    /** A sampled seed can extend the search, with all earlier full-file measurements still in force. */
+    OptionalInt reseed(int crf) {
+        phaseAttempts = 0;
+        return trials.stream().filter(trial -> trial.crf() == crf).findFirst()
+                .map(this::approach).orElseGet(() -> OptionalInt.of(crf));
+    }
+
+    boolean canRecalibrate() {
+        return lastReason != Reason.VERIFICATION_FAILED && !boundaryProbed && measuredInterval() == null;
     }
 
     OptionalInt next(int crf, PublicationDecision decision, PublicationEvidence evidence) {
@@ -73,21 +73,23 @@ final class FullFileCrfSearch {
         }
         Trial current = new Trial(crf, decision, evidence);
         trials.add(current);
+        phaseAttempts++;
         var best = trials.stream()
                 .filter(trial -> trial.decision() == PublicationDecision.ELIGIBLE)
                 .min(Comparator.comparingLong(trial -> trial.evidence().candidateBytes()));
-        if (trials.size() >= STANDARD_ADAPTIVE_ATTEMPTS) {
+        if (phaseAttempts >= STANDARD_ADAPTIVE_ATTEMPTS) {
             return afterStandardBudget(best.isPresent());
         }
         return best.map(this::refine).orElseGet(() -> approach(current));
     }
 
     private OptionalInt afterStandardBudget(boolean hasWinner) {
-        if (!hasWinner && trials.size() == STANDARD_ADAPTIVE_ATTEMPTS) {
-            var interval = measuredInterval();
-            if (interval != null && interval.hasInterior()) {
-                return probe(interval, Reason.EXTRA_BRACKET_PROBE);
-            }
+        var interval = hasWinner ? null : measuredInterval();
+        if (interval != null && !hasUnmeasuredSetting(interval)) {
+            return stop(Reason.MEASURED_BRACKET_EXHAUSTED);
+        }
+        if (interval != null && phaseAttempts == STANDARD_ADAPTIVE_ATTEMPTS) {
+            return probe(interval, Reason.EXTRA_BRACKET_PROBE);
         }
         return stop(Reason.BUDGET_EXHAUSTED);
     }
@@ -116,12 +118,13 @@ final class FullFileCrfSearch {
     private OptionalInt approach(Trial current) {
         var interval = measuredInterval();
         if (interval != null) {
-            return probe(interval, Reason.MEASURED_BRACKET);
+            return hasUnmeasuredSetting(interval) ? probe(interval, Reason.MEASURED_BRACKET)
+                    : stop(Reason.MEASURED_BRACKET_EXHAUSTED);
         }
         // A single publication reason can conceal both failures. Without a supported interval,
         // conflicting size and quality observations no longer justify a directional move.
         if (trials.stream().anyMatch(Trial::missesSize) && trials.stream().anyMatch(Trial::missesQuality)) {
-            return stop(Reason.STOP_CONFLICTING_CONSTRAINTS);
+            return probeNearSizeBoundary(current);
         }
         int crf = current.crf();
         return current.missesSize()
@@ -136,18 +139,58 @@ final class FullFileCrfSearch {
     private Interval measuredInterval() {
         var ordered = trials.stream().sorted(Comparator.comparingInt(Trial::crf)).toList();
         Interval best = null;
-        // Adjacent measured bounds support a local interval even when other observations are nonmonotone.
-        for (int i = 1; i < ordered.size(); i++) {
-            Trial lower = ordered.get(i - 1);
-            Trial upper = ordered.get(i);
-            if (lower.missesSize() && !lower.missesQuality() && upper.missesQuality() && !upper.missesSize()) {
-                var interval = new Interval(lower.crf(), upper.crf());
-                if (best == null || interval.preferredTo(best)) {
+        Trial lower = null;
+        // Measurements meeting one constraint establish the opposing bounds. An observed dual miss narrows their overlap.
+        for (Trial trial : ordered) {
+            if (trial.passesQualityAlone()) {
+                lower = trial;
+            } else if (lower != null && trial.passesSizeAlone()) {
+                var interval = narrowInterval(lower.crf(), trial.crf());
+                if (best == null || preferred(interval, best)) {
                     best = interval;
                 }
+                lower = null;
             }
         }
         return best;
+    }
+
+    private Interval narrowInterval(int lower, int upper) {
+        var inside = trials.stream().filter(trial -> lower < trial.crf() && trial.crf() < upper).toList();
+        int sizeBound = inside.stream().filter(Trial::missesSize).mapToInt(Trial::crf).max().orElse(lower);
+        int qualityBound = inside.stream().filter(Trial::missesQuality).mapToInt(Trial::crf).min().orElse(upper);
+        return new Interval(sizeBound, qualityBound);
+    }
+
+    private boolean preferred(Interval candidate, Interval current) {
+        return hasUnmeasuredSetting(candidate)
+                && (!hasUnmeasuredSetting(current) || candidate.width() <= current.width());
+    }
+
+    private boolean hasUnmeasuredSetting(Interval interval) {
+        return IntStream.range(interval.lower() + 1, interval.upper()).anyMatch(this::unmeasured);
+    }
+
+    private OptionalInt probeNearSizeBoundary(Trial current) {
+        if (boundaryProbed || !nearDoubleMiss(current)) {
+            return stop(Reason.STOP_CONFLICTING_CONSTRAINTS);
+        }
+        boolean observedQualityBound = trials.stream().anyMatch(trial -> trial.crf() < current.crf()
+                && trial.passesQualityAlone());
+        if (!observedQualityBound) {
+            return stop(Reason.STOP_CONFLICTING_CONSTRAINTS);
+        }
+        boundaryProbed = true;
+        int next = current.crf() + 1;
+        return choose(next, next, next, Reason.NEAR_SIZE_BOUNDARY_PROBE);
+    }
+
+    private boolean nearDoubleMiss(Trial trial) {
+        var evidence = trial.evidence();
+        return trial.missesQuality() && trial.missesSize()
+                && trial.crf() < MAX_CRF
+                && evidence.candidateBytes() - evidence.sourceBytes() <= evidence.sourceBytes() / NEAR_SIZE_MARGIN_DIVISOR
+                && qualityMargin(evidence).abs().compareTo(BigDecimal.ONE) <= 0;
     }
 
     private int firstQualityFailureFrom(int crf) {
@@ -170,11 +213,15 @@ final class FullFileCrfSearch {
 
     private OptionalInt choose(int lower, int upper, int desired, Reason reason) {
         var next = IntStream.rangeClosed(lower, upper)
-                .filter(crf -> trials.stream().noneMatch(trial -> trial.crf() == crf))
+                .filter(this::unmeasured)
                 .boxed().min(Comparator.comparingInt(crf -> Math.abs(crf - desired)))
                 .stream().mapToInt(Integer::intValue).findFirst();
         lastReason = next.isPresent() ? reason : Reason.NO_JUSTIFIED_NEXT_CRF;
         return next;
+    }
+
+    private boolean unmeasured(int crf) {
+        return trials.stream().noneMatch(trial -> trial.crf() == crf);
     }
 
     private OptionalInt stop(Reason reason) {
@@ -207,17 +254,17 @@ final class FullFileCrfSearch {
         boolean missesQuality() {
             return qualityBelow(decision);
         }
+
+        boolean passesQualityAlone() {
+            return missesSize() && !missesQuality();
+        }
+
+        boolean passesSizeAlone() {
+            return missesQuality() && !missesSize();
+        }
     }
 
     private record Interval(int lower, int upper) {
-        boolean hasInterior() {
-            return width() > 1;
-        }
-
-        boolean preferredTo(Interval other) {
-            return hasInterior() && (!other.hasInterior() || width() <= other.width());
-        }
-
         private int width() {
             return upper - lower;
         }

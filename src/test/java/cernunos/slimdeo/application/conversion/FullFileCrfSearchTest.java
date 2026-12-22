@@ -21,6 +21,7 @@ import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class FullFileCrfSearchTest {
     private static final long SOURCE_BYTES = 178_423_106;
@@ -61,6 +62,21 @@ class FullFileCrfSearchTest {
     }
 
     @Test
+    void closesTheMeasuredPixel6037BracketWithoutResampling() {
+        var search = new FullFileCrfSearch(GRID, 28, QualityTarget.VMAF_95, true);
+        long source = 24_743_529;
+
+        assertEquals(OptionalInt.of(23), measure(search, 28, "92.389321", source, 12_020_255));
+        assertEquals(OptionalInt.of(21), measure(search, 23, "94.317687", source, 20_617_971));
+        assertEquals(OptionalInt.of(19), measure(search, 21, "94.738727", source, 23_543_186));
+        assertEquals(OptionalInt.of(20), measure(search, 19, "95.23972", source, 28_007_496));
+        assertEquals(Reason.EXTRA_BRACKET_PROBE, search.lastReason());
+        assertEquals(OptionalInt.empty(), measure(search, 20, "94.949999", source, 25_535_395));
+        assertEquals(Reason.MEASURED_BRACKET_EXHAUSTED, search.lastReason());
+        assertFalse(search.canRecalibrate());
+    }
+
+    @Test
     void probesInsideTheTwoReportedPixel6945Measurements() {
         var search = new FullFileCrfSearch(GRID, 31, QualityTarget.VMAF_95, true);
         long source = 36_166_175;
@@ -80,6 +96,19 @@ class FullFileCrfSearchTest {
         assertEquals(PublicationDecision.BELOW_QUALITY_TARGET, decision);
         assertEquals(OptionalInt.empty(), search.next(23, decision, evidence));
         assertEquals(Reason.STOP_CONFLICTING_CONSTRAINTS, search.lastReason());
+    }
+
+    @Test
+    void measuresTheSizeBoundaryOnceAfterTheClosePixel3941DoubleMiss() {
+        var search = new FullFileCrfSearch(GRID, 20, QualityTarget.VMAF_95, true);
+        long source = 26_499_451;
+
+        assertEquals(OptionalInt.of(25), measure(search, 20, "95.531332", source, 40_443_727));
+        assertEquals(OptionalInt.of(26), measure(search, 25, "94.207062", source, 27_714_983));
+        assertEquals(Reason.NEAR_SIZE_BOUNDARY_PROBE, search.lastReason());
+        assertEquals(OptionalInt.empty(), measure(search, 26, "93.806405", source, 24_930_775));
+        assertEquals(Reason.MEASURED_BRACKET_EXHAUSTED, search.lastReason());
+        assertFalse(search.canRecalibrate());
     }
 
     @Test
@@ -116,6 +145,19 @@ class FullFileCrfSearchTest {
         assertEquals(OptionalInt.of(23), measure(search, 28, "94.2", 100_000_000));
         assertEquals(OptionalInt.empty(), measure(search, 23, "94.9", 140_000_000));
         assertEquals(Reason.BUDGET_EXHAUSTED, search.lastReason());
+    }
+
+    @Test
+    void preservesEarlierMeasurementsWhenReseedingAnExhaustedSearch() {
+        var search = new FullFileCrfSearch(GRID, 38, QualityTarget.VMAF_95, true);
+
+        assertEquals(OptionalInt.of(33), measure(search, 38, "91.5", 80_000_000));
+        assertEquals(OptionalInt.of(28), measure(search, 33, "93.0", 90_000_000));
+        assertEquals(OptionalInt.of(23), measure(search, 28, "94.2", 100_000_000));
+        assertEquals(OptionalInt.empty(), measure(search, 23, "94.9", 140_000_000));
+        assertEquals(OptionalInt.of(15), search.reseed(15));
+        assertEquals(OptionalInt.of(19), measure(search, 15, "95.7", 185_000_000));
+        assertEquals(Reason.MEASURED_BRACKET, search.lastReason());
     }
 
     @Test
