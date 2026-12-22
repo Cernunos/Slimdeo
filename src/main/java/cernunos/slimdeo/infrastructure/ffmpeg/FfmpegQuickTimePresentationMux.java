@@ -32,7 +32,8 @@ final class FfmpegQuickTimePresentationMux {
     }
 
     static void encode(Path source, Path candidate, AudioMode audio, Duration timeout,
-                       Optional<Terminal> terminal, RasterEncoder encoder) throws IOException, InterruptedException {
+                       Optional<Terminal> terminal, boolean preserveLeftChroma, RasterEncoder encoder)
+            throws IOException, InterruptedException {
         Path workspace = candidate.toAbsolutePath().getParent();
         try (var temporary = new RemuxFiles()) {
             // The native encoder creates this new file with -n in the private workspace.
@@ -48,6 +49,10 @@ final class FfmpegQuickTimePresentationMux {
                     "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS, "-noautorotate",
                     "-i", source.toAbsolutePath().toString(), "-map", "0:V:0", "-map", "1:a:0?", "-map_metadata", "1",
                     "-map_metadata:s:v:0", "1:s:v:0", "-c:v", "copy"));
+            if (preserveLeftChroma) {
+                // The intermediate MP4 may drop libaom's left chroma position. Preserve the inspected source signal.
+                command.addAll(List.of("-bsf:v", "av1_metadata=chroma_sample_position=vertical"));
+            }
             if (terminal.isPresent()) {
                 Path report = Files.createTempFile(workspace, "raster-packets-", ".xml");
                 temporary.paths.add(report);

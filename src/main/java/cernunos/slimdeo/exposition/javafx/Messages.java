@@ -436,7 +436,7 @@ final class Messages {
                     .isPresent();
             lines.add(text(smaller && meetsTarget ? "conversion.result.publishedQualified" : "conversion.result.published"));
         } else {
-            lines.add(format("conversion.result.rejected", rejectionReason(result, rejection, sizesKnown)));
+            lines.add(format("conversion.result.rejected", CrfTraceMessages.rejectionReason(this, result, rejection, sizesKnown)));
             lines.add(conversionStep(ConversionStage.VERIFYING));
         }
         lines.add("");
@@ -461,21 +461,8 @@ final class Messages {
         } else if (!result.published() && result.candidateBytes() > 0) {
             lines.add(text("conversion.result.candidateDiscarded"));
         }
-        appendStageCosts(lines, result.costs());
+        CrfTraceMessages.appendTail(this, lines, result);
         return String.join("\n", lines);
-    }
-
-    private String rejectionReason(Av1ConversionResult result, String rejection, boolean sizesKnown) {
-        if ("NO_SIZE_GAIN".equals(rejection) && sizesKnown) {
-            if (result.candidateBytes() == result.sourceBytes()) {
-                return text("conversion.rejection.sameSize");
-            }
-            if (result.candidateBytes() > result.sourceBytes()) {
-                return text("conversion.rejection.larger");
-            }
-        }
-        String key = "conversion.rejection." + rejection;
-        return textOr(key, "conversion.rejection.unknown");
     }
 
     private String sizeSaving(long sourceBytes, long candidateBytes) {

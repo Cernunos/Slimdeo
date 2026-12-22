@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -178,8 +179,10 @@ public final class ConvertAv1 {
                 boolean reuse = canReuse(staging, activeTools);
                 var inspected = verifier.prepareSource(input, staging.directory(), audioMode, reuse, treatment);
                 var recipe = new MediaRecipe(audioMode, treatment, encoder.recipe(input, staging.directory()));
+                var trace = new ArrayList<CrfSearchTrace.Attempt>();
                 var fullFile = new Av1FullFileConversion(encoder, staging, recipe, progress, observer, inspected, costs,
-                        () -> sampledCrf(input, inspected, staging, target, recipe, progress, observer, reuse, costs));
+                        () -> sampledCrf(input, inspected, staging, target, recipe, progress, observer, reuse, costs,
+                                trace::add), trace);
                 var historicalCrf = encoder.supportsAdaptiveCrf()
                         ? observer.suggestedCrf(recipe.encoding()) : OptionalInt.empty();
                 result = fullFile.convert(input, output, historicalCrf, target);
@@ -247,7 +250,7 @@ public final class ConvertAv1 {
                 : encoder.recipe(source, staging.directory());
         reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
         var mode = inspected.boundedPreflight() ? SamplingMode.BOUNDED_ANALYSIS : SamplingMode.ANALYSIS;
-        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode, progress);
+        var selection = settingSearch.choose(source, inspected.duration(), staging, target, NO_OBSERVER, recipe, treatment, mode, progress, attempt -> { });
         var sample = selection.sample();
         boolean reaches = sample.score().compareTo(target.minimumScore()) >= 0;
         var mkv = reaches ? inspected.estimateMkvSize(sample) : MkvSizeEstimate.Unavailable.SAMPLE_BELOW_TARGET;
@@ -289,11 +292,12 @@ public final class ConvertAv1 {
 
     private int sampledCrf(Path input, Av1Verifier.PreparedSource inspected, Staging staging, QualityTarget target,
                            MediaRecipe recipe, Consumer<Progress> progress, Observer observer, boolean reuse,
-                           StageCosts costs) throws IOException, InterruptedException {
+                           StageCosts costs, Consumer<CrfSearchTrace.Attempt> trace)
+            throws IOException, InterruptedException {
         reportStage(progress, costs, Progress.stage(ConversionStage.SAMPLING));
         var mode = reuse ? SamplingMode.PREPARED : SamplingMode.DIRECT;
         var selection = settingSearch.choose(input, inspected.duration(), staging, target, observer, recipe.encoding(),
-                recipe.treatment(), mode, progress);
+                recipe.treatment(), mode, progress, trace);
         return recipe.encoding().crfSettings().get(selection.index());
     }
 

@@ -7,8 +7,8 @@
 +import java.util.HashMap;
  import java.util.Map;
  import java.util.Optional;
- import java.util.OptionalLong;
-@@ -32,8 +33,11 @@
+ import java.util.OptionalInt;
+@@ -33,8 +34,11 @@
          int attemptNumber = 0;
          long firstStarted = System.nanoTime();
          var settings = recipe.crfSettings();
@@ -21,34 +21,42 @@
                  if (Thread.interrupted()) {
                      throw new InterruptedException("Conversion cancelled");
                  }
-@@ -58,9 +62,18 @@
+@@ -59,23 +63,31 @@
                          passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
                          Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                          Map.of(), recipe.id()));
--                if (passes || index == settings.size() - 1) {
--                    return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
+-                boolean selected = passes || index == settings.size() - 1;
+-                OptionalInt next = selected ? OptionalInt.empty() : OptionalInt.of(settings.get(index + 1));
+-                trace.accept(sampleTrace(crf, sample, passes, next, start));
++                measured.put(index, sample);
 +                if (adaptive != null) {
-+                    measured.put(index, sample);
 +                    adaptive.observe(passes);
-+                    if (adaptive.hasTrial()) {
-+                        continue;
-+                    }
-+                    index = adaptive.selection();
-+                    sample = measured.get(index);
-+                } else if (!passes && index != settings.size() - 1) {
-+                    continue;
++                }
++                boolean selected = adaptive == null ? passes || index == settings.size() - 1 : !adaptive.hasTrial();
+                 if (selected) {
+-                    return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
++                    int seed = adaptive == null ? index : adaptive.selection();
++                    // The last observation keeps its own score even when an earlier probe supplied the seed.
++                    OptionalInt next = seed == index ? OptionalInt.empty() : OptionalInt.of(settings.get(seed));
++                    trace.accept(sampleTrace(crf, sample, passes, next, CrfSearchTrace.Reason.SAMPLE_SEED, start));
++                    return new Selection(seed, measured.get(seed), mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
                  }
-+                return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
++                int probeIndex = adaptive == null ? index + 1 : adaptive.trial();
++                var reason = passes ? CrfSearchTrace.Reason.MEASURED_BRACKET : CrfSearchTrace.Reason.SAMPLE_BELOW_TARGET;
++                trace.accept(sampleTrace(crf, sample, passes, OptionalInt.of(settings.get(probeIndex)), reason, start));
              }
              throw new IllegalStateException("The CRF search must contain at least one setting");
          }
-@@ -75,9 +88,6 @@
-         }
-         try {
-             staging.checkSourceIdentity();
--                    if (Thread.currentThread().isInterrupted()) {
--                        throw new InterruptedException("Conversion cancelled");
--                    }
-             return mode == SamplingMode.BOUNDED_ANALYSIS
-                     ? encoder.prepareBoundedSamples(source, duration, staging.directory(), treatment)
-                     : encoder.prepareSamples(source, duration, staging.directory(), treatment);
+     }
+
+     private static CrfSearchTrace.Attempt sampleTrace(int crf, Av1Encoder.Sample sample,
+-                                                     boolean passes, OptionalInt next, long start) {
++                                                     boolean passes, OptionalInt next, CrfSearchTrace.Reason reason, long start) {
+         return new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.EXCERPTS, crf, Optional.of(sample.score()),
+                 OptionalLong.empty(), passes ? CrfSearchTrace.Outcome.MET : CrfSearchTrace.Outcome.MISSED,
+-                CrfSearchTrace.Outcome.UNKNOWN, next, next.isPresent() ? CrfSearchTrace.Reason.SAMPLE_BELOW_TARGET
+-                        : CrfSearchTrace.Reason.SAMPLE_SEED, OptionalLong.of(elapsedSince(start).toMillis()));
++                CrfSearchTrace.Outcome.UNKNOWN, next, reason, OptionalLong.of(elapsedSince(start).toMillis()));
+     }
+
+     private Av1Encoder.PreparedSamples prepareSamples(Path source, Duration duration, SourceStaging staging,

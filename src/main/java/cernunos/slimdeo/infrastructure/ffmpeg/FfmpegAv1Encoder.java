@@ -123,6 +123,12 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
     }
 
     @Override
+    public Optional<Recovery> prepareRecovery(Path source, Path workDirectory, AudioMode audioMode,
+                                              VideoTreatment treatment) throws IOException, InterruptedException {
+        return FfmpegAv1PresentationEncoder.recovery(source, workDirectory, audioMode, treatment, ENCODE_TIMEOUT);
+    }
+
+    @Override
     public Recipe recipe(Path source, Path workDirectory) throws IOException, InterruptedException {
         return recipe(source, workDirectory, FfmpegPictureFormat.readSource(source, workDirectory));
     }
@@ -277,9 +283,8 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         var display = presentation.display();
         var resolvedAudio = FfmpegAudio.resolveForSource(audioMode, presentation.pixelAacPacketClock());
         if (display.isPresent() || presentation.timeline().isPresent()) {
-            var terminal = presentation.terminal();
-            FfmpegQuickTimePresentationMux.encode(source, candidate.toAbsolutePath(), resolvedAudio, ENCODE_TIMEOUT, terminal,
-                    intermediate -> encodePresentation(source, intermediate, crf, format, svt, display, encodedFrames));
+            new FfmpegAv1PresentationEncoder(source, format, presentation, resolvedAudio, svt, false, ENCODE_TIMEOUT)
+                    .encode(candidate, crf, encodedFrames);
             return;
         }
         var lut = FfmpegLut.prepare(treatment, workDirectory);
@@ -288,35 +293,12 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
                 encodedFrames);
     }
 
-    private static void encodePresentation(Path source, Path intermediate, int crf, FfmpegPictureFormat format,
-                                           FfmpegSvtRecipe svt, Optional<QuickTimeDisplay> display, LongConsumer encodedFrames)
-            throws IOException, InterruptedException {
-        requireCrf(crf);
-        var command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n",
-                "-copyts", "-start_at_zero", "-protocol_whitelist", "file", "-format_whitelist", MediaCommands.AV1_INPUT_FORMATS,
-                "-noautorotate"));
-        if (display.isPresent()) {
-            addPresentationInputOptions(command);
-        }
-        command.addAll(List.of("-i", source.toAbsolutePath().toString(),
-                "-map", "0:V:0", "-an", "-map_chapters", "-1", "-map_metadata", "-1", "-fps_mode", "passthrough",
-                "-enc_time_base:v", "demux"));
-        addEncodingOptions(command, format, crf, svt);
-        if (display.isPresent()) {
-            addPresentationPictureOptions(command, format, display.orElseThrow());
-        } else {
-            format.addOutputOptions(command, format.normalizationFilter());
-        }
-        command.addAll(List.of("-f", "mp4", intermediate.toString()));
-        runEncoder(intermediate.getParent(), command, ENCODE_TIMEOUT, encodedFrames);
-    }
-
-    private static void addPresentationInputOptions(List<String> command) {
+    static void addPresentationInputOptions(List<String> command) {
         // The qualified filter applies the container geometry. Start from the source raster and clear its inherited matrix.
         command.addAll(List.of("-apply_cropping", "codec", "-display_rotation:v:0", "0"));
     }
 
-    private static void addPresentationPictureOptions(List<String> command, FfmpegPictureFormat format, QuickTimeDisplay display) {
+    static void addPresentationPictureOptions(List<String> command, FfmpegPictureFormat format, QuickTimeDisplay display) {
         String normalization = format.normalizationFilter();
         String filter = normalization.isEmpty() ? display.filter() : normalization + "," + display.filter();
         format.addOutputOptions(command, filter);
@@ -360,7 +342,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
     }
 
-    private static void runEncoder(Path directory, List<String> command, Duration timeout, LongConsumer encodedFrames)
+    static void runEncoder(Path directory, List<String> command, Duration timeout, LongConsumer encodedFrames)
             throws IOException, InterruptedException {
         if (encodedFrames == null) {
             MediaCommands.run(directory, command, timeout);
@@ -369,7 +351,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
     }
 
-    private static void requireCrf(int crf) {
+    static void requireCrf(int crf) {
         if (crf < 1 || crf > 63) {
             throw new IllegalArgumentException("Expected an AV1 CRF between 1 and 63");
         }
@@ -386,7 +368,7 @@ public final class FfmpegAv1Encoder implements Av1Encoder {
         }
     }
 
-    private static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf, FfmpegSvtRecipe svt) {
+    static void addEncodingOptions(List<String> command, FfmpegPictureFormat format, int crf, FfmpegSvtRecipe svt) {
         if (format.isTenBit422()) {
             command.addAll(List.of("-c:v", AOM_ENCODER, "-profile:v", "2", "-cpu-used", Integer.toString(aomSpeed(format)),
                     "-b:v", "0", "-row-mt", "1", "-threads:v", Integer.toString(format.encodingParallelism())));

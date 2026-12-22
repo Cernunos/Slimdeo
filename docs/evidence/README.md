@@ -4,6 +4,8 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 
 ## Current records
 
+- [December 22 Pixel recovery in production](pixel-recovery-2026-12-22.md) — physical follow-up, measured alternate recipes, exact originals and independent reserve.
+- [December 22 Pixel refusal follow-up](pixel-search-closure-2026-12-22.md) — exact physical traces, reused full-file evidence, bounded size probe and alternate-recipe admission criteria.
 - [December 15 repository audit](audit-2026-12-15.md) — source/CI/test baseline and risks.
 - [December 15 AMD physical pilot](amd-amf-pilot-2026-12-15.md) — partial result, 720p passes, 1080p refusal, CPU fallback, no GPU performance claim.
 - [Lot A — measured fingerprint progress](lot-a-fingerprint-progress-2026-12-15.md) — first implementation and remaining limits.
@@ -33,6 +35,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [December 19 Pixel 10 Pro XL replay](pixel-10-replay-2026-12-19.md) — the Windows batch export, three refusal profiles and the scope of the exact native replays.
 - [December 19 folder import replay](recursive-folder-import-2026-12-19.md) — common root-first traversal and the remaining Windows reproduction.
 - [December 20 adaptive CRF verification](adaptive-crf-2026-12-20.md) — full-file feedback, retained proof, offline learning and initial comparison.
+- [December 22 Pixel search and proof](pixel-search-2026-12-22.md) — paired field findings, dual-constraint search and the 44-file acceptance gate.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

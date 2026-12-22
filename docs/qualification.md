@@ -103,6 +103,22 @@ Download the exact RC artifacts and record source revision, package version, art
 
 Exercise the EXE wizard (French and English) and normal launch, and Ubuntu App Center/APT install, upgrade and purge. Record the production Store and Arm emulation cases separately. [Distribution](distribution.md) gives commands. Run the same package used for distribution and verify signed artifacts after signing.
 
+### December 22 Pixel replay
+
+First replay the three privately available reference rows 15, 22 and 24 at 95 with automatic audio and original rendering. Verify complete proof, the actual encoder recipe in the trace and publication receipt, strictly smaller files, and unchanged originals. Use a fresh destination and record whether local history supplied a starting setting. Keep the [recovery evidence](evidence/pixel-recovery-2026-12-22.md) with the exact installed revision. Use the full 44-file replay after the short comparison passes.
+
+Use the December 22 anonymized report for revision `29be4c7a78bc3420838546a85938908eda9da1ab` and the same 44 HEVC originals. Keep the two H.264 rows from the December 19 report outside this comparison. Stage authorized copies in a private local SSD directory and choose a new output directory. Verify the 44 rows in the approved plan. The helper matches the local copies to reference rows by their unique sizes and checks that the two reports agree on the captured source metadata.
+
+Run the first command before conversion. Run the second after refreshing output status and exporting the completed anonymized candidate report. Set `SLIMDEO_QUALIFIED_REVISION` to the full Git revision reported by the tested installer. Use Python 3.11 or later.
+
+```bash
+python3 tools/qualify_pixel_replay.py snapshot december-22.json private-sources private-before.json
+python3 tools/qualify_pixel_replay.py compare december-22.json private-sources private-before.json candidate.json \
+  --revision "$SLIMDEO_QUALIFIED_REVISION"
+```
+
+Keep the snapshot private because it holds file names and SHA-256 fingerprints. The comparison reports only anonymous row numbers and aggregates. The candidate must retain the 34 reference publications with complete proof, VMAF of at least 95 and strictly smaller outputs. Their aggregate output size must stay at or below the reference size. An attributable search trace on every candidate row must agree with the reported outcome and measured limits. Missing evidence, changed originals, extra sources and failed or incomplete rows block acceptance. The comparison prints paired cumulative stage times. Record real elapsed time separately under the same conditions before drawing performance conclusions.
+
 ## Evidence reporting
 
 Use a dated report or PR-linked artifact with the claim, exact SHA, artifacts, tests, observed results/limits and decision. Reproduction commands and detailed historical tables are preserved in the [indexed immutable records](evidence/README.md). Do not duplicate conclusions in the roadmap or next-lot prompt.

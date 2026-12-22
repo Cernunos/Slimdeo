@@ -18,9 +18,10 @@ ENCODERS = native_result(" V..... av1_amf AMD\n")
 
 
 class OverlayTest(unittest.TestCase):
-    def test_patch_applies_to_windows_checkout_with_crlf_inputs(self):
+    def test_patch_applies_to_crlf_inputs_inside_a_git_checkout(self):
         with TemporaryDirectory() as work:
             root = Path(work)
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True, timeout=30)
             source = root / "Source.java"
             change = root / "trial.patch"
             source.write_bytes((amf.ROOT / amf.SOURCE).read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))

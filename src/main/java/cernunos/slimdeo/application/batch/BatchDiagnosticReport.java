@@ -19,6 +19,8 @@ import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.files.BatchFiles.PublishedOutputStatus;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.CrfRejectionMeasurements;
+import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.inspection.MediaDiagnostic;
@@ -196,6 +198,14 @@ public final class BatchDiagnosticReport {
             fields.put("publication_proof_status", result.publicationReceipt().isPresent() ? "COMPLETE" : "UNKNOWN");
         }
         result.publicationReceipt().ifPresent(receipt -> fields.put("publication_receipt", receipt(result, receipt)));
+        fields.put("search_trace_status", result.searchTrace().isPresent() ? "RECORDED" : "UNKNOWN");
+        result.searchTrace().ifPresent(trace -> fields.put("search_trace", describeSearchTrace(trace)));
+        var rejectionMeasurements = CrfRejectionMeasurements.summarize(result);
+        if (!rejectionMeasurements.isEmpty()) {
+            fields.put("rejection_measurements", rejectionMeasurements.stream().map(measurement -> Map.of(
+                    "kind", measurement.kind().name(), "crf", measurement.crf(), "vmaf", measurement.vmaf(),
+                    "candidate_bytes", measurement.candidateBytes())).toList());
+        }
         result.outputAudioCodec().filter(AUDIO_CODECS::contains).ifPresent(codec -> fields.put("output_audio_codec", codec));
         result.passage().ifPresent(passage -> fields.put("video_passage", Map.of(
                 "vmaf_percentile_5", passage.percentile5(), "vmaf_worst", passage.worstScore(),
@@ -211,6 +221,30 @@ public final class BatchDiagnosticReport {
             cost.observedTemporaryBytes().ifPresent(bytes -> stage.put("peak_temporary_bytes", bytes));
             return immutable(stage);
         }).toList());
+        return immutable(fields);
+    }
+
+    private static Map<String, Object> describeSearchTrace(CrfSearchTrace trace) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("schema_version", CrfSearchTrace.SCHEMA_VERSION);
+        fields.put("origin", trace.origin().name());
+        fields.put("stop_reason", trace.stopReason().name());
+        fields.put("attempts", trace.attempts().stream().map(BatchDiagnosticReport::describeCrfAttempt).toList());
+        return immutable(fields);
+    }
+
+    private static Map<String, Object> describeCrfAttempt(CrfSearchTrace.Attempt attempt) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("scope", attempt.phase().name());
+        fields.put("crf", attempt.crf());
+        attempt.encoderRecipe().ifPresent(recipe -> fields.put("encoder_recipe", recipe));
+        attempt.vmaf().ifPresent(value -> fields.put("vmaf", value));
+        attempt.candidateBytes().ifPresent(value -> fields.put("candidate_bytes", value));
+        fields.put("quality", attempt.quality().name());
+        fields.put("size", attempt.size().name());
+        attempt.nextCrf().ifPresent(value -> fields.put("next_crf", value));
+        fields.put("reason", attempt.reason().name());
+        attempt.elapsedMillis().ifPresent(value -> fields.put("elapsed_ms", value));
         return immutable(fields);
     }
 

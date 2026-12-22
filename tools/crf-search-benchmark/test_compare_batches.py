@@ -23,6 +23,22 @@ def complete(row, milliseconds):
     return {"status": "complete", "batch": {"elapsed_ms": milliseconds}, "rows": [row]}
 
 
+class SearchOverlayTest(unittest.TestCase):
+    def test_research_overlays_apply_to_current_production_source(self):
+        benchmark = Path(__file__).resolve().parent
+        with TemporaryDirectory() as work:
+            subprocess.run(["git", "init", "--quiet"], cwd=work, timeout=60, check=True)
+            for variant in ("adaptive", "history"):
+                with self.subTest(variant=variant):
+                    result = subprocess.run(
+                        [sys.executable, benchmark / "adaptive/prepare.py", "--output", Path(work) / variant,
+                         "--patch", benchmark / variant / "Av1SettingSearch.patch"],
+                        capture_output=True, encoding="utf-8", timeout=60, check=False,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertTrue(Path(result.stdout.strip()).is_file())
+
+
 class CompareBatchesTest(unittest.TestCase):
     def test_reads_structured_failure_codes_without_accepting_paths(self):
         self.assertEqual("FAILURE:SAMPLING:PROCESSING", label("FAILURE:SAMPLING:PROCESSING", REASON_LABEL))

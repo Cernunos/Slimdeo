@@ -66,6 +66,12 @@ public interface Av1Encoder {
         return false;
     }
 
+    /** A second qualified encoder recipe for a source already inspected by the verifier. */
+    default Optional<Recovery> prepareRecovery(Path source, Path workDirectory, AudioMode audioMode,
+                                               VideoTreatment treatment) throws IOException, InterruptedException {
+        return Optional.empty();
+    }
+
     void encode(Path source, Path candidate, int crf) throws IOException, InterruptedException;
 
     default void encode(Path source, Path candidate, int crf, AudioMode audioMode)
@@ -98,6 +104,34 @@ public interface Av1Encoder {
 
         @Override
         default void close() throws IOException {
+        }
+    }
+
+    @FunctionalInterface
+    interface CandidateEncoder {
+        void encode(Path candidate, int crf, LongConsumer encodedFrames) throws IOException, InterruptedException;
+    }
+
+    record PreparedEncoding(Recipe recipe, CandidateEncoder encoder) { }
+
+    record Recovery(Kind kind, PreparedEncoding encoding) {
+        public enum Kind {
+            SVT_VISUAL("svt-av1-420-lp2-vq-recovery-v1"),
+            AOM_PORTRAIT("libaom-av1-420-portrait-chroma-recovery-v1");
+
+            private final String recipeId;
+
+            Kind(String recipeId) {
+                this.recipeId = recipeId;
+            }
+
+            public String recipeId() {
+                return recipeId;
+            }
+
+            public static Optional<Kind> fromRecipe(String recipeId) {
+                return java.util.Arrays.stream(values()).filter(kind -> kind.recipeId.equals(recipeId)).findFirst();
+            }
         }
     }
 

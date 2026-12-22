@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.SourceStaging;
@@ -27,7 +28,7 @@ final class Av1SettingSearch {
 
     Selection choose(Path source, Duration duration, SourceStaging staging, QualityTarget target,
                                     Observer observer, Av1Encoder.Recipe recipe, VideoTreatment treatment, SamplingMode mode,
-                                    Consumer<ConvertAv1.Progress> progress)
+                                    Consumer<ConvertAv1.Progress> progress, Consumer<CrfSearchTrace.Attempt> trace)
             throws IOException, InterruptedException {
         int attemptNumber = 0;
         long firstStarted = System.nanoTime();
@@ -58,12 +59,23 @@ final class Av1SettingSearch {
                         passes ? Optional.empty() : Optional.of(PublicationDecision.BELOW_QUALITY_TARGET.name()),
                         Optional.of(sample.score()), sample.measurement(), OptionalLong.empty(), OptionalLong.empty(),
                         Map.of(), recipe.id()));
-                if (passes || index == settings.size() - 1) {
+                boolean selected = passes || index == settings.size() - 1;
+                OptionalInt next = selected ? OptionalInt.empty() : OptionalInt.of(settings.get(index + 1));
+                trace.accept(sampleTrace(crf, sample, passes, next, start));
+                if (selected) {
                     return new Selection(index, sample, mode.analysis() ? staging.temporaryBytes() : OptionalLong.empty());
                 }
             }
             throw new IllegalStateException("The CRF search must contain at least one setting");
         }
+    }
+
+    private static CrfSearchTrace.Attempt sampleTrace(int crf, Av1Encoder.Sample sample,
+                                                     boolean passes, OptionalInt next, long start) {
+        return new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.EXCERPTS, crf, Optional.of(sample.score()),
+                OptionalLong.empty(), passes ? CrfSearchTrace.Outcome.MET : CrfSearchTrace.Outcome.MISSED,
+                CrfSearchTrace.Outcome.UNKNOWN, next, next.isPresent() ? CrfSearchTrace.Reason.SAMPLE_BELOW_TARGET
+                        : CrfSearchTrace.Reason.SAMPLE_SEED, OptionalLong.of(elapsedSince(start).toMillis()));
     }
 
     private Av1Encoder.PreparedSamples prepareSamples(Path source, Duration duration, SourceStaging staging,
