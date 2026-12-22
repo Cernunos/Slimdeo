@@ -25,13 +25,18 @@ DEVICE = re.compile(r"Using device ([0-9a-f]{4}):([0-9a-f]{4}) \(([^\r\n]{1,120}
 
 
 def create_overlay(source, change, directory):
+    directory = directory.resolve()
     generated = directory / SOURCE
     generated.parent.mkdir(parents=True)
-    generated.write_text(source.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
-    # Windows checkouts may use CRLF for both inputs. Apply canonical LF bytes.
+    original = source.read_text(encoding="utf-8")
+    generated.write_text(original, encoding="utf-8", newline="\n")
+    # Normalize Windows CRLF inputs and keep patch paths relative to the generated source tree.
     patch_bytes = change.read_text(encoding="utf-8").encode("utf-8")
+    environment = {**os.environ, "GIT_CEILING_DIRECTORIES": str(directory.parent)}
     subprocess.run(["git", "apply", "--no-index", "--include=" + SOURCE.as_posix(), "-"],
-                   cwd=directory, input=patch_bytes, check=True, timeout=30)
+                   cwd=directory, env=environment, input=patch_bytes, check=True, timeout=30)
+    if generated.read_text(encoding="utf-8") == original:
+        raise batches.BenchError("The AMF patch did not modify the generated encoder")
     return generated
 
 
