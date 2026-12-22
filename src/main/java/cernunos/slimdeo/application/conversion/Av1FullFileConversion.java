@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
@@ -14,6 +16,7 @@ import cernunos.slimdeo.application.conversion.ConversionWorkspace.Staging;
 import cernunos.slimdeo.application.conversion.ConvertAv1.MediaRecipe;
 import cernunos.slimdeo.application.conversion.ConvertAv1.Observer;
 import cernunos.slimdeo.application.conversion.ConvertAv1.Progress;
+import cernunos.slimdeo.application.conversion.CrfSearchTrace.Reason;
 import cernunos.slimdeo.application.conversion.EncodingAttempt.Outcome;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationPolicy;
@@ -35,9 +38,11 @@ final class Av1FullFileConversion {
     private final PreparedSource inspected;
     private final StageCosts costs;
     private final SampledStart sampledStart;
+    private final List<CrfSearchTrace.Attempt> attempts;
 
     Av1FullFileConversion(Av1Encoder encoder, Staging staging, MediaRecipe recipe, Consumer<Progress> progress,
-                          Observer observer, PreparedSource inspected, StageCosts costs, SampledStart sampledStart) {
+                          Observer observer, PreparedSource inspected, StageCosts costs, SampledStart sampledStart,
+                          List<CrfSearchTrace.Attempt> attempts) {
         this.encoder = encoder;
         this.staging = staging;
         this.recipe = recipe;
@@ -46,6 +51,7 @@ final class Av1FullFileConversion {
         this.inspected = inspected;
         this.costs = costs;
         this.sampledStart = sampledStart;
+        this.attempts = attempts;
     }
 
     Av1ConversionResult convert(Path source, Path destination, OptionalInt historicalCrf, QualityTarget target)
@@ -60,21 +66,24 @@ final class Av1FullFileConversion {
             try {
                 current = evaluate(source, destination, path, crf, target, attempt, search.maximumAttempts());
             } catch (IOException failure) {
-                return recoverAvailableWinner(best, path, failure);
+                return recoverAvailableWinner(best, path, failure, crf, search);
             }
             Trial winner = current.improves(best) ? current : best;
             var next = search.next(crf, current);
             if (next.isEmpty()) {
                 if (winner != null || !search.canRecalibrate(current.decision())) {
-                    return finish(current, winner);
+                    search.trace(current, next, search.reason());
+                    return finish(current, winner, search.snapshot(search.reason()));
                 }
+                search.trace(current, next, Reason.RESTART_FROM_EXCERPTS);
                 next = recalibrate(search, current);
                 if (next.isEmpty()) {
-                    return current.result();
+                    return current.result().withSearchTrace(search.snapshot(search.reason()));
                 }
                 crf = next.getAsInt();
                 continue;
             }
+            search.trace(current, next, search.reason());
             observe(current);
             // Only the smallest eligible candidate travels into the next attempt.
             Trial discard = winner == current ? best : current;
@@ -86,13 +95,16 @@ final class Av1FullFileConversion {
         }
     }
 
-    private Av1ConversionResult recoverAvailableWinner(Trial best, Path current, IOException failure)
+    private Av1ConversionResult recoverAvailableWinner(Trial best, Path current, IOException failure, int crf, Search search)
             throws IOException, InterruptedException {
         if (best == null || !ConversionFailure.isWorkspaceFull(failure) || failure.getSuppressed().length != 0) {
             throw failure;
         }
         discardPartial(current);
-        return publish(best, false);
+        attempts.add(new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.FULL_FILE, crf, Optional.empty(),
+                OptionalLong.empty(), CrfSearchTrace.Outcome.UNKNOWN, CrfSearchTrace.Outcome.UNKNOWN,
+                OptionalInt.empty(), Reason.WORKSPACE_FULL, OptionalLong.empty()));
+        return publish(best, false, search.snapshot(Reason.WORKSPACE_FULL));
     }
 
     private OptionalInt recalibrate(Search search, Trial current) throws IOException, InterruptedException {
@@ -137,18 +149,46 @@ final class Av1FullFileConversion {
             return active.reuse(learned, OptionalInt.of(crf));
         }
 
+        void trace(Trial trial, OptionalInt next, Reason reason) {
+            var evidence = trial.candidate().evidence();
+            var quality = evidence.measurement()
+                    .filter(measurement -> measurement.coverage() == Coverage.FULL_FILE
+                            && evidence.expectedFrameCount().isPresent()
+                            && evidence.expectedFrameCount().equals(measurement.frameCount()))
+                    .map(measurement -> outcome(measurement.score().compareTo(target.minimumScore()) >= 0))
+                    .orElse(CrfSearchTrace.Outcome.UNKNOWN);
+            attempts.add(new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.FULL_FILE, trial.result().crf(),
+                    trial.result().vmafScore(), OptionalLong.of(evidence.candidateBytes()), quality,
+                    outcome(evidence.candidateBytes() < evidence.sourceBytes()), next, reason,
+                    OptionalLong.of(elapsedSince(trial.started()).toMillis())));
+        }
+
+        CrfSearchTrace snapshot(Reason reason) {
+            var origin = learned == null ? CrfSearchTrace.Origin.EXCERPTS : CrfSearchTrace.Origin.HISTORY;
+            return new CrfSearchTrace(origin, attempts, reason);
+        }
+
+        Reason reason() {
+            return active.lastReason();
+        }
+
         private FullFileCrfSearch policy(int crf) {
             return new FullFileCrfSearch(recipe.encoding().crfSettings(), crf, target,
                     encoder.supportsAdaptiveCrf());
         }
     }
 
-    private Av1ConversionResult finish(Trial current, Trial winner) throws IOException, InterruptedException {
+    private static CrfSearchTrace.Outcome outcome(boolean met) {
+        return met ? CrfSearchTrace.Outcome.MET : CrfSearchTrace.Outcome.MISSED;
+    }
+
+    private Av1ConversionResult finish(Trial current, Trial winner, CrfSearchTrace trace)
+            throws IOException, InterruptedException {
         if (current == winner) {
-            return publish(winner, true);
+            return publish(winner, true, trace);
         }
         observe(current);
-        return winner == null ? current.result() : publish(winner, false);
+        return winner == null ? current.result().withSearchTrace(trace) : publish(winner, false, trace);
     }
 
     private void discardPartial(Path path) throws IOException {
@@ -172,13 +212,15 @@ final class Av1FullFileConversion {
         return new Trial(candidate, verified, decision, result, encoding, start);
     }
 
-    private Av1ConversionResult publish(Trial winner, boolean unrecorded) throws IOException, InterruptedException {
+    private Av1ConversionResult publish(Trial winner, boolean unrecorded, CrfSearchTrace trace)
+            throws IOException, InterruptedException {
         reportStage(progress, costs, Progress.stage(ConversionStage.PUBLISHING));
         var verified = winner.candidate();
         var read = winner.encoding().candidateRead(ConversionStage.PUBLISHING);
         verified.requireUnchanged(staging, read);
         var fingerprint = verified.fingerprint();
-        observer.beforePublication(fingerprint, winner.result().withCosts(costs.completed()));
+        var result = winner.result().withSearchTrace(trace);
+        observer.beforePublication(fingerprint, result.withCosts(costs.completed()));
         recheckSource(winner, ConversionStage.PUBLISHING);
         if (unrecorded) {
             record(winner);
@@ -187,7 +229,7 @@ final class Av1FullFileConversion {
         staging.checkSourceIdentity();
         checkCancelled();
         staging.publish(fingerprint);
-        return winner.result();
+        return result;
     }
 
     private void observe(Trial trial) throws IOException, InterruptedException {

@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import cernunos.slimdeo.application.batch.ConvertAv1Batch.Update;
 import cernunos.slimdeo.application.batch.DurableAv1Batch.Snapshot;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
 import cernunos.slimdeo.application.conversion.ChromaReport;
+import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.PublicationReceipt;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict;
@@ -65,9 +67,14 @@ class BatchDiagnosticReportTest {
         var second = entry(secret + "-other.mp4", secret + "-other.mkv");
         var blocked = new Entry(directory.resolve(secret + "-blocked.mp4"), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.of(Problem.SOURCE_PROFILE_UNQUALIFIED));
+        var trace = new CrfSearchTrace(CrfSearchTrace.Origin.HISTORY, List.of(
+                new CrfSearchTrace.Attempt(CrfSearchTrace.Phase.FULL_FILE, 21, Optional.of(new BigDecimal("91.3")),
+                        OptionalLong.of(100), CrfSearchTrace.Outcome.MISSED, CrfSearchTrace.Outcome.MET,
+                        OptionalInt.empty(), CrfSearchTrace.Reason.BUDGET_EXHAUSTED, OptionalLong.of(301))),
+                CrfSearchTrace.Reason.BUDGET_EXHAUSTED);
         var result = new Av1ConversionResult(second.destination().orElseThrow(), 95, 21, Optional.of(new BigDecimal("91.3")),
-                300, 100, Optional.of(secret + "-reason"), false,
-                Optional.empty(), Optional.of(secret + "-codec"));
+                300, 100, Optional.of(secret + "-reason"), false, Optional.empty(), Optional.of(secret + "-codec"),
+                List.of(), Optional.empty(), Optional.empty(), Optional.of(trace));
         var rejectedCandidate = new StoredRow(Phase.REJECTED, Optional.of(result), Optional.empty(), Optional.empty(), Optional.empty());
         UUID id = UUID.randomUUID();
         var batch = new StoredBatch(id, 95, new BatchPlan(List.of(first, second, blocked)),
@@ -88,7 +95,13 @@ class BatchDiagnosticReportTest {
         assertEquals("iec61966-2-1", video.get("bitstream_color_transfer"));
         assertEquals(Map.of("stage", "publication", "code", "UNKNOWN_PUBLICATION_REASON"),
                 object(rows.get(1)).get("reason"));
-        assertEquals(new BigDecimal("91.3"), object(object(rows.get(1)).get("result")).get("vmaf"));
+        var exportedResult = object(object(rows.get(1)).get("result"));
+        assertEquals(new BigDecimal("91.3"), exportedResult.get("vmaf"));
+        assertEquals("RECORDED", exportedResult.get("search_trace_status"));
+        assertEquals(Map.of("schema_version", 1, "origin", "HISTORY", "stop_reason", "BUDGET_EXHAUSTED",
+                "attempts", List.of(Map.of("scope", "FULL_FILE", "crf", 21, "vmaf", new BigDecimal("91.3"),
+                        "candidate_bytes", 100L, "quality", "MISSED", "size", "MET",
+                        "reason", "BUDGET_EXHAUSTED", "elapsed_ms", 301L))), exportedResult.get("search_trace"));
         assertEquals(Map.of("stage", "plan", "code", "SOURCE_PROFILE_UNQUALIFIED"), object(rows.getLast()).get("reason"));
         String rendered = report.fields().toString();
         assertFalse(rendered.contains(secret));
@@ -226,8 +239,11 @@ class BatchDiagnosticReportTest {
         var exported = BatchDiagnosticReport.captureDisplayed(batch, displayed);
 
         var row = object(rows(exported).getFirst());
+        var result = object(row.get("result"));
         assertFalse(row.containsKey("output_status"));
-        assertEquals(new BigDecimal("96.05"), object(row.get("result")).get("vmaf"));
+        assertEquals(new BigDecimal("96.05"), result.get("vmaf"));
+        assertEquals("UNKNOWN", result.get("search_trace_status"));
+        assertFalse(result.containsKey("search_trace"));
         assertEquals(BatchStoreException.Reason.CHANGED, assertThrows(BatchStoreException.class,
                 () -> BatchDiagnosticReport.captureDisplayed(batch, unrelated)).reason());
     }

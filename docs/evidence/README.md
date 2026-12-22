@@ -33,6 +33,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 - [December 19 Pixel 10 Pro XL replay](pixel-10-replay-2026-12-19.md) — the Windows batch export, three refusal profiles and the scope of the exact native replays.
 - [December 19 folder import replay](recursive-folder-import-2026-12-19.md) — common root-first traversal and the remaining Windows reproduction.
 - [December 20 adaptive CRF verification](adaptive-crf-2026-12-20.md) — full-file feedback, retained proof, offline learning and initial comparison.
+- [December 22 Pixel search and proof](pixel-search-2026-12-22.md) — paired field findings, dual-constraint search and the 44-file acceptance gate.
 - [0.2.0 release gates](../release-0.2.0.md) — active plan, not evidence.
 
 ## Media compatibility and fidelity

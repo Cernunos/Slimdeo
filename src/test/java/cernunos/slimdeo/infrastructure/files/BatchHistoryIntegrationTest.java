@@ -32,6 +32,7 @@ import cernunos.slimdeo.application.conversion.Av1Encoder;
 import cernunos.slimdeo.application.conversion.Av1Verifier;
 import cernunos.slimdeo.application.conversion.ConversionPreflightException;
 import cernunos.slimdeo.application.conversion.ConvertAv1;
+import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.EncodingToolStatus;
 import cernunos.slimdeo.application.conversion.PassagePreview;
 import cernunos.slimdeo.application.conversion.PassageReport;
@@ -94,8 +95,11 @@ class BatchHistoryIntegrationTest {
         assertEquals(firstSource.getFileName().toString(), history.getLast().firstSourceName());
         assertEquals(1, history.getLast().count(Phase.PUBLISHED));
         assertEquals(first.rowIds(), restarted.restoreArchived(first.id()).rowIds());
-        assertEquals(first.updates().getFirst().result(),
-                restarted.restoreArchived(first.id()).updates().getFirst().result());
+        var historicalResult = restarted.restoreArchived(first.id()).updates().getFirst().result();
+        assertEquals(first.updates().getFirst().result(), historicalResult);
+        var restoredTrace = historicalResult.orElseThrow().searchTrace().orElseThrow();
+        assertEquals(List.of(CrfSearchTrace.Phase.EXCERPTS, CrfSearchTrace.Phase.FULL_FILE),
+                restoredTrace.attempts().stream().map(CrfSearchTrace.Attempt::phase).toList());
 
         Path originalExport = sandbox.resolve("export d’origine.csv");
         restarted.export(originalExport);

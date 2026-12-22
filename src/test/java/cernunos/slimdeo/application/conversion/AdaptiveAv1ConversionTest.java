@@ -57,7 +57,51 @@ class AdaptiveAv1ConversionTest {
         assertEquals(Optional.of(BigDecimal.valueOf(95)), result.vmafScore());
         assertEquals(12, result.crf());
         assertEquals(700, result.candidateBytes());
+        var trace = result.searchTrace().orElseThrow();
+        assertEquals(CrfSearchTrace.Origin.EXCERPTS, trace.origin());
+        var integral = trace.attempts().stream().filter(attempt -> attempt.phase() == CrfSearchTrace.Phase.FULL_FILE)
+                .toList();
+        assertEquals(List.of(15, 10, 12), integral.stream().map(CrfSearchTrace.Attempt::crf).toList());
+        assertEquals(CrfSearchTrace.Outcome.MISSED, integral.getFirst().quality());
+        assertEquals(CrfSearchTrace.Outcome.MET, integral.getFirst().size());
+        assertEquals(OptionalInt.of(10), integral.getFirst().nextCrf());
+        assertEquals(CrfSearchTrace.Reason.TARGET_MARGIN, trace.stopReason());
+        assertEquals(Optional.of(trace), fixture.preparedTrace);
         fixture.assertPublished(12);
+    }
+
+    @Test
+    void recordsBothConstraintsForTheRejectedCandidateAtVmaf95(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.empty(), Map.of(15, new Trial("94.916653", 1_265)));
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(15);
+        assertFalse(result.published());
+        assertEquals(Optional.of("BELOW_QUALITY_TARGET"), result.rejectionCode());
+        var trace = result.searchTrace().orElseThrow();
+        assertEquals(CrfSearchTrace.Reason.STOP_CONFLICTING_CONSTRAINTS, trace.stopReason());
+        assertEquals(CrfSearchTrace.Outcome.MISSED, trace.attempts().getLast().quality());
+        assertEquals(CrfSearchTrace.Outcome.MISSED, trace.attempts().getLast().size());
+        assertEquals(OptionalInt.empty(), trace.attempts().getLast().nextCrf());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
+    void incompleteMeasurementDoesNotBecomeAReportedQualityPass(@TempDir Path root) throws Exception {
+        var fixture = new Fixture(root, OptionalInt.empty(), Map.of(15, new Trial("96", 800)));
+        fixture.incompleteAtCrf = OptionalInt.of(15);
+
+        var result = fixture.convert();
+
+        assertFalse(result.published());
+        assertEquals(Optional.of("PARTIAL_VMAF_MEASUREMENT"), result.rejectionCode());
+        var trace = result.searchTrace().orElseThrow();
+        assertEquals(CrfSearchTrace.Reason.VERIFICATION_FAILED, trace.stopReason());
+        assertEquals(CrfSearchTrace.Outcome.UNKNOWN, trace.attempts().getLast().quality());
+        assertEquals(CrfSearchTrace.Outcome.MET, trace.attempts().getLast().size());
+        fixture.assertOriginalAndCleanup();
     }
 
     @Test
@@ -178,6 +222,8 @@ class AdaptiveAv1ConversionTest {
         private final List<Path> workDirectories = new ArrayList<>();
         private OptionalInt cancelAtCrf = OptionalInt.empty();
         private OptionalInt workspaceFullAtCrf = OptionalInt.empty();
+        private OptionalInt incompleteAtCrf = OptionalInt.empty();
+        private Optional<CrfSearchTrace> preparedTrace = Optional.empty();
         private int encodingsBeforeFirstExcerpt = -1;
         private boolean crf10RetainedAt12;
 
@@ -250,8 +296,10 @@ class AdaptiveAv1ConversionTest {
             }
             checks.put(MediaCheck.TIMELINE, trial.timeline());
             var frames = OptionalLong.of(SOURCE_FRAMES);
+            var measuredFrames = incompleteAtCrf.orElse(-1) == encodings.getLast()
+                    ? OptionalLong.of(SOURCE_FRAMES - 1L) : frames;
             var measurement = new VmafMeasurement("vmaf", "vmaf_v0.6.1", new BigDecimal(trial.vmaf()),
-                    Coverage.FULL_FILE, frames);
+                    Coverage.FULL_FILE, measuredFrames);
             var chroma = new ChromaMeasurement(SOURCE_FRAMES, BigDecimal.valueOf(42), BigDecimal.valueOf(43));
             return new PublicationEvidence(Files.size(source), Files.size(candidate), Optional.of(measurement),
                     checks, Optional.empty(), frames, Optional.of(chroma));
@@ -273,6 +321,7 @@ class AdaptiveAv1ConversionTest {
             assertEquals("candidate-" + result.crf() + ".mkv",
                     candidate.identity().canonicalPath().getFileName().toString());
             prepared.add(result.crf());
+            preparedTrace = result.searchTrace();
         }
 
         void assertAttempts(Integer... expected) {

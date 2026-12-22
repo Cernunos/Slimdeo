@@ -266,6 +266,7 @@ final class BatchStateCodec {
             result.passage().ifPresent(passage -> writePassage(data, prefix + "result.passage.", passage));
             result.chroma().ifPresent(chroma -> writeChroma(data, prefix + "result.chroma.", chroma));
             result.publicationReceipt().ifPresent(receipt -> PublicationReceiptCodec.write(data, prefix + "result.receipt.", receipt));
+            result.searchTrace().ifPresent(trace -> CrfSearchTraceCodec.write(data, prefix + "result.crfTrace.", trace));
             for (StageCost cost : result.costs()) {
                 String key = prefix + "result.cost." + cost.step().name();
                 put(data, key + ".elapsed", cost.elapsed());
@@ -285,7 +286,8 @@ final class BatchStateCodec {
                         optional(data, prefix + "result.audioCodec", Function.identity()),
                         readCosts(data, prefix + "result.cost."),
                         readChroma(data, prefix + "result.chroma."),
-                        PublicationReceiptCodec.read(data, prefix + "result.receipt.")));
+                        PublicationReceiptCodec.read(data, prefix + "result.receipt."),
+                        CrfSearchTraceCodec.read(data, prefix + "result.crfTrace.")));
         return new StoredRow(Phase.valueOf(required(data, prefix + "phase")), result,
                 optional(data, prefix + "sourceSha256", Function.identity()),
                 optional(data, prefix + "outputSha256", Function.identity()),
