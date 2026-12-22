@@ -4,6 +4,7 @@
 """Apply the experimental search patch to a temporary copy of one production source."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 
@@ -21,9 +22,11 @@ def prepare(output, patch_path):
     original = (ROOT / SOURCE).read_text(encoding="utf-8")
     source.write_text(original, encoding="utf-8", newline="\n")
     patch = patch_path.read_text(encoding="utf-8").encode("utf-8")
+    # The patch paths are relative to the generated source tree, even when it sits inside a Git checkout.
+    environment = {**os.environ, "GIT_CEILING_DIRECTORIES": str(output.parent)}
     subprocess.run(
         ["git", "apply", "--no-index", "--include=" + SOURCE.as_posix(), "-"],
-        cwd=output, input=patch, check=True,
+        cwd=output, env=environment, input=patch, check=True,
     )
     if source.read_text(encoding="utf-8") == original:
         raise ValueError("The patch did not change the CRF search source")

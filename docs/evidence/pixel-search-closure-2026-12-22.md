@@ -65,11 +65,14 @@ For a reproducible SVT pilot, give the standard branch of `FfmpegSvtRecipe` an e
 | Row | Recipe | CRF | VMAF | Candidate bytes | Decision at 95 |
 | --- | --- | ---: | ---: | ---: | --- |
 | 15 | SVT preset 6, VQ, `lp=2` | 24 | 95.554625 | 24,790,268 | No size gain |
+| 15 | SVT preset 6, VQ, `lp=2` | 23 | 95.808183 | 26,939,411 | No size gain |
 | 15 | SVT preset 6, VQ, `lp=2` | 25 | 95.165392 | 22,059,847 | Eligible, 2,683,682 bytes saved |
 | 22 | SVT preset 6, PSNR, `lp=2` | 24 | 95.246154 | 32,925,841 | No size gain |
 | 22 | SVT preset 6, PSNR, `lp=2` | 26 | 94.470038 | 26,206,973 | Below target |
 | 22 | SVT preset 6, VQ, `lp=2` | 27 | 94.565817 | 26,613,880 | Below target and no size gain |
 | 22 | SVT preset 6, VQ, `lp=2` | 28 | 94.181161 | 24,214,231 | Below target |
+| 22 | SVT preset 6, SSIM, `lp=2` | 26 | 94.249833 | 24,981,161 | Below target |
+| 22 | SVT preset 6, SSIM, `lp=2` | 27 | 93.840597 | 22,433,444 | Below target |
 | 22 | libaom, `cpu-used=5`, 4 threads | 27 | — | 16,356,462 | Color check failed before VMAF |
 | 24 | SVT preset 6, VQ, `lp=2` | 28 | 95.731096 | 39,848,753 | No size gain |
 | 24 | SVT preset 6, VQ, `lp=2` | 30 | 95.200266 | 34,013,227 | Eligible, 2,152,948 bytes saved |
@@ -79,10 +82,14 @@ Rows 15 and 24 passed all media checks and full coverage at their eligible setti
 
 Second independent runs reproduced both successful points exactly. Row 15 at CRF 25 reached 95.165392 and 22,059,847 bytes. Row 24 at CRF 30 reached 95.200266 and 34,013,227 bytes. All checks passed and the original fingerprints matched after both trials.
 
-No tested variant of row 22 met both thresholds with complete media proof. Changing the tested encoder to libaom produced a smaller file but failed the color check, so the verifier did not produce a VMAF score. The result supports keeping the hard quality and media gates while testing another recipe only when the measured conflict and resource budget warrant it.
+No variant in the table for row 22 met both thresholds with complete media proof. The first libaom experiment produced a smaller file but failed the color check before scoring. A short packet and stream probe isolated the cause. The direct Matroska output kept the source's declared left chroma position. With the production-style intermediate MP4, the downstream Matroska stream reported it as unspecified. The complete proof still has to pass when testing preservation of that signal through the mux. The result supports keeping the hard quality and media gates while testing another recipe only when the measured conflict and resource budget warrant it.
 
 Both eligible sources are landscape, limited-range sRGB HEVC. Their observed standard size-passing CRFs are 21 and 28. The successful preset-6 CRFs are 25 and 30. The differences do not support applying one universal CRF offset. Use an independently verified seed and at most one follow-up when qualifying a fallback. The known portrait case must remain an honest refusal until a media-valid result satisfies both limits.
+
+A bounded selector was replayed against the measured settings as a calibration experiment. The initial setting was two CRF units above the standard rate boundary. When that trial reached quality but exceeded the byte limit, the standard local log-size slope estimated one higher setting, with a two-unit step cap and 2% aiming margin for the proposal only. The replay chose 23 → 25 on row 15 and 30 on row 24. Both successful settings came from actual native measurements. These two examples calibrated the selector. Independent sources must validate it before use in the application.
 
 ## Automated gate
 
 Local verification with both native integration flags ran 1,070 tests without failure and skipped 22 conditional cases. The offline Maven packaging preflight passed. A final focused run passed 203 tests, including the exact row-24 sequence. The grid driver was exercised in default mode and in targeted full-only mode with no final trial MKV left behind.
+
+The first hosted benchmark triggered by the grid driver found that both experimental excerpt-search overlays predated the trace changes. Their source patches were rebased, preserving actual measured probes and cancellation behavior. The preparation tool now keeps generated sources independent of an enclosing Git worktree. A real-patch application test covers both variants. Local evidence includes 29 Python tests, compiled policy tests, six paired native baseline/adaptive runs across targets 95, 97 and 99, and a guarded history smoke at 97. None required private media.
