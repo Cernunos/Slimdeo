@@ -73,9 +73,9 @@ def search_trace_checks(result, label):
             and trace["origin"] in {"EXCERPTS", "HISTORY"} and bool(trace["stop_reason"]),
             f"{label} lacks an attributable CRF search trace")
     whole = [attempt for attempt in trace["attempts"] if attempt["scope"] == "FULL_FILE"]
-    settings = [attempt["crf"] for attempt in whole]
+    settings = [(attempt.get("encoder_recipe"), attempt["crf"]) for attempt in whole]
     require(settings and len(settings) == len(set(settings)) <= 10,
-            f"{label} repeated a full-file CRF or exceeded its bounded search")
+            f"{label} repeated a full-file recipe and CRF or exceeded its bounded search")
     measured = [attempt for attempt in whole if "candidate_bytes" in attempt]
     for attempt in measured:
         score = attempt.get("vmaf")
@@ -84,7 +84,10 @@ def search_trace_checks(result, label):
         quality_unknown = attempt["quality"] == "UNKNOWN" and attempt["reason"] == "VERIFICATION_FAILED"
         require((attempt["quality"] == quality or quality_unknown) and attempt["size"] == size,
                 f"{label} trace does not reflect the measured criteria")
+    published_recipe = result.get("publication_receipt", {}).get("recipe", {}).get("encoder_recipe")
+    tagged = any(attempt.get("encoder_recipe") for attempt in measured)
     require(any(attempt["crf"] == result["crf"] and attempt.get("vmaf") == result["vmaf"]
+                and (not tagged or not published_recipe or attempt.get("encoder_recipe") == published_recipe)
                 and attempt["candidate_bytes"] == result["candidate_bytes"] for attempt in measured),
             f"{label} selected CRF is absent from the measured trace")
 

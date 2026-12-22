@@ -6,11 +6,13 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.stream.IntStream;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Reason;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
 import cernunos.slimdeo.domain.quality.PublicationEvidence;
+import cernunos.slimdeo.domain.quality.PublicationPolicy;
 import cernunos.slimdeo.domain.quality.QualityTarget;
 import cernunos.slimdeo.domain.quality.VmafMeasurement;
 
@@ -62,6 +64,15 @@ final class FullFileCrfSearch {
 
     boolean canRecalibrate() {
         return lastReason != Reason.VERIFICATION_FAILED && !boundaryProbed && measuredInterval() == null;
+    }
+
+    Optional<RecoveryCrfSearch.Boundary> recoveryBoundary() {
+        if (trials.isEmpty() || lastReason == Reason.VERIFICATION_FAILED) {
+            return Optional.empty();
+        }
+        var points = trials.stream().filter(Trial::suitableForRecovery)
+                .map(trial -> new RecoveryCrfSearch.Point(trial.crf(), trial.evidence().candidateBytes())).toList();
+        return RecoveryCrfSearch.sizeBoundary(points, trials.getFirst().evidence().sourceBytes());
     }
 
     OptionalInt next(int crf, PublicationDecision decision, PublicationEvidence evidence) {
@@ -177,12 +188,20 @@ final class FullFileCrfSearch {
         }
         boolean observedQualityBound = trials.stream().anyMatch(trial -> trial.crf() < current.crf()
                 && trial.passesQualityAlone());
-        if (!observedQualityBound) {
+        if (!observedQualityBound && !adjacentSizeConflict(current)) {
             return stop(Reason.STOP_CONFLICTING_CONSTRAINTS);
         }
         boundaryProbed = true;
         int next = current.crf() + 1;
         return choose(next, next, next, Reason.NEAR_SIZE_BOUNDARY_PROBE);
+    }
+
+    private boolean adjacentSizeConflict(Trial current) {
+        // A near-target dual miss and a nearby measured smaller output justify the intervening CRF.
+        // A new excerpt grid can instead send a long job back to settings far outside this size boundary.
+        return current.suitableForRecovery() && qualityMargin(current.evidence()).abs().compareTo(REFINEMENT_HEADROOM) <= 0
+                && trials.stream().anyMatch(trial -> trial.crf() == current.crf() + 2 && trial.passesSizeAlone()
+                        && trial.suitableForRecovery());
     }
 
     private boolean nearDoubleMiss(Trial trial) {
@@ -247,6 +266,13 @@ final class FullFileCrfSearch {
     }
 
     private record Trial(int crf, PublicationDecision decision, PublicationEvidence evidence) {
+        boolean suitableForRecovery() {
+            return (decision == PublicationDecision.BELOW_QUALITY_TARGET || decision == PublicationDecision.NO_SIZE_GAIN)
+                    && evidence.chroma().filter(chroma -> evidence.expectedFrameCount().orElse(0) == chroma.frameCount())
+                    .filter(chroma -> chroma.minimumCbPsnr().min(chroma.minimumCrPsnr())
+                            .compareTo(PublicationPolicy.MINIMUM_CHROMA_PSNR) >= 0).isPresent();
+        }
+
         boolean missesSize() {
             return evidence.candidateBytes() >= evidence.sourceBytes();
         }

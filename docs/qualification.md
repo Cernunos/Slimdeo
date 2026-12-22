@@ -105,6 +105,8 @@ Exercise the EXE wizard (French and English) and normal launch, and Ubuntu App C
 
 ### December 22 Pixel replay
 
+First replay the three privately available reference rows 15, 22 and 24 at 95 with automatic audio and original rendering. Verify complete proof, the actual encoder recipe in the trace and publication receipt, strictly smaller files, and unchanged originals. Use a fresh destination and record whether local history supplied a starting setting. Keep the [recovery evidence](evidence/pixel-recovery-2026-12-22.md) with the exact installed revision. Use the full 44-file replay after the short comparison passes.
+
 Use the December 22 anonymized report for revision `29be4c7a78bc3420838546a85938908eda9da1ab` and the same 44 HEVC originals. Keep the two H.264 rows from the December 19 report outside this comparison. Stage authorized copies in a private local SSD directory and choose a new output directory. Verify the 44 rows in the approved plan. The helper matches the local copies to reference rows by their unique sizes and checks that the two reports agree on the captured source metadata.
 
 Run the first command before conversion. Run the second after refreshing output status and exporting the completed anonymized candidate report. Set `SLIMDEO_QUALIFIED_REVISION` to the full Git revision reported by the tested installer. Use Python 3.11 or later.

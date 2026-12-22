@@ -56,11 +56,12 @@ final class CrfSearchTraceCodec {
     }
 
     private static String encode(Attempt attempt) {
-        return String.join("|", attempt.phase().name(), Integer.toString(attempt.crf()),
+        String observation = String.join("|", attempt.phase().name(), Integer.toString(attempt.crf()),
                 attempt.vmaf().map(BigDecimal::toString).orElse(""), optionalLong(attempt.candidateBytes()),
                 attempt.quality().name(), attempt.size().name(),
                 attempt.nextCrf().isPresent() ? Integer.toString(attempt.nextCrf().orElseThrow()) : "",
                 attempt.reason().name(), optionalLong(attempt.elapsedMillis()));
+        return attempt.encoderRecipe().map(recipe -> observation + "|" + recipe).orElse(observation);
     }
 
     private static String optionalLong(OptionalLong value) {
@@ -69,14 +70,15 @@ final class CrfSearchTraceCodec {
 
     private static Attempt decode(String value) {
         String[] parts = value.split("\\|", -1);
-        if (parts.length != 9) {
+        if (parts.length != 9 && parts.length != 10) {
             throw new IllegalArgumentException("Invalid stored CRF observation");
         }
         return new Attempt(Phase.valueOf(parts[0]), Integer.parseInt(parts[1]),
                 parts[2].isEmpty() ? Optional.empty() : Optional.of(new BigDecimal(parts[2])), readLong(parts[3]),
                 Outcome.valueOf(parts[4]), Outcome.valueOf(parts[5]),
                 parts[6].isEmpty() ? OptionalInt.empty() : OptionalInt.of(Integer.parseInt(parts[6])),
-                Reason.valueOf(parts[7]), readLong(parts[8]));
+                Reason.valueOf(parts[7]), readLong(parts[8]),
+                parts.length == 9 || parts[9].isEmpty() ? Optional.empty() : Optional.of(parts[9]));
     }
 
     private static OptionalLong readLong(String value) {

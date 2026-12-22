@@ -4,6 +4,7 @@ This index is an English, dated-navigation layer over the complete pre-reorganiz
 
 ## Current records
 
+- [December 22 Pixel recovery in production](pixel-recovery-2026-12-22.md) — physical follow-up, measured alternate recipes, exact originals and independent reserve.
 - [December 22 Pixel refusal follow-up](pixel-search-closure-2026-12-22.md) — exact physical traces, reused full-file evidence, bounded size probe and alternate-recipe admission criteria.
 - [December 15 repository audit](audit-2026-12-15.md) — source/CI/test baseline and risks.
 - [December 15 AMD physical pilot](amd-amf-pilot-2026-12-15.md) — partial result, 720p passes, 1080p refusal, CPU fallback, no GPU performance claim.

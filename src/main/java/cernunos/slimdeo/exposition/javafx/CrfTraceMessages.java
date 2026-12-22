@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.Av1Encoder.Recovery.Kind;
 import cernunos.slimdeo.application.conversion.CrfRejectionMeasurements;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Attempt;
@@ -40,7 +41,8 @@ final class CrfTraceMessages {
 
     private static void appendMeasurements(Messages messages, List<String> lines, Av1ConversionResult result) {
         var measurements = CrfRejectionMeasurements.summarize(result).stream()
-                .filter(value -> value.crf() != result.crf())
+                .filter(value -> value.crf() != result.crf() || value.candidateBytes() != result.candidateBytes()
+                        || result.vmafScore().filter(score -> score.compareTo(value.vmaf()) == 0).isEmpty())
                 .toList();
         if (measurements.isEmpty()) {
             return;
@@ -67,6 +69,8 @@ final class CrfTraceMessages {
         var terms = new ArrayList<String>();
         boolean excerpts = attempt.phase() == Phase.EXCERPTS;
         terms.add(messages.text(excerpts ? "cost.step.SAMPLING" : "cost.step.VERIFYING"));
+        attempt.encoderRecipe().flatMap(Kind::fromRecipe).ifPresent(kind -> terms.add(
+                kind == Kind.SVT_VISUAL ? "SVT-AV1 6 (VQ)" : "libaom (cpu-used 6)"));
         terms.add("CRF " + attempt.crf());
         attempt.vmaf().ifPresent(score -> terms.add("VMAF " + messages.formatScore(score, 6)));
         attempt.candidateBytes().ifPresent(bytes -> terms.add(messages.format("report.fileSize", bytes)));
@@ -80,6 +84,8 @@ final class CrfTraceMessages {
             terms.add(messages.text("conversion.search.extraProbe"));
         } else if (attempt.reason() == Reason.NEAR_SIZE_BOUNDARY_PROBE) {
             terms.add(messages.text("conversion.search.sizeProbe"));
+        } else if (attempt.reason() == Reason.RECOVERY_RECIPE) {
+            terms.add(messages.text("conversion.search.recovery"));
         }
         return String.join("  ·  ", terms);
     }
@@ -93,6 +99,7 @@ final class CrfTraceMessages {
             case TARGET_MARGIN, PUBLISHED -> "eligible";
             case VERIFICATION_FAILED -> "failure";
             case WORKSPACE_FULL -> "space";
+            case RECOVERY_ENDED -> "recoveryEnded";
             default -> "ended";
         };
     }

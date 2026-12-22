@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import cernunos.slimdeo.application.batch.StoredRow;
 import cernunos.slimdeo.application.batch.StoredRow.Phase;
 import cernunos.slimdeo.application.conversion.Av1ConversionResult;
+import cernunos.slimdeo.application.conversion.Av1Encoder.Recovery.Kind;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Attempt;
 import cernunos.slimdeo.application.conversion.CrfSearchTrace.Origin;
@@ -38,6 +39,23 @@ class CrfSearchTraceCodecTest {
 
         assertEquals(original, BatchStateCodec.decodeRow(data, batch, 0, rowId));
         assertEquals("1", data.getProperty(PREFIX + "version"));
+    }
+
+    @Test
+    void roundTripsARecoveryMeasurementAlongsideTheLegacyFields() throws Exception {
+        var before = trace();
+        var recipe = Kind.AOM_PORTRAIT.recipeId();
+        var recovery = new Attempt(CrfSearchTrace.Phase.FULL_FILE, 23, Optional.of(new BigDecimal("94.95")),
+                OptionalLong.of(25_286_421), Outcome.MISSED, Outcome.MET, OptionalInt.empty(),
+                Reason.RECOVERY_ENDED, OptionalLong.of(3640), Optional.of(recipe));
+        var trace = new CrfSearchTrace(before.origin(), List.of(before.attempts().getFirst(),
+                before.attempts().getLast(), recovery), Reason.RECOVERY_ENDED);
+        var original = row(Optional.of(trace));
+
+        var data = BatchStateCodec.encodeRow(batch, 0, rowId, original);
+        assertEquals(9, data.getProperty(PREFIX + "0").split("\\|", -1).length);
+        assertEquals(recipe, data.getProperty(PREFIX + "2").split("\\|", -1)[9]);
+        assertEquals(original, BatchStateCodec.decodeRow(data, batch, 0, rowId));
     }
 
     @Test

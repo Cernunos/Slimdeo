@@ -21,13 +21,16 @@ import java.util.zip.ZipFile;
 import cernunos.slimdeo.application.batch.BatchRequest;
 import cernunos.slimdeo.application.batch.PlanAv1Batch;
 import cernunos.slimdeo.application.batch.VideoContentProbe.Result;
+import cernunos.slimdeo.application.conversion.Av1Encoder.Recovery.Kind;
 import cernunos.slimdeo.application.conversion.ConversionStage;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException;
 import cernunos.slimdeo.application.conversion.UnsupportedSourceException.Reason;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict;
 import cernunos.slimdeo.application.inspection.ColorTransferConflict.Transfer;
 import cernunos.slimdeo.domain.conversion.AudioMode;
+import cernunos.slimdeo.domain.conversion.VideoTreatment;
 import cernunos.slimdeo.domain.quality.PublicationDecision;
+import cernunos.slimdeo.domain.quality.PublicationEvidence.CheckResult;
 import cernunos.slimdeo.domain.quality.PublicationPolicy;
 import cernunos.slimdeo.domain.quality.QualityTarget;
 import cernunos.slimdeo.domain.quality.VmafMeasurement.Coverage;
@@ -162,6 +165,33 @@ class PixelSlowMotionIntegrationTest {
         presentation.assertPresentationIntervals(source, original, destination, converted, FRAMES);
         var independent = presentation.vmaf(source, destination, FRAMES);
         assertTrue(independent.compareTo(BigDecimal.valueOf(97)) >= 0, independent::toString);
+        assertArrayEquals(sourceDigest, sha256(source));
+    }
+
+    @ParameterizedTest(name = "alternate recipe, rotated: {0}")
+    @ValueSource(booleans = {false, true})
+    void verifiesTheAlternateRecipeWithLimitedSrgbAndTheOriginalTracks(boolean rotated) throws Exception {
+        Path source = media.source(LIMITED_SRGB_24_KHZ, "pixel-recovery.mp4");
+        if (!rotated) {
+            byte[] changes = Files.readAllBytes(source);
+            setIdentityVideoMatrix(changes);
+            Files.write(source, changes);
+        }
+        byte[] sourceDigest = sha256(source);
+        var recovery = new FfmpegAv1Encoder().prepareRecovery(source, directory, AudioMode.AUTO, VideoTreatment.PRESERVE)
+                .orElseThrow();
+        assertEquals(rotated ? Kind.AOM_PORTRAIT : Kind.SVT_VISUAL, recovery.kind());
+
+        Path candidate = directory.resolve("recovery.mkv");
+        recovery.encoding().encoder().encode(candidate, 23, null);
+        var evidence = new FfmpegAv1Verifier().verify(source, candidate, directory, AudioMode.AUTO);
+
+        assertEquals(FRAMES, evidence.measurement().orElseThrow().frameCount().orElseThrow());
+        assertEquals(Coverage.FULL_FILE, evidence.measurement().orElseThrow().coverage());
+        assertEquals(FRAMES, evidence.chroma().orElseThrow().frameCount());
+        assertTrue(evidence.mediaChecks().values().stream().allMatch(CheckResult.PASSED::equals), evidence::toString);
+        assertEquals("left", FfmpegTrackLayout.read(candidate, directory, true).video().field("chroma_location"));
+        assertEquals(media.audioHash(source), media.audioHash(candidate));
         assertArrayEquals(sourceDigest, sha256(source));
     }
 

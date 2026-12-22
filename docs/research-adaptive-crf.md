@@ -24,6 +24,8 @@ The native range is 1–63. The usual path allows up to four distinct full-file 
 
 The acceptance trace starts at 15 with a small candidate below target, tries 10, keeps it if eligible, then tries 12. A smaller eligible 12 replaces 10. A failed or larger 12 leaves the previous eligible candidate available. The next technically comparable video can begin at the learned CRF. If its integral measurement falls short, the same search resumes. The synthetic and deterministic traces are functional tests. Any measured outcome on the original Pixel clip belongs to its separate exact replay.
 
+For a qualified limited-sRGB Pixel HEVC source at target 95, automatic audio and original rendering, actual whole-file measurements can establish a size boundary before an excerpt restart. A near-target oversized measurement and a smaller measurement two settings away can justify testing the CRF in between. If the standard search ends without an eligible output, a boundary from complete media-valid observations can start another qualified recipe. It uses SVT preset 6 with visual tuning on unrotated landscape input, or libaom on the qualified rotated non-UHD input with left chroma preserved. A verified local hint for the same recipe can seed the search within two CRF units of the byte-based proposal. One follow-up uses the observed size and quality decision. The total limit is ten full-file attempts across recipes, with at most two alternate attempts or one when an observed standard trial took two minutes or longer. See the [production recovery evidence](evidence/pixel-recovery-2026-12-22.md).
+
 ## Evidence from existing Slimdeo campaigns
 
 | Campaign | Measured result | Implication |

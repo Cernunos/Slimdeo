@@ -77,6 +77,26 @@ class FullFileCrfSearchTest {
     }
 
     @Test
+    void probesTheSizeBoundaryBeforeResamplingTheLongPixelClip() {
+        var search = new FullFileCrfSearch(GRID, 28, QualityTarget.VMAF_95, true);
+        long source = 729_290_754;
+
+        assertEquals(OptionalInt.of(23), measure(search, 28, "91.724371", source, 417_029_104));
+        assertEquals(OptionalInt.of(21), measure(search, 23, "94.425773", source, 660_869_687));
+        assertEquals(OptionalInt.of(22), measure(search, 21, "94.964789", source, 736_697_356));
+        assertEquals(Reason.NEAR_SIZE_BOUNDARY_PROBE, search.lastReason());
+
+        // The size and quality at CRF 22 are simulated. The Windows journal never tried it.
+        assertEquals(OptionalInt.empty(), measure(search, 22, "94.72", source, 702_000_000));
+        assertFalse(search.canRecalibrate());
+        var boundary = search.recoveryBoundary().orElseThrow();
+        assertEquals(new RecoveryCrfSearch.Point(21, 736_697_356), boundary.larger());
+        assertEquals(new RecoveryCrfSearch.Point(22, 702_000_000), boundary.smaller());
+        assertEquals(1, RecoveryCrfSearch.remaining(4, java.time.Duration.ofMinutes(13)));
+        assertEquals(0, RecoveryCrfSearch.remaining(10, java.time.Duration.ofSeconds(30)));
+    }
+
+    @Test
     void probesInsideTheTwoReportedPixel6945Measurements() {
         var search = new FullFileCrfSearch(GRID, 31, QualityTarget.VMAF_95, true);
         long source = 36_166_175;

@@ -76,8 +76,8 @@ public record PublicationReceipt(String modelName, String modelVersion, Coverage
             }
         }
 
-        private static boolean qualified(String value) {
-            return QUALIFIED_ENCODER_RECIPE.matcher(value).matches();
+        static boolean qualified(String value) {
+            return QUALIFIED_ENCODER_RECIPE.matcher(value).matches() || Av1Encoder.Recovery.Kind.fromRecipe(value).isPresent();
         }
 
         public boolean matches(BatchRecipe approved) {

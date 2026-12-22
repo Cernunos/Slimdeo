@@ -24,7 +24,7 @@ class FfmpegQuickTimePresentationMuxTest {
         Path destination = directory.resolve("candidate.mkv");
 
         assertThrows(IOException.class, () -> FfmpegQuickTimePresentationMux.encode(source, destination, AudioMode.AUTO,
-                Duration.ofSeconds(1), Optional.empty(), intermediate -> Files.createLink(intermediate, source)));
+                Duration.ofSeconds(1), Optional.empty(), false, intermediate -> Files.createLink(intermediate, source)));
 
         assertEquals(original, Files.readString(source));
         assertFalse(Files.exists(destination));

@@ -12,7 +12,7 @@ import cernunos.slimdeo.domain.conversion.VideoTreatment;
 
 /** Keeps sampling and full encoding on the same SVT preset and rate-distortion settings. */
 enum FfmpegSvtRecipe {
-    STANDARD(8), UHD_PIXEL_PORTRAIT(6);
+    STANDARD(8), UHD_PIXEL_PORTRAIT(6), VISUAL_RECOVERY(6);
 
     private final int preset;
 
@@ -25,11 +25,11 @@ enum FfmpegSvtRecipe {
     }
 
     private int parallelism(FfmpegPictureFormat format) {
-        return this == UHD_PIXEL_PORTRAIT ? 2 : format.encodingParallelism();
+        return this == STANDARD ? format.encodingParallelism() : 2;
     }
 
     String parameters(FfmpegPictureFormat format) {
-        return "lp=" + parallelism(format) + (this == UHD_PIXEL_PORTRAIT ? ":tune=0" : "");
+        return "lp=" + parallelism(format) + (this == STANDARD ? "" : ":tune=0");
     }
 
     static FfmpegSvtRecipe forSource(FfmpegPictureFormat.Source source, boolean verifiedPixelTiming) {

@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import cernunos.slimdeo.application.conversion.Av1Encoder.Recovery.Kind;
 import cernunos.slimdeo.application.conversion.ConversionWorkspace.CandidateFingerprint;
 import cernunos.slimdeo.domain.conversion.AudioMode;
 import cernunos.slimdeo.domain.conversion.VideoTreatment;
@@ -275,6 +276,67 @@ class AdaptiveAv1ConversionTest {
         fixture.assertOriginalAndCleanup();
     }
 
+    @Test
+    void aDifferentRecipeCanRetryTheSameCrfAndPublishesOnlyItsVerifiedWinner(@TempDir Path root) throws Exception {
+        var fixture = recoveryFixture(root);
+        fixture.recoveryTrials = Map.of(23, new Trial("95.81", 1088), 25, new Trial("95.17", 892));
+
+        var result = fixture.convert();
+        var trace = result.searchTrace().orElseThrow();
+
+        fixture.assertAttempts(28, 23, 21, 19, 20, 23, 25);
+        assertTrue(fixture.samples.isEmpty());
+        assertEquals(CrfSearchTrace.Reason.RECOVERY_RECIPE, trace.attempts().get(4).reason());
+        assertEquals(Optional.of(Kind.SVT_VISUAL.recipeId()), trace.attempts().get(5).encoderRecipe());
+        assertEquals(Optional.of(Kind.SVT_VISUAL.recipeId()), fixture.attempts.getLast().recipeId());
+        var receipt = result.publicationReceipt().orElseThrow();
+        assertEquals(Optional.of(Kind.SVT_VISUAL.recipeId()), receipt.recipe().encoderRecipeId());
+        assertEquals(25, result.crf());
+        assertEquals(List.of(25), fixture.prepared);
+        assertEquals(Optional.of(trace), fixture.preparedTrace);
+        assertArrayEquals(Fixture.bytes(892, 25), Files.readAllBytes(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
+    void independentVerificationAlsoRejectsARecoveryCandidate(@TempDir Path root) throws Exception {
+        var fixture = recoveryFixture(root);
+        fixture.recoveryTrials = Map.of(23, new Trial("96", 800, CheckResult.FAILED));
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(28, 23, 21, 19, 20, 23);
+        assertEquals(Optional.of("TIMELINE_CHANGED"), fixture.attempts.getLast().outcomeCode());
+        assertEquals(CrfSearchTrace.Reason.VERIFICATION_FAILED, result.searchTrace().orElseThrow().stopReason());
+        assertTrue(result.publicationReceipt().isEmpty());
+        assertTrue(fixture.prepared.isEmpty());
+        assertFalse(Files.exists(fixture.destination));
+        fixture.assertOriginalAndCleanup();
+    }
+
+    @Test
+    void triesTheMeasuredSizeBoundaryWithTheLearnedAlternateBeforeRestartingExcerpts(@TempDir Path root)
+            throws Exception {
+        var fixture = new Fixture(root, OptionalInt.of(32), Map.of(32, new Trial("92.28", 599),
+                27, new Trial("94.22", 979), 25, new Trial("94.91", 1198)));
+        fixture.recoveryHint = OptionalInt.of(28);
+        fixture.recoveryTrials = Map.of(28, new Trial("95.08", 974));
+
+        var result = fixture.convert();
+
+        fixture.assertAttempts(32, 27, 25, 28);
+        assertTrue(fixture.samples.isEmpty());
+        assertEquals(28, result.crf());
+        assertTrue(result.publicationReceipt().isPresent());
+        fixture.assertOriginalAndCleanup();
+    }
+
+    private static Fixture recoveryFixture(Path root) throws IOException {
+        return new Fixture(root, OptionalInt.of(28), Map.of(28, new Trial("92.389321", 485),
+                23, new Trial("94.317687", 833), 21, new Trial("94.738727", 951),
+                19, new Trial("95.23972", 1132), 20, new Trial("94.949999", 1032)));
+    }
+
     private record Trial(String vmaf, int bytes, CheckResult timeline) {
         Trial(String vmaf, int bytes) {
             this(vmaf, bytes, CheckResult.PASSED);
@@ -298,6 +360,9 @@ class AdaptiveAv1ConversionTest {
         private Optional<CrfSearchTrace> preparedTrace = Optional.empty();
         private int encodingsBeforeFirstExcerpt = -1;
         private boolean crf10RetainedAt12;
+        private Map<Integer, Trial> recoveryTrials = Map.of();
+        private Trial encodedTrial;
+        private OptionalInt recoveryHint = OptionalInt.empty();
 
         Fixture(Path directory, OptionalInt hint, Map<Integer, Trial> trials) throws IOException {
             this(directory, hint, trials, SOURCE_BYTES);
@@ -329,7 +394,7 @@ class AdaptiveAv1ConversionTest {
 
         @Override
         public OptionalInt suggestedCrf(Recipe recipe) {
-            return hint;
+            return recipe.id().flatMap(Kind::fromRecipe).isPresent() ? recoveryHint : hint;
         }
 
         @Override
@@ -342,15 +407,30 @@ class AdaptiveAv1ConversionTest {
         }
 
         @Override
+        public Optional<Recovery> prepareRecovery(Path source, Path directory, AudioMode audio, VideoTreatment treatment) {
+            if (recoveryTrials.isEmpty()) {
+                return Optional.empty();
+            }
+            var kind = Kind.SVT_VISUAL;
+            var recipe = new Recipe(OptionalInt.of(6), Optional.of(kind.recipeId()));
+            return Optional.of(new Recovery(kind, new PreparedEncoding(recipe,
+                    (candidate, crf, frames) -> writeCandidate(candidate, crf, recoveryTrials.get(crf)))));
+        }
+
+        @Override
         public void encode(Path source, Path candidate, int crf) throws IOException {
+            writeCandidate(candidate, crf, trials.get(crf));
+        }
+
+        private void writeCandidate(Path candidate, int crf, Trial attempt) throws IOException {
             assertFalse(Files.exists(destination));
-            var attempt = trials.get(crf);
             if (attempt == null) {
                 throw new AssertionError("Unexpected CRF " + crf);
             }
             if (crf == 12) {
                 crf10RetainedAt12 = Files.exists(candidate.resolveSibling("candidate-10.mkv"));
             }
+            encodedTrial = attempt;
             encodings.add(crf);
             workDirectories.add(candidate.getParent());
             Files.write(candidate, bytes(attempt.bytes(), crf));
@@ -366,7 +446,7 @@ class AdaptiveAv1ConversionTest {
 
         @Override
         public PublicationEvidence verify(Path source, Path candidate, Path directory) throws IOException {
-            var trial = trials.get(encodings.getLast());
+            var trial = encodedTrial;
             var checks = new EnumMap<MediaCheck, CheckResult>(MediaCheck.class);
             for (var check : MediaCheck.values()) {
                 checks.put(check, CheckResult.PASSED);
@@ -395,8 +475,9 @@ class AdaptiveAv1ConversionTest {
         @Override
         public void beforePublication(CandidateFingerprint candidate, Av1ConversionResult result) {
             assertFalse(Files.exists(destination));
-            assertEquals("candidate-" + result.crf() + ".mkv",
-                    candidate.identity().canonicalPath().getFileName().toString());
+            String prefix = result.publicationReceipt().flatMap(receipt -> receipt.recipe().encoderRecipeId())
+                    .flatMap(Kind::fromRecipe).isPresent() ? "recovery-candidate-" : "candidate-";
+            assertEquals(prefix + result.crf() + ".mkv", candidate.identity().canonicalPath().getFileName().toString());
             prepared.add(result.crf());
             preparedTrace = result.searchTrace();
         }

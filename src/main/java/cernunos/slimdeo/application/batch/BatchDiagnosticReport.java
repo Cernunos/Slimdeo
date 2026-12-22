@@ -237,6 +237,7 @@ public final class BatchDiagnosticReport {
         var fields = new LinkedHashMap<String, Object>();
         fields.put("scope", attempt.phase().name());
         fields.put("crf", attempt.crf());
+        attempt.encoderRecipe().ifPresent(recipe -> fields.put("encoder_recipe", recipe));
         attempt.vmaf().ifPresent(value -> fields.put("vmaf", value));
         attempt.candidateBytes().ifPresent(value -> fields.put("candidate_bytes", value));
         fields.put("quality", attempt.quality().name());
